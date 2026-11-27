@@ -2,6 +2,7 @@ package goir;
 
 /// A DFS interval in the immediate-dominator tree answers ancestry in O(1).
 pub struct DominatorTree {
+    parent: Vec[isize],
     start: Vec[isize],
     end: Vec[isize],
     order: Vec[isize],
@@ -12,6 +13,14 @@ impl DominatorTree {
         self.reachable(definition) && self.reachable(use_block)
             && self.start[definition] <= self.start[use_block]
             && self.start[use_block] < self.end[definition]
+    }
+
+    pub fn immediate_dominator(self: DominatorTree, block: isize) -> Option[isize] {
+        if !self.reachable(block) || block == 0 {
+            Option::None
+        } else {
+            Option::Some(self.parent[block])
+        }
     }
 
     pub fn reachable(self: DominatorTree, block: isize) -> bool {
@@ -193,6 +202,7 @@ pub fn dominator_tree(outgoing: Vec[Vec[isize]], budget: Ref[isize]) -> Result[D
         }
         bucket[p].clear();
     }
+    let parent_block = index_array(count, -1);
     let children: Vec[Vec[isize]] = Vec::new();
     for _ in 0..n {
         children.push(Vec::new());
@@ -202,6 +212,7 @@ pub fn dominator_tree(outgoing: Vec[Vec[isize]], budget: Ref[isize]) -> Result[D
             idom[v] = idom[idom[v]];
         }
         children[idom[v]].push(v);
+        parent_block[vertex[v]] = vertex[idom[v]];
     }
     let start = index_array(count, -1);
     let end = index_array(count, -1);
@@ -228,5 +239,5 @@ pub fn dominator_tree(outgoing: Vec[Vec[isize]], budget: Ref[isize]) -> Result[D
     for i in 0..n {
         order.push(post[n - 1 - i]);
     }
-    Result::Ok(DominatorTree { start, end, order })
+    Result::Ok(DominatorTree { parent: parent_block, start, end, order })
 }

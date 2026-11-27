@@ -1,0 +1,63 @@
+package opt;
+
+use ecosystem::goir as ir;
+use std::math::bits;
+
+fn reduce_arithmetic(checked: ir::VerifiedFunction, budget: Ref[isize]) -> Result[
+    ir::VerifiedFunction,
+    ir::Error,
+] {
+    let source = checked.function();
+    let blocks = source.blocks();
+    let constants = Vec::new();
+    for _ in 0..source.value_count() {
+        constants.push(Option::None);
+    }
+    for block in blocks {
+        for ins in block.instructions {
+            spend(budget)?;
+            if let Constant(value) = ins.operation {
+                constants[ins.results[0].index()] = Some(value);
+            }
+        }
+    }
+    let mut changed = false;
+    for block in blocks {
+        for pos in 0..block.instructions.len() {
+            spend(budget)?;
+            let ins = block.instructions[pos];
+            if let Binary(op, left, right) = ins.operation {
+                let mut value = left;
+                let mut c = constants[right.index()];
+                if op == ir::BinaryOp::Mul && c.is_none() {
+                    value = right;
+                    c = constants[left.index()];
+                }
+                if let Some(datum) = c {
+                    let k = datum.bits();
+                    let width = datum.value_type().integer_width();
+                    let bits = k.to_u64() & (0xffffffffffffffff >> (64 - width).to_isize());
+                    let replacement = if op.is_division() && k != 0 {
+                        Option::Some(ir::UnaryOp::DivideBy(op, k))
+                    } else if op == ir::BinaryOp::Mul && bits != 0 && bits & (bits - 1) == 0 {
+                        Option::Some(ir::UnaryOp::ScalePow2(bits::trailing_zeros64(bits)))
+                    } else {
+                        Option::None
+                    };
+                    if let Some(unary) = replacement {
+                        block.instructions[pos] = ir::Instruction {
+                            results: ins.results,
+                            operation: ir::Operation::Unary(unary, value),
+                        };
+                        changed = true;
+                    }
+                }
+            }
+        }
+    }
+    if changed {
+        ir::rewrite_verified(checked, blocks)
+    } else {
+        Ok(checked)
+    }
+}

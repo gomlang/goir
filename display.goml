@@ -37,6 +37,8 @@ impl UnaryOp {
             Ctz => "ctz",
             Popcnt => "popcnt",
             Bswap => "bswap",
+            ScalePow2(shift) => f"scale_pow2 {shift},",
+            DivideBy(op, divisor) => op.name() + f"_const {divisor},",
         }
     }
 }

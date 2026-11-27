@@ -66,6 +66,11 @@ impl Graph {
         Result::Ok(self.dom.reachable(block))
     }
 
+    pub fn immediate_dominator(self: Graph, block: isize) -> Result[Option[isize], ir::Error] {
+        self.check_block(block)?;
+        Ok(self.dom.immediate_dominator(block))
+    }
+
     pub fn dominates(self: Graph, definition: isize, use_block: isize) -> Result[bool, ir::Error] {
         self.check_block(definition)?;
         self.check_block(use_block)?;
@@ -214,12 +219,14 @@ fn build_graph(successors: Vec[Vec[isize]], budget: Ref[isize], scratch: Scratch
     let loops = Vec::new();
     for header in order {
         if !latches[header].is_empty() {
-            loops.push(Loop {
-                header,
-                blocks: members[header],
-                latches: latches[header],
-                depth: headers[header].len(),
-            });
+            loops.push(
+                Loop {
+                    header,
+                    blocks: members[header],
+                    latches: latches[header],
+                    depth: headers[header].len(),
+                },
+            );
         }
     }
     Result::Ok(Graph { outgoing, incoming, dom, natural_loops: loops, weights })

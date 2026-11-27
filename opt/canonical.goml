@@ -1,0 +1,266 @@
+package opt;
+
+use ecosystem::goir as ir;
+use ecosystem::goir::analysis;
+
+fn edited_edges(term: ir::Terminator, edit: (ir::Edge) -> Result[ir::Edge, ir::Error]) -> Result[
+    ir::Terminator,
+    ir::Error,
+] {
+    match term {
+        Jump(edge) => Ok(ir::Terminator::Jump(edit(edge)?)),
+        Branch(value, yes, no) => Ok(ir::Terminator::Branch(value, edit(yes)?, edit(no)?)),
+        BrTable { index, default, targets } => {
+            let arms = Vec::new();
+            for edge in targets {
+                arms.push(edit(edge)?);
+            }
+            Ok(ir::Terminator::BrTable { index, default: edit(default)?, targets: arms })
+        },
+        _ => Ok(term),
+    }
+}
+
+fn join_edges(
+    first: ir::Edge,
+    second: ir::Edge,
+    owners: Vec[isize],
+    positions: Vec[isize],
+    budget: Ref[isize],
+) -> Result[ir::Edge, ir::Error] {
+    let args = Vec::new();
+    for value in second.arguments {
+        spend(budget)?;
+        args.push(
+            if owners[value.index()] == first.target.index() {
+                first.arguments[positions[value.index()]]
+            } else {
+                value
+            },
+        );
+    }
+    Ok(ir::Edge { target: second.target, arguments: args })
+}
+
+fn local_uses(data: analysis::Analysis, block: isize, value: ir::Value, budget: Ref[isize]) -> Result[
+    bool,
+    ir::Error,
+] {
+    for site in data.uses(value)? {
+        spend(budget)?;
+        if site.block != block {
+            return Ok(false)
+        }
+    }
+    Ok(true)
+}
+
+fn jump_thread(checked: ir::VerifiedFunction, budget: Ref[isize]) -> Result[
+    ir::VerifiedFunction,
+    ir::Error,
+] {
+    let source = checked.function();
+    let blocks = source.blocks();
+    let data = analysis::analyze_verified(checked, budget)?;
+    let owners = Vec::new();
+    let positions = Vec::new();
+    for _ in 0..source.value_count() {
+        owners.push(-1);
+        positions.push(-1);
+    }
+    let state = Vec::new();
+    let next = Vec::new();
+    for block in blocks {
+        spend(budget)?;
+        let n = block.id.index();
+        let mut jump = Option::None;
+        if n != 0 && block.instructions.is_empty() {
+            if let Jump(edge) = terminator(block)? {
+                let mut local = true;
+                for i in 0..block.parameters.len() {
+                    let param = block.parameters[i];
+                    owners[param.index()] = n;
+                    positions[param.index()] = i;
+                    if !local_uses(data, n, param, budget)? {
+                        local = false;
+                    }
+                }
+                if local {
+                    jump = Some(edge);
+                }
+            }
+        }
+        state.push(0);
+        next.push(jump);
+    }
+    let path = Vec::new();
+    for start in 0..blocks.len() {
+        let mut node = start;
+        path.clear();
+        while state[node] == 0 {
+            spend(budget)?;
+            state[node] = 1;
+            path.push(node);
+            match next[node] {
+                Some(edge) => {
+                    node = edge.target.index();
+                },
+                None => break,
+            }
+        }
+        if state[node] == 1 && next[node].is_some() {
+            // A cycle may permute its block parameters on each turn.
+            let mut member = node;
+            loop {
+                spend(budget)?;
+                let edge = next[member].ok_or(
+                    ir::error(ir::ErrorKind::InvalidState, "broken jump cycle"),
+                )?;
+                next[member] = None;
+                member = edge.target.index();
+                if member == node {
+                    break
+                }
+            }
+        }
+        for index in 0..path.len() {
+            let n = path[path.len() - 1 - index];
+            if let Some(edge) = next[n] {
+                if let Some(tail) = next[edge.target.index()] {
+                    next[n] = Some(join_edges(edge, tail, owners, positions, budget)?);
+                }
+            }
+            state[n] = 2;
+        }
+    }
+    let changed = Ref::new(false);
+    for n in 0..blocks.len() {
+        let mut block = blocks[n];
+        block.terminator = Some(
+            edited_edges(
+                terminator(block)?,
+                |edge| {
+                    spend(budget)?;
+                    match next[edge.target.index()] {
+                        Some(tail) => {
+                            changed.set(true);
+                            join_edges(edge, tail, owners, positions, budget)
+                        },
+                        None => Ok(edge),
+                    }
+                },
+            )?,
+        );
+        blocks[n] = block;
+    }
+    if changed.get() {
+        ir::rewrite_verified(checked, eliminate(blocks, source.value_count(), budget)?)
+    } else {
+        Ok(checked)
+    }
+}
+
+fn speculate_arm(block: ir::BlockData) -> bool {
+    if block.instructions.len() > 4 {
+        return false
+    }
+    for ins in block.instructions {
+        if ins.operation.has_effects() {
+            return false
+        }
+    }
+    true
+}
+
+fn convert_diamonds(checked: ir::VerifiedFunction, budget: Ref[isize]) -> Result[
+    ir::VerifiedFunction,
+    ir::Error,
+] {
+    let source = checked.function();
+    let blocks = source.blocks();
+    let graph = graph_for_blocks(blocks, budget)?;
+    let aliases = Vec::new();
+    for _ in 0..source.value_count() {
+        aliases.push(Option::None);
+    }
+    let occupied = Vec::new();
+    for _ in blocks {
+        occupied.push(false);
+    }
+    let mut changed = false;
+    for head in graph.reverse_postorder() {
+        spend(budget)?;
+        if occupied[head] {
+            continue
+        }
+        let mut block = blocks[head];
+        if let Branch(c, yes, no) = terminator(block)? {
+            let y = yes.target.index();
+            let n = no.target.index();
+            if y == n || occupied[y] || occupied[n] || y == head || n == head
+                || graph.predecessors(y)?.len() != 1
+                || graph.predecessors(n)?.len() != 1
+                || !speculate_arm(blocks[y])
+                || !speculate_arm(blocks[n]) {
+                continue
+            }
+            if let (Jump(a), Jump(b)) = (terminator(blocks[y])?, terminator(blocks[n])?) {
+                let j = a.target.index();
+                if a.target != b.target || j == head || j == y || j == n || occupied[j]
+                    || graph.predecessors(j)?.len() != 2 {
+                    continue
+                }
+                if block.instructions.len() + blocks[y].instructions.len()
+                    + blocks[n].instructions.len()
+                    + blocks[j].parameters.len()
+                    > source.limits().max_values {
+                    continue
+                }
+                for edge in Vec::from_array([yes, no]) {
+                    let arm = blocks[edge.target.index()];
+                    for i in 0..arm.parameters.len() {
+                        aliases[arm.parameters[i].index()] = Some(edge.arguments[i]);
+                    }
+                    for ins in arm.instructions {
+                        spend(budget)?;
+                        block.instructions.push(
+                            ir::Instruction {
+                                results: ins.results,
+                                operation: resolve_operation(ins.operation, aliases, budget)?,
+                            },
+                        );
+                    }
+                }
+                let mut join = blocks[j];
+                for i in 0..join.parameters.len() {
+                    spend(budget)?;
+                    block.instructions.push(
+                        ir::Instruction {
+                            results: Vec::from_array([join.parameters[i]]),
+                            operation: ir::Operation::Select(
+                                c,
+                                resolve(a.arguments[i], aliases, budget)?,
+                                resolve(b.arguments[i], aliases, budget)?,
+                            ),
+                        },
+                    );
+                }
+                join.parameters = Vec::new();
+                blocks[j] = join;
+                block.terminator = Some(
+                    ir::Terminator::Jump(ir::Edge { target: a.target, arguments: Vec::new() }),
+                );
+                blocks[head] = block;
+                for v in Vec::from_array([head, y, n, j]) {
+                    occupied[v] = true;
+                }
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        ir::rewrite_verified(checked, eliminate(blocks, source.value_count(), budget)?)
+    } else {
+        Ok(checked)
+    }
+}

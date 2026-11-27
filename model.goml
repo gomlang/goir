@@ -35,6 +35,8 @@ pub enum UnaryOp {
     Ctz,
     Popcnt,
     Bswap,
+    ScalePow2(isize),
+    DivideBy(BinaryOp, i64),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -701,8 +703,24 @@ fn operation_types(function: Function, operation: Operation) -> Result[Vec[Type]
         FloatUnary(_, value) => {
             Result::Ok(Vec::from_array([require_float(function, value)?]))
         },
-        Unary(_, value) => {
+        Unary(op, value) => {
             let ty = require_integer_pair(function, value, value)?;
+            match op {
+                DivideBy(kind, divisor) => if !kind.is_division()
+                    || datum_from_bits(ty, divisor).bits() != divisor
+                    || divisor == 0 {
+                    return Err(
+                        error(
+                            ErrorKind::InvalidArgument,
+                            "constant division requires a representable nonzero divisor",
+                        ),
+                    )
+                },
+                ScalePow2(shift) => if shift < 0 || shift.to_i64() >= ty.integer_width() {
+                    return Err(error(ErrorKind::InvalidArgument, "scale exceeds integer width"))
+                },
+                _ => (),
+            }
             Result::Ok(Vec::from_array([ty]))
         },
         Convert(conversion, value) => {

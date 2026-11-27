@@ -415,6 +415,15 @@ impl Instruction {
                     Clobber::Fixed(FixedReg::X1),
                 ],
             ),
+            Unary { op: ir::UnaryOp::DivideBy(_, _), .. } => Vec::from_array(
+                [
+                    Clobber::Flags,
+                    Clobber::Fixed(FixedReg::CX),
+                    Clobber::Fixed(FixedReg::DX),
+                    Clobber::Fixed(FixedReg::X0),
+                    Clobber::Fixed(FixedReg::X1),
+                ],
+            ),
             Unary { .. } => Vec::from_array(
                 [Clobber::Flags, Clobber::Fixed(FixedReg::CX), Clobber::Fixed(FixedReg::DX)],
             ),

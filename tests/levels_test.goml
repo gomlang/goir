@@ -35,3 +35,60 @@ fn optimization_reports_count_instructions_and_link_ir_fingerprints() -> () {
         );
     }
 }
+
+#[test]
+fn ranges_prove_guarded_division_and_checked_shift_paths() -> () {
+    let source = testing::expect_ok(
+        reader::read(
+            "function Proof(i64, i64) -> (i64) {\nblock0(v0: i64, v1: i64):\nv2: i64 = iconst 0\nv3: bool = icmp ne v1, v2\nbrif v3, block1(), block3()\nblock1():\nv4: bool = icmp eq v1, v2\nbrif v4, block2(), block4()\nblock2():\ntrap division_by_zero\nblock3():\nreturn v2\nblock4():\nv5: i64 = iconst 63\nv6: i64 = band v1, v5\nv7: i64 = ishl_checked v0, v6\nv8: i64 = sdiv v7, v1\nreturn v8\n}",
+        ),
+        "guarded IR",
+    );
+    let optimized = testing::expect_ok(opt::optimize(source, opt::OptLevel::O2), "O2");
+    let text = testing::expect_ok(ir::display(optimized), "result");
+    testing::assert(!text.contains("trap ") && !text.contains("ishl_checked"));
+    for x in Vec::from_array([-9223372036854775808, -1, 0, 1, 9223372036854775807]) {
+        for y in Vec::from_array([-65, -1, 0, 1, 3, 63, 64, 65]) {
+            let args = Vec::from_array([ir::Datum::I64(x), ir::Datum::I64(y)]);
+            testing::assert(
+                testing::expect_ok(ir::interpret(source, args, 100), "source")
+                    == testing::expect_ok(ir::interpret(optimized, args, 100), "optimized"),
+            );
+        }
+    }
+}
+
+fn check_choices(original: ir::Function, optimized: ir::Function) -> () {
+    for c in Vec::from_array([true, false]) {
+        for x in Vec::from_array([-9223372036854775808, -7, 0, 1, 9223372036854775807]) {
+            let args = Vec::from_array([ir::Datum::Bool(c), ir::Datum::I64(x)]);
+            testing::assert(
+                testing::expect_ok(ir::interpret(original, args, 100), "original")
+                    == testing::expect_ok(ir::interpret(optimized, args, 100), "optimized"),
+            );
+        }
+    }
+}
+
+#[test]
+fn o2_if_conversion_threads_phi_arguments_and_shares_alpha_equivalent_tails() -> () {
+    let diamond = testing::expect_ok(
+        reader::read(
+            "function Diamond(bool, i64) -> (i64) {\nblock0(v0: bool, v1: i64):\nv2: i64 = iconst 3\nbrif v0, block1(v1), block2(v1)\nblock1(v3: i64):\nv4: i64 = iadd v3, v2\njump block3(v4)\nblock2(v5: i64):\nv6: i64 = isub v5, v2\njump block3(v6)\nblock3(v7: i64):\nreturn v7\n}",
+        ),
+        "diamond",
+    );
+    let result = testing::expect_ok(opt::optimize(diamond, opt::OptLevel::O2), "diamond O2");
+    let text = testing::expect_ok(ir::display(result), "diamond text");
+    testing::assert(text.contains("select ") && result.block_count() == 1);
+    check_choices(diamond, result);
+    let tails = testing::expect_ok(
+        reader::read(
+            "function Tails(bool, i64) -> (i64) {\nblock0(v0: bool, v1: i64):\nv2: i64 = iconst 3\nv8: i64 = iadd v1, v2\nbrif v0, block1(v1), block2(v8)\nblock1(v3: i64):\nv4: i64 = iadd v3, v1\nreturn v4\nblock2(v5: i64):\nv6: i64 = iadd v5, v1\nreturn v6\n}",
+        ),
+        "tails",
+    );
+    let result = testing::expect_ok(opt::optimize(tails, opt::OptLevel::O2), "tails O2");
+    testing::assert_eq(result.block_count(), 2);
+    check_choices(tails, result);
+}

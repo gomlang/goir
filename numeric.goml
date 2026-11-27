@@ -514,36 +514,33 @@ pub fn float_compare(cc: FloatCC, left: i64, right: i64) -> bool {
 }
 
 pub fn evaluate_unary(op: UnaryOp, value: Datum) -> Result[Datum, Error] {
-    let result = match value {
-        I8(_) | I16(_) => {
-            let x = unsigned_bits(value);
-            let width = value.value_type().integer_width();
-            match op {
-                Clz => bits::leading_zeros64(x).to_i64() - (64 - width),
-                Ctz => if x == 0 {
-                    width
-                } else {
-                    bits::trailing_zeros64(x).to_i64()
-                },
-                Popcnt => bits::ones_count64(x).to_i64(),
-                Bswap => (bits::reverse_bytes64(x) >> (64 - width).to_isize()).to_i64(),
+    let width = value.value_type().integer_width();
+    if width == 0 {
+        return Err(error(ErrorKind::TypeMismatch, "integer unary evaluation requires an integer"))
+    }
+    let x = unsigned_bits(value);
+    let result = match op {
+        ScalePow2(shift) => {
+            if shift < 0 || shift.to_i64() >= width {
+                return Err(error(ErrorKind::InvalidArgument, "scale exceeds integer width"))
             }
+            let scaled = x << shift;
+            scaled.to_i64()
         },
-        I32(input) => match op {
-            Clz => bits::leading_zeros32(input.to_u32()).to_i64(),
-            Ctz => bits::trailing_zeros32(input.to_u32()).to_i64(),
-            Popcnt => bits::ones_count32(input.to_u32()).to_i64(),
-            Bswap => bits::reverse_bytes32(input.to_u32()).to_i64(),
+        DivideBy(kind, divisor) => {
+            if !kind.is_division() {
+                return Err(error(ErrorKind::InvalidArgument, "expected division or remainder"))
+            }
+            return evaluate_binary(kind, value, datum_from_bits(value.value_type(), divisor))
         },
-        I64(input) => match op {
-            Clz => bits::leading_zeros64(input.to_u64()).to_i64(),
-            Ctz => bits::trailing_zeros64(input.to_u64()).to_i64(),
-            Popcnt => bits::ones_count64(input.to_u64()).to_i64(),
-            Bswap => bits::reverse_bytes64(input.to_u64()).to_i64(),
+        Clz => bits::leading_zeros64(x).to_i64() - (64 - width),
+        Ctz => if x == 0 {
+            width
+        } else {
+            bits::trailing_zeros64(x).to_i64()
         },
-        _ => return Result::Err(
-            error(ErrorKind::TypeMismatch, "unary evaluation requires I32 or I64"),
-        ),
+        Popcnt => bits::ones_count64(x).to_i64(),
+        Bswap => (bits::reverse_bytes64(x) >> (64 - width).to_isize()).to_i64(),
     };
     Result::Ok(datum_from_bits(value.value_type(), result))
 }

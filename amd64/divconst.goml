@@ -1,0 +1,79 @@
+package amd64;
+
+use ecosystem::goir as ir;
+use std::math::bits;
+
+/// Granlund-Montgomery invariant division. For a non-power-of-two d the
+/// normalized reciprocal is ceil(2^(64+k)/d). A 65th multiplier bit is
+/// represented by averaging the numerator and the high product.
+fn emit_constant_division(lines: Vec[string], op: ir::BinaryOp, divisor: i64, ty: ir::Type) -> () {
+    let signed = op == ir::BinaryOp::DivS || op == ir::BinaryOp::RemS;
+    let remainder = op == ir::BinaryOp::RemU || op == ir::BinaryOp::RemS;
+    let negative = signed && divisor < 0;
+    let mask: u64 = 0xffffffffffffffff >> (64 - ty.integer_width()).to_isize();
+    let d = if negative {
+        0.to_u64() - divisor.to_u64()
+    } else {
+        divisor.to_u64() & mask
+    };
+    if ty != ir::Type::I64 {
+        lines.push("    " + integer_move(ty, signed) + " AX, AX");
+    }
+    if signed || remainder {
+        lines.push("    MOVQ AX, X0");
+    }
+    if signed {
+        lines.push("    CQO");
+        lines.push("    XORQ DX, AX");
+        lines.push("    SUBQ DX, AX");
+    }
+    let k = bits::len64(d) - 1;
+    let power = 1.to_u64() << k;
+    if d != power {
+        // power < d, so the double-width numerator has a 64-bit quotient.
+        let (base, rem) = bits::div64(power, 0, d).unwrap_or((0, 0));
+        let add = d - rem >= power;
+        let m = if add {
+            base + base
+                + (if rem >= d - rem {
+                    2
+                } else {
+                    1
+                })
+        } else {
+            base + 1
+        };
+        if add {
+            lines.push("    MOVQ AX, X1");
+        }
+        lines.push("    MOVQ $" + m.to_i64().to_string() + ", CX");
+        lines.push("    MULQ CX");
+        if add {
+            lines.push("    MOVQ X1, AX");
+            lines.push("    SUBQ DX, AX");
+            lines.push("    SHRQ $1, AX");
+            lines.push("    ADDQ AX, DX");
+        }
+        lines.push("    MOVQ DX, AX");
+    }
+    if k > 0 {
+        lines.push(f"    SHRQ ${k}, AX");
+    }
+    if signed {
+        lines.push("    MOVQ X0, CX");
+        lines.push("    SARQ $63, CX");
+        if negative {
+            lines.push("    NOTQ CX");
+        }
+        lines.push("    XORQ CX, AX");
+        lines.push("    SUBQ CX, AX");
+    }
+    if remainder {
+        lines.push("    MOVQ $" + divisor.to_string() + ", CX");
+        lines.push("    IMULQ CX, AX");
+        lines.push("    MOVQ X0, CX");
+        lines.push("    SUBQ AX, CX");
+        lines.push("    MOVQ CX, AX");
+    }
+    normalize_small(lines, ty, "AX");
+}

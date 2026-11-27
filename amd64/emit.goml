@@ -811,6 +811,15 @@ fn emit_checked_shift(
 }
 
 fn emit_unary(lines: Vec[string], op: ir::UnaryOp, ty: ir::Type, serial: Ref[isize]) -> () {
+    match op {
+        DivideBy(kind, divisor) => return emit_constant_division(lines, kind, divisor, ty),
+        ScalePow2(shift) => {
+            lines.push(f"    SHLQ ${shift}, AX");
+            normalize_small(lines, ty, "AX");
+            return
+        },
+        _ => (),
+    }
     if small_integer(ty) {
         if op == ir::UnaryOp::Bswap {
             if ty == ir::Type::I16 {

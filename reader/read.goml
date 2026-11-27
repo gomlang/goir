@@ -245,6 +245,20 @@ fn instruction(cursor: Cursor, references: Vec[ir::FuncRef], data: HashMap[strin
             },
             value_id(cursor)?,
         ),
+        "scale_pow2" | "sdiv_const" | "udiv_const" | "srem_const" | "urem_const" => {
+            let immediate = num::parse_int_bits(cursor.next()?, 10, 64).map_err(
+                |_| syntax(cursor.line, "invalid integer immediate"),
+            )?;
+            cursor.expect(",")?;
+            let op = match name {
+                "scale_pow2" => ir::UnaryOp::ScalePow2(immediate.to_isize()),
+                "sdiv_const" => ir::UnaryOp::DivideBy(ir::BinaryOp::DivS, immediate),
+                "udiv_const" => ir::UnaryOp::DivideBy(ir::BinaryOp::DivU, immediate),
+                "srem_const" => ir::UnaryOp::DivideBy(ir::BinaryOp::RemS, immediate),
+                _ => ir::UnaryOp::DivideBy(ir::BinaryOp::RemU, immediate),
+            };
+            ParsedOperation::Unary(op, value_id(cursor)?)
+        },
         "clz" | "ctz" | "popcnt" | "bswap" => ParsedOperation::Unary(
             match name {
                 "clz" => ir::UnaryOp::Clz,

@@ -34,7 +34,7 @@ fn select_features(instruction: Instruction, features: X86Features, types: Vec[i
                     Popcnt => features.popcnt,
                     Clz => features.lzcnt,
                     Ctz => features.bmi1,
-                    Bswap => false,
+                    Bswap | ScalePow2(_) | DivideBy(_, _) => false,
                 } {
                 return Instruction::CountBits { dst, op, value }
             }

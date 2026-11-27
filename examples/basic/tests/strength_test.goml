@@ -1,0 +1,105 @@
+package tests;
+
+use ecosystem::goir as ir;
+use ecosystem::goir::amd64;
+use ecosystem::goir::opt;
+use std::testing;
+use std::fs;
+use std::path;
+use std::crypto::hash;
+use std::crypto::rand;
+
+#[test]
+fn native_constant_division_matches_go_at_all_integer_widths() -> () {
+    let functions = Vec::new();
+    let checks = Vec::from_array(
+        ["package generated", "import \"testing\"", "func TestDiv(t *testing.T) {"],
+    );
+    for ty in Vec::from_array([ir::Type::I8, ir::Type::I16, ir::Type::I32, ir::Type::I64]) {
+        let width = ty.integer_width();
+        let sig = Vec::from_array([ty]);
+        let divisors: Vec[i64] = Vec::from_array(
+            [
+                1,
+                -1,
+                2,
+                -8,
+                3,
+                -7,
+                19,
+                127,
+                -128,
+                65537,
+                2147483647,
+                9223372036854775807,
+                -9223372036854775808,
+            ],
+        );
+        for raw in divisors {
+            let d = ir::datum_from_bits(ty, raw);
+            if d.bits() != raw {
+                continue
+            }
+            for op in Vec::from_array(
+                [ir::BinaryOp::DivS, ir::BinaryOp::DivU, ir::BinaryOp::RemS, ir::BinaryOp::RemU],
+            ) {
+                let name = f"F{functions.len()}";
+                let builder = testing::expect_ok(ir::Builder::new(name, sig, sig), "builder");
+                let x = testing::expect_ok(builder.parameters(builder.entry()), "input")[0];
+                let constant = testing::expect_ok(
+                    builder.ins(ir::Operation::Constant(d)),
+                    "divisor",
+                );
+                let value = testing::expect_ok(builder.binary(op, x, constant), "divide");
+                testing::assert_ok(builder.ret(Vec::from_array([value])));
+                let optimized = testing::expect_ok(
+                    opt::optimize(testing::expect_ok(builder.finish(), "source"), opt::OptLevel::O2),
+                    "optimize",
+                );
+                functions.push(optimized);
+                let operator = if op == ir::BinaryOp::DivU || op == ir::BinaryOp::DivS {
+                    "/"
+                } else {
+                    "%"
+                };
+                let cast = if op == ir::BinaryOp::DivU || op == ir::BinaryOp::RemU {
+                    f"uint{width}"
+                } else {
+                    f"int{width}"
+                };
+                checks.push(
+                    f"{{ d := int{width}({raw}); check := func(raw int64) {{ x := int{width}(raw); want := int{width}({cast}(x) {operator} {cast}(d)); if got := {name}(x); got != want {{ t.Fatalf(\"{name} input %v got %v want %v\", x,got,want) }} }}",
+                );
+                checks.push(
+                    "for x := -128; x <= 127; x++ { check(int64(x)) }; for _, x := range []int64{-1<<63,-1<<62,-1<<32,-1<<31,1<<31-1,1<<32-1,1<<62,1<<63-1} { check(x) }; var u uint64 = 3; for i:=0; i<1000; i++ { u = u*6364136223846793005+1; check(int64(u)) } }",
+                );
+            }
+        }
+    }
+    checks.push("}");
+    let package_out = testing::expect_ok(amd64::emit_package("generated", functions), "amd64");
+    testing::assert(
+        !package_out.assembly.contains("IDIV") && !package_out.assembly.contains(" DIV"),
+    );
+    let root = path::join(
+        "_artifact",
+        "constant-div-" + hash::sha256(testing::expect_ok(rand::bytes(16), "directory")),
+    );
+    testing::assert_ok(fs::create_dir_all(root));
+    testing::assert_ok(
+        fs::write_file_structured(
+            path::join(root, "go.mod"),
+            "module constant-division\n\ngo 1.26.0\n",
+        ),
+    );
+    testing::assert_ok(
+        fs::write_file_structured(path::join(root, "generated.go"), package_out.declarations),
+    );
+    testing::assert_ok(
+        fs::write_file_structured(path::join(root, "generated_amd64.s"), package_out.assembly),
+    );
+    testing::assert_ok(
+        fs::write_file_structured(path::join(root, "generated_test.go"), checks.join("\n")),
+    );
+    let _ = run_go(root, Vec::from_array(["test", "."]));
+}

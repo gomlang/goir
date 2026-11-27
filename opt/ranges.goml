@@ -1,0 +1,489 @@
+package opt;
+
+use ecosystem::goir as ir;
+use ecosystem::goir::analysis;
+use std::math::bits;
+
+struct Bounds {
+    lo: u64,
+    hi: u64,
+    smin: i64,
+    smax: i64,
+    zero: u64,
+    one: u64,
+    nonzero: bool,
+}
+
+fn width_mask(width: i64) -> u64 {
+    0xffffffffffffffff >> (64 - width).to_isize()
+}
+
+fn unknown(width: i64) -> Bounds {
+    let mask = width_mask(width);
+    let smax = (mask >> 1).to_i64();
+    Bounds { lo: 0, hi: mask, smin: ~smax, smax, zero: ~mask, one: 0, nonzero: false }
+}
+
+fn signed_bits(raw: u64, width: i64) -> i64 {
+    let shift = (64 - width).to_isize();
+    (raw << shift).to_i64() >> shift
+}
+
+fn exact(raw: u64, width: i64) -> Bounds {
+    let x = raw & width_mask(width);
+    let s = signed_bits(x, width);
+    Bounds { lo: x, hi: x, smin: s, smax: s, zero: ~x, one: x, nonzero: x != 0 }
+}
+
+fn tighten(input: Bounds, width: i64) -> Bounds {
+    let mut b = input;
+    let mask = width_mask(width);
+    if b.one > b.lo {
+        b.lo = b.one;
+    }
+    if ~b.zero < b.hi {
+        b.hi = ~b.zero;
+    }
+    let sign = 1.to_u64() << (width - 1).to_isize();
+    if b.hi < sign || b.lo >= sign {
+        let low = signed_bits(b.lo, width);
+        let high = signed_bits(b.hi, width);
+        if low > b.smin {
+            b.smin = low;
+        }
+        if high < b.smax {
+            b.smax = high;
+        }
+    }
+    if b.smin >= 0 || b.smax < 0 {
+        let low = b.smin.to_u64() & mask;
+        let high = b.smax.to_u64() & mask;
+        if low > b.lo {
+            b.lo = low;
+        }
+        if high < b.hi {
+            b.hi = high;
+        }
+    }
+    let changing = bits::len64(b.hi ^ b.lo);
+    let fixed = if changing == 64 {
+        0.to_u64()
+    } else {
+        0xffffffffffffffff << changing
+    };
+    b.one = b.one | (fixed & b.lo);
+    b.zero = b.zero | (fixed & ~b.hi);
+    b.nonzero = b.nonzero || b.one != 0 || b.lo > 0 || b.smin > 0 || b.smax < 0;
+    b
+}
+
+fn predicate(cc: ir::IntCC, a: isize, b: isize) -> string {
+    cc.name() + f"/{a}/{b}"
+}
+
+struct RangeState {
+    facts: Vec[Bounds],
+    defs: Vec[Option[ir::Operation]],
+    widths: Vec[i64],
+    conditions: HashMap[string, bool],
+    old_facts: Vec[(isize, Bounds)],
+    old_conditions: Vec[(string, Option[bool])],
+}
+
+impl RangeState {
+    fn initialize(self: RangeState, source: ir::Function, value: ir::Value) -> Result[(), ir::Error] {
+        let ty = source.value_type(value)?;
+        let width = if ty == ir::Type::Bool {
+            1
+        } else {
+            ty.integer_width()
+        };
+        self.widths[value.index()] = width;
+        if width > 0 {
+            self.facts[value.index()] = unknown(width);
+        }
+        Ok(())
+    }
+
+    fn record(self: RangeState, cc: ir::IntCC, a: isize, b: isize, truth: bool) -> () {
+        let key = predicate(cc, a, b);
+        self.old_conditions.push((key, self.conditions.get(key)));
+        self.conditions.insert(key, truth);
+    }
+
+    fn restrict(self: RangeState, index: isize, bounds: Bounds) -> () {
+        self.old_facts.push((index, self.facts[index]));
+        self.facts[index] = tighten(bounds, self.widths[index]);
+    }
+
+    fn assume(self: RangeState, value: ir::Value, truth: bool) -> () {
+        self.restrict(
+            value.index(),
+            exact(
+                if truth {
+                    1
+                } else {
+                    0
+                },
+                1,
+            ),
+        );
+        if let Some(ir::Operation::Compare(cc, left, right)) = self.defs[value.index()] {
+            let a = left.index();
+            let b = right.index();
+            let mut x = self.facts[a];
+            let mut y = self.facts[b];
+            let (less, leq, signed) = match cc {
+                SignedLess | SignedLessEqual => (
+                    ir::IntCC::SignedLess,
+                    ir::IntCC::SignedLessEqual,
+                    true,
+                ),
+                _ => (ir::IntCC::UnsignedLess, ir::IntCC::UnsignedLessEqual, false),
+            };
+            if cc == ir::IntCC::Equal || cc == ir::IntCC::NotEqual {
+                let equal = (cc == ir::IntCC::Equal) == truth;
+                for (l, r) in Vec::from_array([(a, b), (b, a)]) {
+                    self.record(ir::IntCC::Equal, l, r, equal);
+                    self.record(ir::IntCC::NotEqual, l, r, !equal);
+                }
+                if equal {
+                    let common = Bounds {
+                        lo: if x.lo > y.lo {
+                            x.lo
+                        } else {
+                            y.lo
+                        },
+                        hi: if x.hi < y.hi {
+                            x.hi
+                        } else {
+                            y.hi
+                        },
+                        smin: if x.smin > y.smin {
+                            x.smin
+                        } else {
+                            y.smin
+                        },
+                        smax: if x.smax < y.smax {
+                            x.smax
+                        } else {
+                            y.smax
+                        },
+                        one: x.one | y.one,
+                        zero: x.zero | y.zero,
+                        nonzero: x.nonzero || y.nonzero,
+                    };
+                    self.restrict(a, common);
+                    self.restrict(b, common);
+                } else {
+                    if x.hi == 0 {
+                        y.nonzero = true;
+                        self.restrict(b, y);
+                    }
+                    if y.hi == 0 {
+                        x.nonzero = true;
+                        self.restrict(a, x);
+                    }
+                }
+            } else {
+                let (l, r) = if truth {
+                    (a, b)
+                } else {
+                    (b, a)
+                };
+                let strict = (cc == less) == truth;
+                let cmp = if strict {
+                    less
+                } else {
+                    leq
+                };
+                self.record(cmp, l, r, true);
+                self.record(
+                    if strict {
+                        leq
+                    } else {
+                        less
+                    },
+                    r,
+                    l,
+                    false,
+                );
+                if strict {
+                    self.record(leq, l, r, true);
+                    self.record(less, r, l, false);
+                }
+                let mut low = self.facts[l];
+                let mut high = self.facts[r];
+                if signed {
+                    let max = high.smax
+                        - (if strict && high.smax != -9223372036854775808 {
+                            1
+                        } else {
+                            0
+                        });
+                    let min = low.smin
+                        + (if strict && low.smin != 9223372036854775807 {
+                            1
+                        } else {
+                            0
+                        });
+                    if max < low.smax {
+                        low.smax = max;
+                    }
+                    if min > high.smin {
+                        high.smin = min;
+                    }
+                } else {
+                    let max = high.hi
+                        - (if strict && high.hi > 0 {
+                            1
+                        } else {
+                            0
+                        });
+                    let min = low.lo
+                        + (if strict && low.lo != 0xffffffffffffffff {
+                            1
+                        } else {
+                            0
+                        });
+                    if max < low.hi {
+                        low.hi = max;
+                    }
+                    if min > high.lo {
+                        high.lo = min;
+                    }
+                }
+                self.restrict(l, low);
+                self.restrict(r, high);
+            }
+        }
+    }
+
+    fn compare(self: RangeState, cc: ir::IntCC, a: ir::Value, b: ir::Value) -> Option[bool] {
+        if let Some(answer) = self.conditions.get(predicate(cc, a.index(), b.index())) {
+            return Some(answer)
+        }
+        let x = self.facts[a.index()];
+        let y = self.facts[b.index()];
+        match cc {
+            Equal | NotEqual => {
+                let same = a == b || (x.lo == x.hi && y.lo == y.hi && x.lo == y.lo);
+                let apart = x.hi < y.lo || y.hi < x.lo || (x.one & y.zero) != 0
+                    || (x.zero & y.one) != 0
+                    || (x.nonzero && y.hi == 0)
+                    || (y.nonzero && x.hi == 0);
+                if same {
+                    Some(cc == ir::IntCC::Equal)
+                } else if apart {
+                    Some(cc == ir::IntCC::NotEqual)
+                } else {
+                    None
+                }
+            },
+            SignedLess => proved(x.smax < y.smin, x.smin >= y.smax),
+            SignedLessEqual => proved(x.smax <= y.smin, x.smin > y.smax),
+            UnsignedLess => proved(x.hi < y.lo, x.lo >= y.hi),
+            UnsignedLessEqual => proved(x.hi <= y.lo, x.lo > y.hi),
+        }
+    }
+
+    fn infer(self: RangeState, operation: ir::Operation, width: i64) -> Bounds {
+        let mut result = unknown(width);
+        match operation {
+            Constant(value) => return exact(value.bits().to_u64(), width),
+            Compare(cc, a, b) => if let Some(truth) = self.compare(cc, a, b) {
+                return exact(
+                    if truth {
+                        1
+                    } else {
+                        0
+                    },
+                    1,
+                )
+            },
+            Binary(op, a, b) => {
+                let x = self.facts[a.index()];
+                let y = self.facts[b.index()];
+                match op {
+                    And => {
+                        result.zero = x.zero | y.zero;
+                        result.one = x.one & y.one;
+                    },
+                    Or => {
+                        result.zero = x.zero & y.zero;
+                        result.one = x.one | y.one;
+                    },
+                    Xor => {
+                        result.zero = (x.zero & y.zero) | (x.one & y.one);
+                        result.one = (x.one & y.zero) | (x.zero & y.one);
+                    },
+                    Add => if y.hi <= result.hi - x.hi {
+                        result.lo = x.lo + y.lo;
+                        result.hi = x.hi + y.hi;
+                    },
+                    Sub => if x.lo >= y.hi {
+                        result.lo = x.lo - y.hi;
+                        result.hi = x.hi - y.lo;
+                    },
+                    _ => (),
+                }
+            },
+            Convert(ir::IntConversion::ZeroExtend, v) | Convert(ir::IntConversion::ZeroExtendTo(_), v) => {
+                let x = self.facts[v.index()];
+                result.lo = x.lo;
+                result.hi = x.hi;
+                result.zero = x.zero;
+                result.one = x.one;
+            },
+            _ => (),
+        }
+        tighten(result, width)
+    }
+}
+
+fn proved(yes: bool, no: bool) -> Option[bool] {
+    if yes {
+        Some(true)
+    } else if no {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+enum Visit {
+    Enter(isize),
+    Leave(isize, isize),
+}
+
+fn refine_ranges(checked: ir::VerifiedFunction, budget: Ref[isize]) -> Result[
+    ir::VerifiedFunction,
+    ir::Error,
+] {
+    let source = checked.function();
+    let blocks = source.blocks();
+    let graph = graph_for_blocks(blocks, budget)?;
+    let state = RangeState {
+        facts: Vec::new(),
+        defs: Vec::new(),
+        widths: Vec::new(),
+        conditions: HashMap::new(),
+        old_facts: Vec::new(),
+        old_conditions: Vec::new(),
+    };
+    for _ in 0..source.value_count() {
+        state.facts.push(unknown(64));
+        state.widths.push(64);
+        state.defs.push(Option::None);
+    }
+    let children: Vec[Vec[isize]] = Vec::new();
+    for block in blocks {
+        children.push(Vec::new());
+        for p in block.parameters {
+            state.initialize(source, p)?;
+        }
+        for ins in block.instructions {
+            spend(budget)?;
+            for result in ins.results {
+                state.initialize(source, result)?;
+            }
+        }
+    }
+    for block in 1..blocks.len() {
+        let parent = graph.immediate_dominator(block)?.ok_or(
+            ir::error(ir::ErrorKind::InvalidState, "missing immediate dominator"),
+        )?;
+        children[parent].push(block);
+    }
+    let mut changed = false;
+    let visits = Vec::from_array([Visit::Enter(0)]);
+    while !visits.is_empty() {
+        spend(budget)?;
+        match visits.remove(visits.len() - 1) {
+            Leave(mark, predicates) => {
+                while state.old_facts.len() > mark {
+                    let (index, prior) = state.old_facts.remove(state.old_facts.len() - 1);
+                    state.facts[index] = prior;
+                }
+                while state.old_conditions.len() > predicates {
+                    let (key, prior) = state.old_conditions.remove(state.old_conditions.len() - 1);
+                    match prior {
+                        Some(truth) => {
+                            state.conditions.insert(key, truth);
+                        },
+                        None => state.conditions.remove(key),
+                    }
+                }
+            },
+            Enter(index) => {
+                visits.push(Visit::Leave(state.old_facts.len(), state.old_conditions.len()));
+                let pred = graph.predecessors(index)?;
+                if pred.len() == 1 {
+                    if let Branch(c, yes, _) = terminator(blocks[pred[0]])? {
+                        state.assume(c, yes.target.index() == index);
+                    }
+                }
+                let mut block = blocks[index];
+                for pos in 0..block.instructions.len() {
+                    spend(budget)?;
+                    let mut ins = block.instructions[pos];
+                    if ins.results.len() != 1 {
+                        continue
+                    }
+                    let dst = ins.results[0];
+                    let width = state.widths[dst.index()];
+                    if width == 0 {
+                        continue
+                    }
+                    let mut replacement = Option::None;
+                    match ins.operation {
+                        Compare(cc, a, b) => if let Some(answer) = state.compare(cc, a, b) {
+                            replacement = Some(ir::Operation::Constant(ir::Datum::Bool(answer)));
+                        },
+                        Binary(op, a, b) => if op.is_checked_shift()
+                            && state.facts[b.index()].hi < width.to_u64() {
+                            let fast = match op {
+                                ShlChecked => ir::BinaryOp::Shl,
+                                ShrSChecked => ir::BinaryOp::ShrS,
+                                _ => ir::BinaryOp::ShrU,
+                            };
+                            replacement = Some(ir::Operation::Binary(fast, a, b));
+                        },
+                        _ => (),
+                    }
+                    state.defs[dst.index()] = Some(ins.operation);
+                    if let Some(op) = replacement {
+                        ins.operation = op;
+                        changed = true;
+                        block.instructions[pos] = ins;
+                    }
+                    state.facts[dst.index()] = state.infer(ins.operation, width);
+                }
+                if let Branch(c, yes, no) = terminator(block)? {
+                    let bounds = state.facts[c.index()];
+                    if bounds.lo == bounds.hi {
+                        block.terminator = Some(
+                            ir::Terminator::Jump(
+                                if bounds.lo != 0 {
+                                    yes
+                                } else {
+                                    no
+                                },
+                            ),
+                        );
+                        blocks[index] = block;
+                        changed = true;
+                    }
+                }
+                for child in children[index] {
+                    visits.push(Visit::Enter(child));
+                }
+            },
+        }
+    }
+    if changed {
+        ir::rewrite_verified(checked, eliminate(blocks, source.value_count(), budget)?)
+    } else {
+        Ok(checked)
+    }
+}

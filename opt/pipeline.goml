@@ -51,9 +51,15 @@ fn snapshot(function: ir::VerifiedFunction, budget: Ref[isize]) -> Result[Snapsh
 }
 
 enum Pass {
+    Aggregate,
     Scalar,
     PromoteSlots,
     Hoist,
+    Strength,
+    Ranges,
+    Diamonds,
+    Thread,
+    Tails,
 }
 
 fn run_pipeline(function: ir::VerifiedFunction, level: OptLevel, options: Options, profile: bool) -> Result[
@@ -76,10 +82,28 @@ fn run_pipeline_budget(
     if level == OptLevel::O0 {
         return Ok(Optimization { function, passes: reports })
     }
-    let sequence = Vec::from_array(
-        [Pass::Scalar, Pass::PromoteSlots, Pass::Scalar, Pass::Hoist, Pass::Scalar],
+    let sequence = Vec::new();
+    if !function.function().stack_slots().is_empty() {
+        sequence.push(Pass::Aggregate);
+    }
+    sequence.extend(
+        Vec::from_array([Pass::Scalar, Pass::PromoteSlots, Pass::Scalar, Pass::Hoist, Pass::Scalar]),
     );
-    let mut current = scalarize(function, budget)?;
+    if level == OptLevel::O2 {
+        sequence.extend(
+            Vec::from_array(
+                [
+                    Pass::Ranges,
+                    Pass::Strength,
+                    Pass::Diamonds,
+                    Pass::Thread,
+                    Pass::Tails,
+                    Pass::Scalar,
+                ],
+            ),
+        );
+    }
+    let mut current = function;
     let mut previous = if profile {
         Option::Some(snapshot(current, budget)?)
     } else {
@@ -88,8 +112,14 @@ fn run_pipeline_budget(
     for pass in sequence {
         let start = Instant::now();
         let (name, next) = match pass {
+            Aggregate => ("sroa", scalarize(current, budget)?),
             Scalar => ("scalar", simplify_fixed_point(current, budget)?),
             PromoteSlots => ("mem2reg", promote_slots(current, budget)?),
+            Diamonds => ("if-conversion", convert_diamonds(current, budget)?),
+            Tails => ("tail-sharing", share_tails(current, budget)?),
+            Thread => ("jump-threading", jump_thread(current, budget)?),
+            Ranges => ("ranges", refine_ranges(current, budget)?),
+            Strength => ("strength", reduce_arithmetic(current, budget)?),
             Hoist => ("licm", hoist_invariants(current, budget)?),
         };
         let elapsed = start.elapsed().as_nanoseconds();

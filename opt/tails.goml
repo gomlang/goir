@@ -1,0 +1,160 @@
+package opt;
+
+use ecosystem::goir as ir;
+use ecosystem::goir::analysis;
+
+/// Include instruction attributes and raw floating-point constant bits.
+/// Operands are encoded below, with block-local SSA names alpha-renamed.
+fn tail_opcode(op: ir::Operation) -> Option[string] {
+    match op {
+        Constant(d) => Some("c/" + d.value_type().name() + "/" + d.bits().to_string()),
+        Binary(kind, _, _) => Some("b/" + kind.name()),
+        Compare(cc, _, _) => Some("i/" + cc.name()),
+        Select(_, _, _) => Some("select"),
+        FloatBinary(kind, _, _) => Some("f/" + kind.name()),
+        FloatCompare(cc, _, _) => Some("fc/" + cc.name()),
+        FloatUnary(kind, _) => Some("fu/" + kind.name()),
+        Unary(kind, _) => Some("u/" + kind.name()),
+        Convert(kind, _) => Some("v/" + kind.name()),
+        FunctionAddr(target) => Some(f"a/{target.index()}"),
+        StackLoad(slot) => Some(f"l/{slot.index()}"),
+        StackStore(slot, _) => Some(f"s/{slot.index()}"),
+        Call(target, _) => Some(f"call/{target.index()}"),
+        CallIndirect(signature, _, _) => Some("indirect/" + signature.text()),
+        _ => None,
+    }
+}
+
+struct TailNames {
+    owner: Vec[isize],
+    ordinal: Vec[isize],
+}
+
+impl TailNames {
+    fn define(self: TailNames, block: isize, value: ir::Value, ordinal: isize) -> () {
+        self.owner[value.index()] = block;
+        self.ordinal[value.index()] = ordinal;
+    }
+
+    fn token(self: TailNames, block: isize, value: ir::Value) -> string {
+        let i = value.index();
+        if self.owner[i] == block {
+            f"l{self.ordinal[i]}"
+        } else {
+            f"e{i}"
+        }
+    }
+}
+
+fn tail_key(
+    source: ir::Function,
+    data: analysis::Analysis,
+    block: ir::BlockData,
+    names: TailNames,
+    budget: Ref[isize],
+) -> Result[Option[string], ir::Error] {
+    let n = block.id.index();
+    let parts = Vec::new();
+    let mut ordinal = 0;
+    for param in block.parameters {
+        spend(budget)?;
+        if !local_uses(data, n, param, budget)? {
+            return Ok(None)
+        }
+        names.define(n, param, ordinal);
+        ordinal += 1;
+        parts.push("param/" + source.value_type(param)?.name());
+    }
+    for ins in block.instructions {
+        spend(budget)?;
+        match tail_opcode(ins.operation) {
+            Some(opcode) => parts.push("op/" + opcode),
+            None => return Ok(None),
+        }
+        for value in ir::operands(ins.operation) {
+            spend(budget)?;
+            parts.push(names.token(n, value));
+        }
+        for result in ins.results {
+            spend(budget)?;
+            if !local_uses(data, n, result, budget)? {
+                return Ok(None)
+            }
+            names.define(n, result, ordinal);
+            ordinal += 1;
+            parts.push("def/" + source.value_type(result)?.name());
+        }
+    }
+    match terminator(block)? {
+        Return(values) => {
+            parts.push("return");
+            for v in values {
+                parts.push(names.token(n, v));
+            }
+        },
+        Trap(code) => parts.push("trap/" + code.name()),
+        _ => return Ok(None),
+    }
+    Ok(Some(parts.join("|")))
+}
+
+fn share_tails(checked: ir::VerifiedFunction, budget: Ref[isize]) -> Result[
+    ir::VerifiedFunction,
+    ir::Error,
+] {
+    let source = checked.function();
+    let blocks = source.blocks();
+    let data = analysis::analyze_verified(checked, budget)?;
+    let names = TailNames { owner: Vec::new(), ordinal: Vec::new() };
+    for _ in 0..source.value_count() {
+        names.owner.push(-1);
+        names.ordinal.push(0);
+    }
+    let representatives: HashMap[string, ir::Block] = HashMap::new();
+    let targets = Vec::new();
+    let mut changed = false;
+    for block in blocks {
+        spend(budget)?;
+        let mut target = block.id;
+        if block.id.index() != 0 {
+            match terminator(block)? {
+                Return(_) | Trap(_) => if let Some(key) = tail_key(
+                    source,
+                    data,
+                    block,
+                    names,
+                    budget,
+                )? {
+                    match representatives.get(key) {
+                        Some(prior) => {
+                            target = prior;
+                            changed = true;
+                        },
+                        None => {
+                            representatives.insert(key, target);
+                        },
+                    }
+                },
+                _ => (),
+            }
+        }
+        targets.push(target);
+    }
+    if !changed {
+        return Ok(checked)
+    }
+    for n in 0..blocks.len() {
+        let mut block = blocks[n];
+        block.terminator = Some(
+            edited_edges(
+                terminator(block)?,
+                |edge| {
+                    spend(budget)?;
+                    Ok(ir::Edge { target: targets[edge.target.index()], arguments: edge.arguments })
+                },
+            )?,
+        );
+        blocks[n] = block;
+    }
+    ir::rewrite_verified(checked, eliminate(blocks, source.value_count(), budget)?)
+}
