@@ -54,6 +54,7 @@ def test_plan(project, compiler, target, jobs):
     # dependency graph so unrelated packages and their test roots stay out of the link.
     deps = {}
     roots = {}
+    production = {}
     for cmd in commands:
         if cmd[1:2] not in (["build"], ["test-build"]) or "--package" not in cmd:
             continue
@@ -62,8 +63,15 @@ def test_plan(project, compiler, target, jobs):
             str(Path(cmd[i + 1]).with_suffix(".core"))
             for i, arg in enumerate(cmd) if arg == "--interface-path"
         ]
+        package = cmd[cmd.index("--package") + 1]
         if cmd[1] == "test-build":
-            roots[cmd[cmd.index("--package") + 1]] = core
+            roots[package] = core
+        else:
+            production[package] = core
+    for package, root in roots.items():
+        base = production.get(package)
+        if base in deps[root]:
+            deps[root] = [edge for edge in deps[root] if edge != base] + deps[base]
     return links, deps, roots
 
 
