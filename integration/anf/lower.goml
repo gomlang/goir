@@ -312,6 +312,8 @@ pub fn lower_with_runtime(file: anf::File) -> Result[NativeModule, ir::Error] {
         constants.insert(c.name, c.value);
     }
     let runtime = Runtime {
+        hooks: Vec::new(),
+        codecs: HashMap::new(),
         host: HashMap::new(),
         allocators: HashMap::new(),
         declarations: Vec::new(),
@@ -369,7 +371,8 @@ pub fn lower_with_runtime(file: anf::File) -> Result[NativeModule, ir::Error] {
             runtime: if runtime.declarations.is_empty() {
                 ""
             } else {
-                "import (\"unsafe\"; \"fmt\")\nvar _ unsafe.Pointer\nvar _=fmt.Print\ntype gomlNativeMap[K comparable,V any] struct{ values map[K]V; seen map[K]bool; order []K }\n"
+                "import (\"unsafe\"; \"fmt\")\n" + standard_support(runtime)
+                    + "\nvar _ unsafe.Pointer\nvar _=fmt.Print\ntype gomlNativeMap[K comparable,V any] struct{ values map[K]V; seen map[K]bool; order []K }\n"
                     + runtime.declarations.join("\n")
                     + "\n"
             },

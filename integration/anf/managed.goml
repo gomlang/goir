@@ -2,6 +2,7 @@ package goir_anf;
 
 use gomlc::anf;
 use gomlc::repr;
+use gomlc::resources;
 use ecosystem::goir as ir;
 use std::bytes;
 use std::crypto::hash;
@@ -12,6 +13,8 @@ pub struct NativeModule {
 }
 
 struct Runtime {
+    hooks: Vec[resources::RuntimeHook],
+    codecs: HashMap[string, bool],
     host: HashMap[string, ir::FuncRef],
     allocators: HashMap[string, ir::FuncRef],
     declarations: Vec[string],
@@ -151,6 +154,21 @@ impl Lowerer {
         let b = self.front.builder();
         let values = self.arguments(scope, args)?;
         match func {
+            Callable { callable: repr::Callable::GoForeign { import_path, symbol, .. }, .. } => {
+                if import_path == "math"
+                    && (symbol == "Float32bits" || symbol == "Float64bits"
+                        || symbol == "Float32frombits"
+                        || symbol == "Float64frombits")
+                    && values.len() == 1 {
+                    return Ok(Vec::from_array([b.bitcast(values[0])?]))
+                }
+                return Err(unsupported("Go foreign call " + import_path + "." + symbol))
+            },
+            Callable { callable: repr::Callable::Runtime(key), .. } if key.starts_with("std.") => return self.standard_call(
+                key,
+                func,
+                values,
+            ),
             Callable { callable: repr::Callable::Runtime(key), .. } | Callable {
                 callable: repr::Callable::Intrinsic(key),
                 ..,

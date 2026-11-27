@@ -1,0 +1,201 @@
+package goir_anf;
+
+use ecosystem::goir as ir;
+use ecosystem::goir::abi;
+use gomlc::anf;
+use gomlc::go_backend as backend;
+use gomlc::repr;
+use gomlc::resources;
+
+fn standard_support(runtime: Runtime) -> string {
+    if runtime.hooks.is_empty() {
+        return ""
+    }
+    let items = Vec::new();
+    backend::emit_runtime_hook_items(items, runtime.hooks, Vec::new());
+    let code = backend::encode_package(backend::File { items }, "main");
+    code.byte_slice("package main".byte_len(), code.byte_len())
+}
+
+fn host_type(t: repr::Type) -> Result[string, ir::Error] {
+    Ok(
+        match t {
+            Unit | Never => "struct{}",
+            Bool => "bool",
+            Int => "int",
+            Uint => "uint",
+            Int8 => "int8",
+            Uint8 => "uint8",
+            Int16 => "int16",
+            Uint16 => "uint16",
+            Int32 | Char => "int32",
+            Uint32 => "uint32",
+            Int64 => "int64",
+            Uint64 => "uint64",
+            Float32 => "float32",
+            Float64 => "float64",
+            String => "string",
+            Tuple { .. } => backend::type_name(t),
+            VecType { elem } => "*"
+                + backend::go_generated_ident(
+                    "_goml_vec_" + backend::go_ident(backend::encode_type(elem)),
+                ),
+            _ => return Err(unsupported("standard runtime type " + backend::encode_type(t))),
+        },
+    )
+}
+
+fn codec_name(t: repr::Type, encode: bool) -> string {
+    let prefix = if encode {
+        "gomlBox"
+    } else {
+        "gomlUnbox"
+    };
+    prefix + backend::go_ident(backend::encode_type(t))
+}
+
+impl Lowerer {
+    fn register_hook(self: Lowerer, key: string) -> Result[(), ir::Error] {
+        let spec = resources::runtime_abi_by_key(key).ok_or(unsupported(key))?;
+        if !self.runtime.hooks.contains(spec.hook) {
+            self.runtime.hooks.push(spec.hook);
+        }
+        Ok(())
+    }
+
+    fn require_scope_cancel(self: Lowerer) -> () {
+        let _ = self.register_hook("std.task.scope_done");
+        if self.runtime.codecs.get("gomlScopeCancel").is_none() {
+            self.runtime.codecs.insert("gomlScopeCancel", true);
+            self.runtime.declarations.push(
+                "func gomlScopeCancel(id int64) <-chan struct{} {return _goml_runtime_std_task_scope_done(id)}",
+            );
+        }
+    }
+
+    fn codec(self: Lowerer, t: repr::Type, encode: bool) -> Result[string, ir::Error] {
+        let fn_name = codec_name(t, encode);
+        if self.runtime.codecs.get(fn_name).is_some() {
+            return Ok(fn_name)
+        }
+        let native = abi::go_type(native_type(t)?);
+        let host = host_type(t)?;
+        let mut body = "";
+        match t {
+            String => {
+                body = if encode {
+                    "return (*byte)(unsafe.Pointer(&v))"
+                } else {
+                    "return *(*string)(unsafe.Pointer(v))"
+                };
+            },
+            Tuple { items } => {
+                let fields = Vec::new();
+                let layout = Vec::new();
+                let convert = Vec::new();
+                for i in 0..items.len() {
+                    let el = items[i];
+                    let storage = abi::go_type(native_type(el)?);
+                    fields.push(f"_{i} " + host_type(el)?);
+                    layout.push(f"F{i} " + storage);
+                    let size = native_type(el)?.memory_bytes();
+                    if size < 8 {
+                        layout.push(f"_ [{8 - size}]byte");
+                    }
+                    let c = self.codec(el, encode)?;
+                    convert.push(
+                        if encode {
+                            f"x.F{i}={c}(v._{i})"
+                        } else {
+                            f"_{i}:{c}(x.F{i})"
+                        },
+                    );
+                }
+                if self.runtime.codecs.get(host).is_none() {
+                    self.runtime.codecs.insert(host, true);
+                    self.runtime.declarations.push(
+                        "type " + host + " struct{" + fields.join(";") + "}",
+                    );
+                }
+                let record = "struct{" + layout.join(";") + "}";
+                body = if encode {
+                    "x:=new(" + record + "); " + convert.join(";")
+                        + ";return (*byte)(unsafe.Pointer(x))"
+                } else {
+                    "x:=(*" + record + ")(unsafe.Pointer(v));return " + host + "{"
+                        + convert.join(",")
+                        + "}"
+                };
+            },
+            VecType { elem } => {
+                let name = host.byte_slice(1, host.byte_len());
+                let elem_host = host_type(elem)?;
+                let elem_native = abi::go_type(native_type(elem)?);
+                let c = self.codec(elem, encode)?;
+                if self.runtime.codecs.get(name).is_none() {
+                    self.runtime.codecs.insert(name, true);
+                    self.runtime.declarations.push(
+                        "type " + name + " struct{items []" + elem_host + "}",
+                    );
+                }
+                body = if encode {
+                    "if v==nil{return nil};out:=make([]" + elem_native
+                        + ",len(v.items));for i,x:=range v.items{out[i]="
+                        + c
+                        + "(x)};return (*byte)(unsafe.Pointer(&out))"
+                } else {
+                    "if v==nil{return nil};src:=*(*[]" + elem_native
+                        + ")(unsafe.Pointer(v));out:=make([]"
+                        + elem_host
+                        + ",len(src));for i,x:=range src{out[i]="
+                        + c
+                        + "(x)};return &"
+                        + name
+                        + "{items:out}"
+                };
+            },
+            _ => {
+                body = "return "
+                    + (if encode {
+                        native
+                    } else {
+                        host
+                    })
+                    + "(v)";
+            },
+        }
+        let (input, output) = if encode {
+            (host, native)
+        } else {
+            (native, host)
+        };
+        self.runtime.declarations.push(
+            "func " + fn_name + "(v " + input + ") " + output + "{" + body + "}",
+        );
+        self.runtime.codecs.insert(fn_name, true);
+        Ok(fn_name)
+    }
+
+    fn standard_call(self: Lowerer, key: string, callable: anf::Imm, values: Vec[ir::Value]) -> Result[
+        Vec[ir::Value],
+        ir::Error,
+    ] {
+        let (params, ret) = match anf::imm_type(callable) {
+            Func { params, ret_ty } => (params, ret_ty),
+            _ => return Err(unsupported(key)),
+        };
+        self.register_hook(key)?;
+        let args = Vec::new();
+        for i in 0..params.len() {
+            args.push(self.codec(params[i], false)? + f"(a{i})");
+        }
+        let expr = backend::runtime_hook_name(key) + "(" + args.join(",") + ")";
+        let code = match ret {
+            Unit | Never => expr,
+            Channel { .. } if key == "std.task.scope_done" => "src:=" + expr
+                + ";var ch chan bool;if src!=nil{ch=make(chan bool);go func(){<-src;close(ch)}()};return (*byte)(unsafe.Pointer(&ch))",
+            _ => "return " + self.codec(ret, true)? + "(" + expr + ")",
+        };
+        self.runtime_call(signature(params, ret)?, values, code)
+    }
+}

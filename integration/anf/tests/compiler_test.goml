@@ -186,3 +186,20 @@ fn maps_constants_and_unsigned_shift_counts_match_go() -> () {
             + "(-1,n));v!=uint8(uint8(255)<<uint64(n)){t.Fatal(n,v)}} }\n",
     );
 }
+
+#[test]
+fn filesystem_runtime_preserves_bytes_and_structured_error() -> () {
+    let source = "fn size(p:string) -> isize { let (ok, data, kind, _, _, _) = __goml_std_host_read_bytes_v2(p); if ok { data.len() } else { -kind } }\nfn main() -> () { let _=size(\"go.mod\"); }";
+    let f = compiler::compile_source("runtime.goml", source);
+    let native = testing::expect_ok(
+        adapter::lower_with_runtime(f.anf_value),
+        "lower filesystem ANF",
+    );
+    native_oracle(
+        native.module,
+        native.runtime,
+        "package generated\nimport (\"testing\";\"os\";\"unsafe\")\nfunc TestFS(t *testing.T){p:=t.TempDir()+\"/input\";run:=func()int64{return "
+            + adapter::symbol_name("size")
+            + "((*byte)(unsafe.Pointer(&p)))};if err:=os.WriteFile(p,[]byte{0,255,127},0600);err!=nil{t.Fatal(err)};if n:=run();n!=3{t.Fatal(n)};os.Remove(p);if n:=run();n>=0{t.Fatal(n)}}",
+    );
+}
