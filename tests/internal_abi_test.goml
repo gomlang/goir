@@ -1,0 +1,34 @@
+package tests;
+
+use ecosystem::goir as ir;
+use ecosystem::goir::abi;
+use std::testing;
+
+#[test]
+fn internal_layout_separates_register_banks_stack_results_and_spill_homes() -> () {
+    let inputs = Vec::new();
+    for _ in 0..9 {
+        inputs.push(ir::Type::I8);
+        inputs.push(ir::Type::F32);
+    }
+    inputs.push(ir::Type::I16);
+    for _ in 0..7 {
+        inputs.push(ir::Type::F64);
+    }
+    let sig = testing::expect_ok(ir::Signature::new(inputs, inputs), "signature");
+    let profile = testing::expect_ok(abi::GoRuntimeProfile::select(1, 26), "profile");
+    let plan = abi::internal_signature(profile, abi::InternalArch::Amd64, sig);
+    testing::assert_eq(plan.parameters[16], abi::InternalLocation::Register("R11"));
+    testing::assert_eq(plan.parameters[18], abi::InternalLocation::Stack(0));
+    testing::assert_eq(plan.parameters[25], abi::InternalLocation::Stack(8));
+    testing::assert_eq(plan.results[18], abi::InternalLocation::Stack(16));
+    testing::assert_eq(plan.results[25], abi::InternalLocation::Stack(24));
+    testing::assert(plan.spill_offsets[0] == Option::Some(32));
+    testing::assert(plan.spill_offsets[1] == Option::Some(36));
+    testing::assert(plan.spill_offsets[18] == Option::None);
+    testing::assert_eq(plan.frame_bytes, 152);
+    let arm = abi::internal_signature(profile, abi::InternalArch::Arm64, sig);
+    testing::assert_eq(arm.parameters[18], abi::InternalLocation::Register("R9"));
+    testing::assert_eq(arm.parameters[25], abi::InternalLocation::Register("F15"));
+    testing::assert(abi::GoRuntimeProfile::select(1, 27).is_err());
+}

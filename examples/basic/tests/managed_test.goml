@@ -1,0 +1,129 @@
+package tests;
+
+use ecosystem::goir as ir;
+use ecosystem::goir::amd64;
+use ecosystem::goir::regalloc;
+use std::env;
+use std::process;
+use std::time;
+use std::utf8;
+use utf8::BytesUtf8;
+use std::crypto::hash;
+use std::crypto::rand;
+use std::fs;
+use std::path;
+use std::testing;
+
+#[test]
+fn generated_managed_frames_keep_references_across_gc_and_stack_growth() -> () {
+    let module = ir::ModuleBuilder::new();
+    let refs = Vec::from_array([ir::Type::GcRef]);
+    let produce = testing::expect_ok(
+        module.import(
+            "Produce",
+            testing::expect_ok(ir::Signature::new(Vec::new(), refs), "signature"),
+        ),
+        "producer",
+    );
+    let collect = testing::expect_ok(
+        module.import(
+            "Collect",
+            testing::expect_ok(ir::Signature::new(Vec::new(), Vec::new()), "signature"),
+        ),
+        "collector",
+    );
+    let f = testing::expect_ok(
+        module.declare("Hold", testing::expect_ok(ir::Signature::new(refs, refs), "signature")),
+        "hold",
+    );
+    let b = testing::expect_ok(ir::Builder::for_function(f), "builder");
+    let slot = testing::expect_ok(b.stack_slot(ir::Type::GcRef), "slot");
+    let p = testing::expect_ok(b.parameters(b.entry()), "args")[0];
+    testing::assert_ok(b.stack_store(slot, p));
+    let heap = testing::expect_ok(b.call(produce, Vec::new()), "heap result")[0];
+    let _ = testing::expect_ok(b.call(collect, Vec::new()), "GC");
+    let arg = testing::expect_ok(b.stack_load(slot), "reload");
+    let consume = testing::expect_ok(
+        module.import(
+            "Consume",
+            testing::expect_ok(ir::Signature::new(refs, Vec::new()), "signature"),
+        ),
+        "consumer",
+    );
+    let _ = testing::expect_ok(b.call(consume, Vec::from_array([arg])), "consume");
+    let _ = testing::expect_ok(b.call(collect, Vec::new()), "second GC");
+    testing::assert_ok(b.ret(Vec::from_array([heap])));
+    testing::assert_ok(module.define(f, testing::expect_ok(b.finish(), "function")));
+    let finished = testing::expect_ok(module.finish(), "module");
+    let output = testing::expect_ok(amd64::emit_module("generated", finished), "generate assembly");
+    let dir = path::join(
+        "_artifact",
+        "goir-managed-" + hash::sha256(testing::expect_ok(rand::bytes(16), "random")),
+    );
+    testing::assert_ok(fs::create_dir_all(dir));
+    testing::assert_ok(
+        fs::write_file_structured(path::join(dir, "go.mod"), "module managedprobe\n\ngo 1.26.0\n"),
+    );
+    testing::assert_ok(fs::write_file_structured(path::join(dir, "hold_amd64.s"), output.assembly));
+    testing::assert_ok(fs::write_file_structured(path::join(dir, "hold.go"), output.declarations));
+    testing::assert_ok(
+        fs::write_file_structured(
+            path::join(dir, "probe.go"),
+            "package generated\nimport \"runtime\"\nfunc Produce() *byte { p:=new([128]byte); p[0]=91; return &p[0] }\nfunc Consume(p *byte) { if *p != 32 { panic(\"bad argument\") } }\n//go:noinline\nfunc grow(depth int, p *[2048]byte) { var q [2048]byte; if depth>0 { grow(depth-1,&q) } else { runtime.GC() }; p[0]+=q[1] }\nfunc Collect() { var q [2048]byte; grow(40,&q) }\n",
+        ),
+    );
+    testing::assert_ok(
+        fs::write_file_structured(
+            path::join(dir, "probe_test.go"),
+            "package generated\nimport \"testing\"\nfunc TestManaged(t *testing.T){ for i:=0;i<15;i++ { var x byte=32; if p:=Hold(&x); *p!=91 { t.Fatal(*p) } } }\n",
+        ),
+    );
+    let result = run_go(dir, Vec::from_array(["test", "-count=1", "-timeout=30s", "-v", "."]));
+    testing::assert(result.contains("PASS"));
+    let target = amd64::Target {
+        architecture: amd64::Architecture::Arm64,
+        cpu_features: Vec::new(),
+        ..amd64::Target::standard(),
+    };
+    let arm = testing::expect_ok(
+        amd64::emit_module_for_target_with_algorithm(
+            "generated",
+            finished,
+            target,
+            regalloc::Options::standard(),
+            regalloc::Algorithm::Global,
+        ),
+        "arm64 managed",
+    );
+    testing::assert_ok(fs::write_file_structured(path::join(dir, "hold_arm64.s"), arm.assembly));
+    let cross = testing::expect_ok(
+        process::Command::new("go").args(Vec::from_array(["test", "-c", "-o", "test-arm64", "."])).current_dir(
+            dir,
+        ).env("GOOS", "linux").env("GOARCH", "arm64").env("CGO_ENABLED", "0").env(
+            "GOTOOLCHAIN",
+            "local",
+        ).output_timeout_structured(time::Duration::from_seconds(90)),
+        "arm64 link",
+    );
+    if cross.status().code().unwrap_or(-1) != 0 {
+        testing::fail(testing::expect_ok(cross.stderr().to_string_utf8(), "stderr"));
+    }
+    let qemu = env::var_structured("GOIR_QEMU_AARCH64").unwrap_or(
+        process::look_path_structured("qemu-aarch64").unwrap_or(""),
+    );
+    if qemu != "" {
+        let run = testing::expect_ok(
+            process::Command::new(qemu).args(
+                Vec::from_array([path::join(dir, "test-arm64"), "-test.v"]),
+            ).output_timeout_structured(time::Duration::from_seconds(90)),
+            "arm64 managed GC",
+        );
+        if run.status().code().unwrap_or(-1) != 0 {
+            testing::fail(
+                testing::expect_ok(run.stdout().to_string_utf8(), "stdout")
+                    + testing::expect_ok(run.stderr().to_string_utf8(), "stderr"),
+            );
+        }
+    }
+    testing::assert_ok(fs::remove_dir_all(dir));
+}

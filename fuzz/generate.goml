@@ -266,6 +266,7 @@ pub fn manifest(case: Case) -> string {
                 F32(value) => f"arg=f32bits:{float32_to_bits(value)}",
                 F64(value) => f"arg=f64bits:{float64_to_bits(value)}",
                 FuncPtr(sig, token) => f"arg=funcptr:{token}:" + sig.text(),
+                GcRef(bits) => f"arg=gcref:{bits}",
                 Ptr(bits) => f"arg=ptr:{bits}",
                 Bool(value) => f"arg=bool:{value}",
             },

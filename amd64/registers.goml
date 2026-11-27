@@ -446,8 +446,25 @@ fn emit_allocated_lines(allocation: regalloc::Allocation, header: bool, lines: V
         lines.push("#include \"funcdata.h\"");
         lines.push("");
     }
+    let maps = if function.has_managed_references() {
+        Option::Some(abi::allocated_maps(allocation, plan, base, locals, stack_slots)?)
+    } else {
+        Option::None
+    };
+    let args_symbol = f"goirArgs_{name}";
+    let locals_symbol = f"goirLocals_{name}";
+    if let Some(out) = maps {
+        lines.push("#include \"textflag.h\"");
+        lines.push(out.args.assembly(args_symbol)?);
+        lines.push(out.locals.assembly(locals_symbol)?);
+    }
     lines.push(f"TEXT ·{name}(SB), $" + frame_bytes.to_string() + f"-{argument_bytes}");
-    lines.push("    NO_LOCAL_POINTERS");
+    if maps.is_some() {
+        lines.push(f"    FUNCDATA $FUNCDATA_ArgsPointerMaps, {args_symbol}<>(SB)");
+        lines.push(f"    FUNCDATA $FUNCDATA_LocalsPointerMaps, {locals_symbol}<>(SB)");
+    } else {
+        lines.push("    NO_LOCAL_POINTERS");
+    }
     initialize_slots(lines, function, locals);
     let serial = Ref::new(0);
     let blocks = allocation.function().blocks();
@@ -469,6 +486,12 @@ fn emit_allocated_lines(allocation: regalloc::Allocation, header: bool, lines: V
         let index = block.index;
         lines.push(f"block{index}:");
         for pos in 0..block.instructions.len() {
+            if let Some(out) = maps {
+                let row = out.points[index][pos];
+                if row >= 0 {
+                    lines.push(f"    PCDATA $PCDATA_StackMapIndex, ${row}");
+                }
+            }
             let instruction = block.instructions[pos];
             let start = lines.len();
             allocated_instruction(lines, instruction, base, locals, allocation.function(), serial)?;
@@ -605,7 +628,19 @@ fn emit_target_package(
         assembly.push(compiled.assembly);
         declarations.push(compiled.declaration);
     }
-    Result::Ok(Package { assembly: assembly.join("\n"), declarations: declarations.join("\n") })
+    let mut build_tag = "";
+    for function in functions {
+        if function.has_managed_references() {
+            build_tag = "//go:build go1.26 && !go1.27\n\n";
+            break;
+        }
+    }
+    Result::Ok(
+        Package {
+            assembly: build_tag + assembly.join("\n"),
+            declarations: build_tag + declarations.join("\n"),
+        },
+    )
 }
 
 pub fn emit_module(name: string, module: ir::Module) -> Result[Package, ir::Error] {

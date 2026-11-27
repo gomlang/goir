@@ -1,0 +1,40 @@
+package tests;
+
+use ecosystem::goir as ir;
+use ecosystem::goir::reader;
+use std::testing;
+
+#[test]
+fn managed_references_reject_forged_addresses_and_raw_accesses() -> () {
+    let b = testing::expect_ok(
+        ir::Builder::new(
+            "Refs",
+            Vec::from_array([ir::Type::Ptr, ir::Type::GcRef]),
+            Vec::from_array([ir::Type::GcRef]),
+        ),
+        "builder",
+    );
+    let args = testing::expect_ok(b.parameters(b.entry()), "parameters");
+    let nil = testing::expect_ok(b.ins(ir::Operation::Constant(ir::Datum::GcRef(0))), "nil");
+    testing::assert_err(b.ins(ir::Operation::Constant(ir::Datum::GcRef(1))));
+    testing::assert_err(b.bitcast(args[1]));
+    testing::assert_err(b.binary(ir::BinaryOp::Add, args[1], args[1]));
+    let offset = testing::expect_ok(b.iconst(0), "offset");
+    testing::assert_err(b.ins(ir::Operation::PtrAdd(args[1], offset)));
+    let flags = ir::MemFlags::standard();
+    testing::assert_err(b.load(ir::Type::GcRef, args[0], 0, 8, ir::MemExtend::Exact, flags));
+    testing::assert_err(b.store(nil, args[0], 0, 8, flags));
+    testing::assert_ok(b.ret(Vec::from_array([nil])));
+    let f = testing::expect_ok(b.finish(), "function");
+    let roundtrip = testing::expect_ok(
+        reader::read(testing::expect_ok(ir::display(f), "display")),
+        "read",
+    );
+    testing::assert_eq(
+        testing::expect_ok(
+            ir::interpret(roundtrip, Vec::from_array([ir::Datum::Ptr(0), ir::Datum::GcRef(0)]), 20),
+            "execute",
+        )[0],
+        ir::Datum::GcRef(0),
+    );
+}

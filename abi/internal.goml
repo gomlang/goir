@@ -1,0 +1,130 @@
+package abi;
+
+use ecosystem::goir::{Error, ErrorKind, Signature, Type, error};
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum GoRuntimeProfile {
+    Go1_26,
+}
+
+impl GoRuntimeProfile {
+    pub fn select(major: isize, minor: isize) -> Result[GoRuntimeProfile, Error] {
+        if major == 1 && minor == 26 {
+            return Result::Ok(GoRuntimeProfile::Go1_26)
+        }
+        Result::Err(error(ErrorKind::Unsupported, "runtime profile requires Go 1.26"))
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum InternalArch {
+    Amd64,
+    Arm64,
+}
+
+impl InternalArch {
+    pub fn closure_register(self: InternalArch) -> string {
+        match self {
+            Amd64 => "DX",
+            Arm64 => "R26",
+        }
+    }
+
+    pub fn goroutine_register(self: InternalArch) -> string {
+        match self {
+            Amd64 => "R14",
+            Arm64 => "R28",
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum InternalLocation {
+    Register(string),
+    Stack(isize),
+}
+
+pub struct InternalPlan {
+    pub parameters: Vec[InternalLocation],
+    pub results: Vec[InternalLocation],
+    pub spill_offsets: Vec[Option[isize]],
+    pub frame_bytes: isize,
+}
+
+fn internal_width(ty: Type) -> isize {
+    match ty {
+        I8 | Bool => 1,
+        I16 => 2,
+        I32 | F32 => 4,
+        _ => 8,
+    }
+}
+
+fn assign_internal(types: Vec[Type], arch: InternalArch, stack: Ref[isize]) -> Vec[InternalLocation] {
+    let integers = Ref::new(0);
+    let floats = Ref::new(0);
+    let locations = Vec::new();
+    let amd_integers = Vec::from_array(["AX", "BX", "CX", "DI", "SI", "R8", "R9", "R10", "R11"]);
+    for ty in types {
+        let position = if ty.is_float() {
+            floats
+        } else {
+            integers
+        };
+        let index = position.get();
+        let limit = match arch {
+            Arm64 => 16,
+            Amd64 => if ty.is_float() {
+                15
+            } else {
+                9
+            },
+        };
+        if index < limit {
+            let register = match arch {
+                Arm64 => if ty.is_float() {
+                    f"F{index}"
+                } else {
+                    f"R{index}"
+                },
+                Amd64 => if ty.is_float() {
+                    f"X{index}"
+                } else {
+                    amd_integers[index]
+                },
+            };
+            locations.push(InternalLocation::Register(register));
+            position.set(index + 1);
+        } else {
+            let size = internal_width(ty);
+            let offset = align_up(stack.get(), size);
+            locations.push(InternalLocation::Stack(offset));
+            stack.set(offset + size);
+        }
+    }
+    stack.set(align_up(stack.get(), 8));
+    locations
+}
+
+pub fn internal_signature(profile: GoRuntimeProfile, arch: InternalArch, signature: Signature) -> InternalPlan {
+    match profile {
+        Go1_26 => (),
+    }
+    let stack = Ref::new(0);
+    let inputs = signature.parameter_types();
+    let parameters = assign_internal(inputs, arch, stack);
+    let results = assign_internal(signature.result_types(), arch, stack);
+    let spill_offsets = Vec::new();
+    for index in 0..inputs.len() {
+        match parameters[index] {
+            Register(_) => {
+                let size = internal_width(inputs[index]);
+                let offset = align_up(stack.get(), size);
+                spill_offsets.push(Option::Some(offset));
+                stack.set(offset + size);
+            },
+            Stack(_) => spill_offsets.push(Option::None),
+        }
+    }
+    InternalPlan { parameters, results, spill_offsets, frame_bytes: align_up(stack.get(), 8) }
+}

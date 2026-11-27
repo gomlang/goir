@@ -139,6 +139,7 @@ fn instruction(cursor: Cursor, references: Vec[ir::FuncRef], data: HashMap[strin
             let ptr = value_id(cursor)?;
             ParsedOperation::Store(value, ptr, memory_offset(cursor)?, width, flags)
         },
+        "null_ref" => ParsedOperation::Constant(ir::Datum::GcRef(0)),
         "ptrconst" => ParsedOperation::Constant(
             ir::Datum::Ptr(
                 num::parse_uint_bits(cursor.next()?, 10, 64).map_err(

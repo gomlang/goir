@@ -68,7 +68,7 @@ impl Type {
             Bool | I8 => 1,
             I16 => 2,
             I32 | F32 => 4,
-            I64 | Ptr | F64 | FuncPtr(_) => 8,
+            I64 | GcRef | Ptr | F64 | FuncPtr(_) => 8,
         }
     }
 }
@@ -83,6 +83,14 @@ fn check_access(
     store: bool,
 ) -> Result[(), Error] {
     require_type(function, ptr, Type::Ptr)?;
+    if ty == Type::GcRef {
+        return Err(
+            error(
+                ErrorKind::TypeMismatch,
+                "raw memory access cannot read or write managed references",
+            ),
+        )
+    }
     if width != 1 && width != 2 && width != 4 && width != 8 {
         return Err(error(ErrorKind::InvalidArgument, "invalid memory access width"))
     }

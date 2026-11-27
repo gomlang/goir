@@ -472,6 +472,13 @@ pub fn check(allocation: Allocation) -> Result[(), ir::Error] {
 }
 
 pub fn check_with_budget(allocation: Allocation, budget: Ref[isize]) -> Result[(), ir::Error] {
+    check_plan(allocation, budget, Option::None)
+}
+
+fn check_plan(allocation: Allocation, budget: Ref[isize], roots: Option[Vec[SafepointRoots]]) -> Result[
+    (),
+    ir::Error,
+] {
     spend(budget)?;
     if allocation.locations.len() != allocation.function().register_count()
         || allocation.register_count() < 0
@@ -603,6 +610,9 @@ pub fn check_with_budget(allocation: Allocation, budget: Ref[isize]) -> Result[(
         if state.is_none() {
             return Result::Err(checker_error("machine block was not reached"))
         }
+    }
+    if let Some(output) = roots {
+        collect_roots(allocation, incoming, constants, budget, output)?;
     }
     Result::Ok(())
 }

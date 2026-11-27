@@ -3,6 +3,7 @@ package goir;
 #[derive(Debug, PartialEq, Eq)]
 pub enum Type {
     Ptr,
+    GcRef,
     I64,
     I8,
     I16,
@@ -221,6 +222,7 @@ pub fn error(kind: ErrorKind, message: string) -> Error {
 #[derive(Debug)]
 pub enum Datum {
     Ptr(u64),
+    GcRef(u64),
     I64(i64),
     I8(i8),
     I16(i16),
@@ -235,6 +237,7 @@ impl Datum {
     pub fn value_type(self: Datum) -> Type {
         match self {
             Ptr(_) => Type::Ptr,
+            GcRef(_) => Type::GcRef,
             I64(_) => Type::I64,
             I8(_) => Type::I8,
             I16(_) => Type::I16,
@@ -489,6 +492,23 @@ impl Function {
         last.offset + last.size
     }
 
+    pub fn has_managed_references(self: Function) -> bool {
+        if self.inputs.contains(Type::GcRef) || self.outputs.contains(Type::GcRef) {
+            return true
+        }
+        for value in self.values {
+            if value.ty == Type::GcRef {
+                return true
+            }
+        }
+        for slot in self.slots {
+            if slot.kind == StackKind::PrivateScalar(Type::GcRef) {
+                return true
+            }
+        }
+        false
+    }
+
     pub fn value_count(self: Function) -> isize {
         self.values.len()
     }
@@ -623,6 +643,14 @@ fn require_float(function: Function, value: Value) -> Result[Type, Error] {
 
 fn operation_types(function: Function, operation: Operation) -> Result[Vec[Type], Error] {
     match operation {
+        Constant(Datum::GcRef(bits)) => {
+            if bits != 0 {
+                return Err(
+                    error(ErrorKind::InvalidArgument, "managed reference constants must be nil"),
+                )
+            }
+            Ok(Vec::from_array([Type::GcRef]))
+        },
         Constant(Datum::FuncPtr(signature, bits)) => {
             if bits != 0 {
                 return Err(

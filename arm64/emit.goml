@@ -50,8 +50,26 @@ pub fn emit_function(lines: Vec[string], allocation: regalloc::Allocation) -> Re
     }
     let frame = Frame { spills, locals };
     let name = source.name();
+    let maps = if source.has_managed_references() {
+        let actual_frame = ((frame_bytes + 8) / 16 + 1) * 16;
+        Option::Some(abi::allocated_maps(allocation, plan, spills, locals, (actual_frame - 8) / 8)?)
+    } else {
+        Option::None
+    };
+    let args_symbol = f"goirArgs_{name}";
+    let locals_symbol = f"goirLocals_{name}";
+    if let Some(out) = maps {
+        lines.push("#include \"textflag.h\"");
+        lines.push(out.args.assembly(args_symbol)?);
+        lines.push(out.locals.assembly(locals_symbol)?);
+    }
     lines.push(f"TEXT ·{name}(SB), ${frame_bytes}-{plan.argument_bytes}");
-    lines.push("    NO_LOCAL_POINTERS");
+    if maps.is_some() {
+        lines.push(f"    FUNCDATA $FUNCDATA_ArgsPointerMaps, {args_symbol}<>(SB)");
+        lines.push(f"    FUNCDATA $FUNCDATA_LocalsPointerMaps, {locals_symbol}<>(SB)");
+    } else {
+        lines.push("    NO_LOCAL_POINTERS");
+    }
     for word in 0..((source.local_bytes() + 7) / 8) {
         lines.push(f"    MOVD ZR, {locals + word*8}(RSP)");
     }
@@ -68,6 +86,12 @@ pub fn emit_function(lines: Vec[string], allocation: regalloc::Allocation) -> Re
         let n = block.index;
         lines.push(f"block{n}:");
         for pos in 0..block.instructions.len() {
+            if let Some(out) = maps {
+                let row = out.points[n][pos];
+                if row >= 0 {
+                    lines.push(f"    PCDATA $PCDATA_StackMapIndex, ${row}");
+                }
+            }
             let start = lines.len();
             let inst = block.instructions[pos];
             if let mach::Instruction::Binary { op, .. } = inst.instruction {
@@ -165,8 +189,18 @@ pub fn emit_module_with_algorithm(
         declarations.push(declaration);
         lines.push("");
     }
+    let mut tag = "";
+    for f in module.functions() {
+        if f.has_managed_references() {
+            tag = "//go:build go1.26 && !go1.27\n\n";
+            break;
+        }
+    }
     abi::emit_data(
         module,
-        abi::Package { assembly: lines.join("\n"), declarations: declarations.join("\n") },
+        abi::Package {
+            assembly: tag + lines.join("\n"),
+            declarations: tag + declarations.join("\n"),
+        },
     )
 }
