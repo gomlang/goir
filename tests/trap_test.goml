@@ -66,6 +66,6 @@ fn source_coordinates_follow_explicit_faults() -> () {
             testing::expect_ok(amd64::emit_stack(optimized), "stack"),
         ],
     ) {
-        testing::assert(asm.assembly.contains("#line 47 \"lib/index.goml\"\n    UD2"));
+        testing::assert(asm.assembly.contains("#line 47 \"lib/index.goml\"\n\n    UD2"));
     }
 }

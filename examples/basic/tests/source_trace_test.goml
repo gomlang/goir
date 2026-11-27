@@ -1,0 +1,39 @@
+package tests;
+
+use ecosystem::goir as ir;
+use ecosystem::goir::amd64;
+use ecosystem::goir::reader;
+use ecosystem::goir::opt;
+use std::fs;
+use std::testing;
+
+#[test]
+fn native_panic_trace_resolves_original_inlined_call_site() -> () {
+    let source = "module {\nimport Fault() -> ()\ninternal Inner() -> ()\ndeclare Outer() -> ()\nfunction Inner() -> () {\nsource 73 9 - 7372632f696e6e65722e676f6d6c\nblock0():\nat s0 call Fault()\nreturn\n}\nfunction Outer() -> () {\nsource 19 4 - 7372632f6f757465722e676f6d6c\nblock0():\nat s0 call Inner()\nreturn\n}\n}";
+    let module = testing::expect_ok(
+        opt::optimize_module(
+            testing::expect_ok(reader::read_module(source), "read"),
+            opt::OptLevel::O2,
+        ),
+        "inline",
+    );
+    let code = testing::expect_ok(amd64::emit_module("trace", module), "emit");
+    let dir = "_artifact/goir-source-trace";
+    testing::assert_ok(fs::create_dir_all(dir));
+    testing::assert_ok(fs::write_file_structured(dir + "/go.mod", "module trace\n\ngo 1.26\n"));
+    testing::assert_ok(fs::write_file_structured(dir + "/asm_amd64.s", code.assembly));
+    testing::assert_ok(
+        fs::write_file_structured(
+            dir + "/trace.go",
+            code.declarations + "\nfunc Fault() { panic(\"fixture\") }\n",
+        ),
+    );
+    testing::assert_ok(
+        fs::write_file_structured(
+            dir + "/trace_test.go",
+            "package trace\nimport (\"runtime/debug\"; \"strings\"; \"testing\")\nfunc TestTrace(t *testing.T) { defer func() { stack:=string(debug.Stack()); if recover()==nil || !strings.Contains(stack,\"src/inner.goml:73\") { t.Fatal(stack) } }(); Outer() }\n",
+        ),
+    );
+    let _ = run_go(dir, Vec::from_array(["test", "-count=1", "."]));
+    testing::assert_ok(fs::remove_dir_all(dir));
+}

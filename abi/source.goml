@@ -11,7 +11,9 @@ pub fn annotate(
     if let Some(id) = location {
         let point = function.source_point(id)?;
         let file = point.file.replace("\\", "\\\\").replace("\"", "\\\"");
-        let directive = f"#line {point.line} " + "\"" + file + "\"\n";
+        // The Go 1.26 assembler attributes the first physical line following
+        // a #line directive to n-1. Advance once before emitting the opcode.
+        let directive = f"#line {point.line} " + "\"" + file + "\"\n\n";
         for i in start..lines.len() {
             if lines[i].starts_with("    ") {
                 lines[i] = directive + lines[i];
