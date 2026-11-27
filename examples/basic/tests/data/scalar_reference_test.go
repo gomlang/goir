@@ -10,6 +10,7 @@ import (
 	spilled "goir-scalar-test/spilled"
 	"math"
 	"math/bits"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -431,6 +432,41 @@ func TestBranchTables(t *testing.T) {
 			}
 			if d, s := variant.dense(index), variant.sparse(index); d != dense || s != sparse {
 				t.Fatalf("table index %d yielded (%d, %d), want (%d, %d)", index, d, s, dense, sparse)
+			}
+		}
+	}
+}
+
+func packed[T any](args ...T) []T { return args }
+
+func narrowOracle[T ~int8 | ~int16](a, b T, width int) []T {
+	mask := (uint64(1) << width) - 1
+	x, y := uint64(a)&mask, uint64(b)&mask
+	shift := y & uint64(width-1)
+	reverse := (-shift) & uint64(width-1)
+	ctz := bits.TrailingZeros64(x)
+	if x == 0 {
+		ctz = width
+	}
+	return []T{a + b, a - b, a * b, a & b, a | b, a ^ b, a << shift, T(x >> shift), a >> shift,
+		T(x<<shift | x>>reverse), T(x>>shift | x<<reverse), min(a, b), max(a, b),
+		T(min(x, y)), T(max(x, y)), a / b, T(x / y), a % b, T(x % y), T(bits.LeadingZeros64(x) - (64 - width)), T(ctz), T(bits.OnesCount64(x)), T(bits.ReverseBytes64(x) >> (64 - width))}
+}
+
+func TestNarrowOperations(t *testing.T) {
+	for _, a := range []int64{-32768, -131, -128, -35, -1, 0, 1, 16, 67, 127, 128, 32767} {
+		for _, b := range []int64{-32767, -127, -33, -1, 1, 2, 7, 8, 15, 16, 31, 32, 33, 116, 127, 32767} {
+			for _, f := range []func(int8, int8) (int8, int8, int8, int8, int8, int8, int8, int8, int8, int8, int8, int8, int8, int8, int8, int8, int8, int8, int8, int8, int8, int8, int8){Narrow8, baseline.Narrow8, optimized.Narrow8, spilled.Narrow8, constrained.Narrow8, optstack.Narrow8, linear.Narrow8} {
+				got, want := packed(f(int8(a), int8(b))), narrowOracle(int8(a), int8(b), 8)
+				if !slices.Equal(got, want) {
+					t.Fatalf("I8 %d %d got %v want %v", a, b, got, want)
+				}
+			}
+			for _, f := range []func(int16, int16) (int16, int16, int16, int16, int16, int16, int16, int16, int16, int16, int16, int16, int16, int16, int16, int16, int16, int16, int16, int16, int16, int16, int16){Narrow16, baseline.Narrow16, optimized.Narrow16, spilled.Narrow16, constrained.Narrow16, optstack.Narrow16, linear.Narrow16} {
+				got, want := packed(f(int16(a), int16(b))), narrowOracle(int16(a), int16(b), 16)
+				if !slices.Equal(got, want) {
+					t.Fatalf("I16 %d %d got %v want %v", a, b, got, want)
+				}
 			}
 		}
 	}

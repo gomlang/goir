@@ -330,7 +330,7 @@ pub fn emit_stack_module(name: string, module: ir::Module) -> Result[Package, ir
     ir::verify_module(module)?;
     for target in module.references() {
         abi::validate_identifier(target.name())?;
-        if Vec::from_array(["init", "main", "int64", "int32", "float64", "bool"]).contains(
+        if Vec::from_array(["init", "main", "int64", "int32", "int16", "int8", "float64", "bool"]).contains(
             target.name(),
         ) {
             return Result::Err(

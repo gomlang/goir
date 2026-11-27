@@ -223,6 +223,8 @@ fn native_division_checked_shifts_and_folded_loads_match_go_reference() -> () {
     let source = Vec::from_array(
         [
             native_identity_i32(),
+            native_narrow_ops("Narrow8", ir::Type::I8),
+            native_narrow_ops("Narrow16", ir::Type::I16),
             native_table("DenseTable", true),
             native_table("SparseTable", false),
             native_bswap_function("Bswap32", ir::Type::I32),

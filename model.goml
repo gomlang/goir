@@ -564,7 +564,7 @@ fn operation_types(function: Function, operation: Operation) -> Result[Vec[Type]
                     Type::F64,
                 ),
                 FloatToSintSat(ty) | FloatToUintSat(ty) | FloatToSintTrap(ty) | FloatToUintTrap(ty) => {
-                    if ty != Type::I32 && ty != Type::I64 {
+                    if ty.integer_width() == 0 {
                         return Result::Err(
                             error(ErrorKind::TypeMismatch, "expected integer conversion target"),
                         )

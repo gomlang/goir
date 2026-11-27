@@ -1,0 +1,50 @@
+package tests;
+
+use ecosystem::goir as ir;
+use std::testing;
+
+fn native_narrow_ops(name: string, ty: ir::Type) -> ir::Function {
+    let ops = Vec::from_array(
+        [
+            ir::BinaryOp::Add,
+            ir::BinaryOp::Sub,
+            ir::BinaryOp::Mul,
+            ir::BinaryOp::And,
+            ir::BinaryOp::Or,
+            ir::BinaryOp::Xor,
+            ir::BinaryOp::Shl,
+            ir::BinaryOp::ShrU,
+            ir::BinaryOp::ShrS,
+            ir::BinaryOp::Rotl,
+            ir::BinaryOp::Rotr,
+            ir::BinaryOp::Smin,
+            ir::BinaryOp::Smax,
+            ir::BinaryOp::Umin,
+            ir::BinaryOp::Umax,
+            ir::BinaryOp::DivS,
+            ir::BinaryOp::DivU,
+            ir::BinaryOp::RemS,
+            ir::BinaryOp::RemU,
+        ],
+    );
+    let types = Vec::new();
+    for _ in 0..ops.len() + 4 {
+        types.push(ty);
+    }
+    let builder = testing::expect_ok(
+        ir::Builder::new(name, Vec::from_array([ty, ty]), types),
+        "narrow function",
+    );
+    let args = testing::expect_ok(builder.parameters(builder.entry()), "arguments");
+    let results = Vec::new();
+    for op in ops {
+        results.push(testing::expect_ok(builder.binary(op, args[0], args[1]), "binary"));
+    }
+    for op in Vec::from_array(
+        [ir::UnaryOp::Clz, ir::UnaryOp::Ctz, ir::UnaryOp::Popcnt, ir::UnaryOp::Bswap],
+    ) {
+        results.push(testing::expect_ok(builder.unary(op, args[0]), "unary"));
+    }
+    testing::assert_ok(builder.ret(results));
+    testing::expect_ok(builder.finish(), "narrow ops")
+}

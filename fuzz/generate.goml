@@ -20,11 +20,7 @@ fn random(state: Ref[u64]) -> u64 {
 }
 
 fn constant(builder: ir::Builder, ty: ir::Type, value: i64) -> Result[ir::Value, ir::Error] {
-    if ty == ir::Type::I32 {
-        builder.i32const(value.to_i32())
-    } else {
-        builder.iconst(value)
-    }
+    builder.ins(ir::Operation::Constant(ir::datum_from_bits(ty, value)))
 }
 
 fn helper(target: ir::FuncRef, state: Ref[u64], ty: ir::Type) -> Result[ir::Function, ir::Error] {
@@ -50,11 +46,8 @@ pub fn generate(seed: u64) -> Result[Case, ir::Error] {
     if state.get() == 0 {
         state.set(0xd1b54a32d192ed03);
     }
-    let ty = if random(state) & 1 == 0 {
-        ir::Type::I32
-    } else {
-        ir::Type::I64
-    };
+    let types = Vec::from_array([ir::Type::I64, ir::Type::I32, ir::Type::I16, ir::Type::I8]);
+    let ty = types[(random(state) % 4).to_isize()];
     let module = ir::ModuleBuilder::new();
     let helper_ref = module.declare(
         f"Mix{seed}",
@@ -221,11 +214,7 @@ pub fn generate(seed: u64) -> Result[Case, ir::Error] {
     b.ret(Vec::from_array([result, float_result]))?;
     module.define(entry, b.finish()?)?;
     let bits = random(state).to_i64();
-    let integer = if ty == ir::Type::I32 {
-        ir::Datum::I32(bits.to_i32())
-    } else {
-        ir::Datum::I64(bits)
-    };
+    let integer = ir::datum_from_bits(ty, bits);
     let arguments = Vec::from_array(
         [
             integer,

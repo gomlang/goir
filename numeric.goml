@@ -190,22 +190,13 @@ fn signed_float(number: i64) -> f64 {
 }
 
 fn float_integer(value: f64, ty: Type, signed: bool, trapping: bool) -> Result[Datum, Error] {
-    if ty != Type::I32 && ty != Type::I64 {
+    if ty.integer_width() == 0 {
         return Result::Err(error(ErrorKind::TypeMismatch, "expected integer conversion target"))
     }
     let bits = float64_to_bits(value);
     let negative = bits >> 63 != 0;
     let exponent = ((bits >> 52) & 2047).to_isize() - 1023;
-    let width = if ty == Type::I32 {
-        32
-    } else {
-        64
-    };
-    let mask: u64 = if width == 32 {
-        0xffffffff
-    } else {
-        0xffffffffffffffff
-    };
+    let mask: u64 = 0xffffffffffffffff >> (64 - ty.integer_width()).to_isize();
     let max = if signed {
         mask >> 1
     } else {

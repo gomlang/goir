@@ -20,17 +20,14 @@ fn float_to_integer(
     let label = serial.get();
     serial.set(label + 1);
     let wide = ty == ir::Type::I64;
-    let upper = if signed {
-        if wide {
-            9223372036854775808.0
-        } else {
-            2147483648.0
-        }
-    } else if wide {
-        18446744073709551616.0
+    let width = ty.integer_width();
+    let exponent = if signed {
+        width - 1
     } else {
-        4294967296.0
+        width
     };
+    let upper = float64_from_bits((1023 + exponent).to_u64() << 52);
+    let mask: u64 = 0xffffffffffffffff >> (64 - width).to_isize();
     lines.push("    MOVQ " + src + ", X0");
     float_limit(lines, upper);
     lines.push("    UCOMISD X1, X0");
@@ -44,7 +41,7 @@ fn float_to_integer(
         float_limit(
             lines,
             if signed {
-                -2147483649.0
+                -upper - 1.0
             } else {
                 -1.0
             },
@@ -66,28 +63,20 @@ fn float_to_integer(
     lines.push(f"    JMP cvt_done{label}");
     lines.push(f"cvt_high{label}:");
     if !trapping {
-        let max: i64 = if signed {
-            if wide {
-                9223372036854775807
-            } else {
-                2147483647
-            }
-        } else if wide {
-            -1
+        let max = if signed {
+            (mask >> 1).to_i64()
         } else {
-            4294967295
+            mask.to_i64()
         };
         lines.push(f"    MOVQ ${max}, " + dst);
         lines.push(f"    JMP cvt_done{label}");
     }
     lines.push(f"cvt_low{label}:");
     if !trapping {
-        let min: i64 = if !signed {
-            0
-        } else if wide {
-            -9223372036854775808
+        let min = if signed {
+            ~((mask >> 1).to_i64())
         } else {
-            -2147483648
+            0
         };
         lines.push(f"    MOVQ ${min}, " + dst);
         lines.push(f"    JMP cvt_done{label}");
@@ -101,4 +90,5 @@ fn float_to_integer(
         },
     );
     lines.push(f"cvt_done{label}:");
+    normalize_small(lines, ty, dst);
 }

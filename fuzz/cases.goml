@@ -8,20 +8,14 @@ pub fn inputs(case: Case) -> Vec[Vec[ir::Datum]] {
     for index in 0..8 {
         let integer = if index < 4 {
             case.arguments[0]
-        } else if ty == ir::Type::I32 {
-            ir::Datum::I32(
-                if index % 2 == 0 {
-                    -2147483648
-                } else {
-                    2147483647
-                },
-            )
         } else {
-            ir::Datum::I64(
+            let max = (0x7fffffffffffffff.to_u64() >> (64 - ty.integer_width()).to_isize()).to_i64();
+            ir::datum_from_bits(
+                ty,
                 if index % 2 == 0 {
-                    -9223372036854775808
+                    ~max
                 } else {
-                    9223372036854775807
+                    max
                 },
             )
         };

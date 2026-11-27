@@ -115,7 +115,7 @@ pub fn validate_identifier(name: string) -> Result[(), Error] {
 
 pub fn declaration(function: Function) -> Result[string, Error] {
     validate_identifier(function.name())?;
-    if Vec::from_array(["init", "main", "int64", "int32", "float64", "bool"]).contains(
+    if Vec::from_array(["init", "main", "int64", "int32", "int16", "int8", "float64", "bool"]).contains(
         function.name(),
     ) {
         return Result::Err(

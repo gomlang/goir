@@ -238,9 +238,12 @@ fn progress_size(function: ir::Function) -> isize {
     count
 }
 
-fn fold_roundtrip(operation: ir::Operation, definitions: Vec[Option[ir::Operation]]) -> Option[
-    ir::Value,
-] {
+fn fold_roundtrip(
+    function: ir::Function,
+    result: ir::Value,
+    operation: ir::Operation,
+    definitions: Vec[Option[ir::Operation]],
+) -> Option[ir::Value] {
     match operation {
         Unary(ir::UnaryOp::Bswap, value) => match definitions[value.index()] {
             Some(ir::Operation::Unary(ir::UnaryOp::Bswap, source)) => Some(source),
@@ -250,10 +253,17 @@ fn fold_roundtrip(operation: ir::Operation, definitions: Vec[Option[ir::Operatio
             Some(ir::Operation::Convert(ir::IntConversion::Bitcast, source)) => Some(source),
             _ => None,
         },
-        Convert(ir::IntConversion::Truncate, value) => match definitions[value.index()] {
-            Some(ir::Operation::Convert(ir::IntConversion::SignExtend, source)) | Some(ir::Operation::Convert(ir::IntConversion::ZeroExtend, source)) => Some(
-                source,
-            ),
+        Convert(ir::IntConversion::Truncate, value) | Convert(ir::IntConversion::TruncateTo(_), value) => match definitions[value.index()] {
+            Some(ir::Operation::Convert(ir::IntConversion::SignExtend, source)) | Some(ir::Operation::Convert(ir::IntConversion::ZeroExtend, source)) | Some(ir::Operation::Convert(ir::IntConversion::SignExtendTo(_), source)) | Some(ir::Operation::Convert(ir::IntConversion::ZeroExtendTo(_), source)) => {
+                match (function.value_type(source), function.value_type(result)) {
+                    (Ok(a), Ok(b)) => if a == b {
+                        Some(source)
+                    } else {
+                        None
+                    },
+                    _ => None,
+                }
+            },
             _ => None,
         },
         _ => None,
@@ -297,7 +307,12 @@ fn simplify_once(checked: ir::VerifiedFunction, budget: Ref[isize]) -> Result[
                     continue;
                 }
                 let operation = resolve_operation(instruction.operation, aliases, budget)?;
-                let replacement = match fold_roundtrip(operation, definitions) {
+                let replacement = match fold_roundtrip(
+                    function,
+                    instruction.results[0],
+                    operation,
+                    definitions,
+                ) {
                     Some(value) => Replacement::Alias(value),
                     None => fold(function, operation, constants),
                 };

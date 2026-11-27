@@ -1,0 +1,62 @@
+package tests;
+
+use ecosystem::goir as ir;
+use ecosystem::goir::reader;
+use ecosystem::goir::opt;
+use ecosystem::goir::amd64;
+use std::testing;
+
+#[test]
+fn integer_width_conversions_validate_and_roundtrip_all_pairs() -> () {
+    let types = Vec::from_array([ir::Type::I8, ir::Type::I16, ir::Type::I32, ir::Type::I64]);
+    for from in types {
+        for to in types {
+            for op in Vec::from_array(
+                [
+                    ir::IntConversion::SignExtend,
+                    ir::IntConversion::ZeroExtend,
+                    ir::IntConversion::Truncate,
+                ],
+            ) {
+                let builder = testing::expect_ok(
+                    ir::Builder::new("Width", Vec::from_array([from]), Vec::from_array([to])),
+                    "builder",
+                );
+                let input = testing::expect_ok(builder.parameters(builder.entry()), "param")[0];
+                let converted = builder.convert_to(op, input, to);
+                let widen = op != ir::IntConversion::Truncate;
+                if from == to || widen != (from.integer_width() < to.integer_width()) {
+                    testing::assert_err(converted);
+                    continue
+                }
+                testing::assert_ok(
+                    builder.ret(
+                        Vec::from_array([testing::expect_ok(converted, "valid conversion")]),
+                    ),
+                );
+                let source = testing::expect_ok(
+                    ir::display(testing::expect_ok(builder.finish(), "width function")),
+                    "printed",
+                );
+                let f = testing::expect_ok(
+                    opt::simplify(testing::expect_ok(reader::read(source), "reread")),
+                    "optimize",
+                );
+                testing::expect_ok(amd64::emit(f), "allocated conversion");
+                for bits in Vec::from_array([-1, 0, -128, 32768, 4294967295]) {
+                    let arg = ir::datum_from_bits(from, bits);
+                    let mask: u64 = 0xffffffffffffffff >> (64 - from.integer_width()).to_isize();
+                    let want = if op == ir::IntConversion::ZeroExtend {
+                        (arg.bits().to_u64() & mask).to_i64()
+                    } else {
+                        arg.bits()
+                    };
+                    testing::assert_eq(
+                        testing::expect_ok(ir::interpret(f, Vec::from_array([arg]), 8), "result")[0],
+                        ir::datum_from_bits(to, want),
+                    );
+                }
+            }
+        }
+    }
+}

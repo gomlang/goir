@@ -54,12 +54,12 @@ registry dependencies track the repository default branch. Sources use `.goml`.
 
 | Area | Supported API |
 | --- | --- |
-| Types | `Type::I64`, `Type::I32`, `Type::F64`, `Type::Bool` |
+| Types | `Type::I8`, `Type::I16`, `Type::I32`, `Type::I64`, `Type::F64`, `Type::Bool` |
 | Handles | Function-specific `Value`, `Block` and `StackSlot`, with `index()` |
-| Constants | `iconst`, `i32const`, `fconst`, `bconst`, `Operation::Constant` |
+| Constants | `iconst`, `i8const`, `i16const`, `i32const`, `fconst`, `bconst`, `Operation::Constant` |
 | Integer operations | `Add`, `Sub`, `Mul`, `And`, `Or`, `Xor`, masked `Shl`/`ShrU`/`ShrS`, rotations `Rotl`/`Rotr`, checked `ShlChecked`/`ShrUChecked`/`ShrSChecked`, `DivS`/`DivU`/`RemS`/`RemU` |
 | Integer comparisons | `icmp`: `Equal`, `NotEqual`, signed and unsigned less-than/less-or-equal |
-| Integer conversions | `convert`: `IntConversion::SignExtend`, `ZeroExtend`, `Truncate` |
+| Integer conversions | `convert_to(op, value, target)` supports every widening and narrowing pair via `SignExtend`, `ZeroExtend` and `Truncate`. |
 | Floating-point operations | `fbinary`: `FloatOp::Add`, `Sub`, `Mul`, `Div`, `Fmin`, `Fmax`; `fcmp`: `FloatCC::Equal`, `NotEqual`, `Less`, `LessEqual` |
 | Private memory | `stack_slot(type)`, `stack_load(slot)`, `stack_store(slot, value)` |
 | Selection | `select(condition, yes, no)` for values of the same supported type |
@@ -71,7 +71,7 @@ registry dependencies track the repository default branch. Sources use `.goml`.
 | Validation | `verify(function)`, `verified(function)` and `display(function)` |
 | Frontend | `Frontend`, `Variable`, `declare_var`, `def_var`, `use_var`, `seal_block` |
 
-`br_table` accepts an I32 or I64 index. Indices in `0..targets.len()` select a case, and all other indices select the default edge. Its text form lists the default edge first. The amd64 emitter uses a table of relative offsets for dense cases and a balanced comparison tree for sparse cases.
+`br_table` accepts an integer index. Indices in `0..targets.len()` select a case, and all other indices select the default edge. Its text form lists the default edge first. The amd64 emitter uses a table of relative offsets for dense cases and a balanced comparison tree for sparse cases.
 
 `Builder::new` creates the entry block and its parameters from the input
 signature. New blocks declare their parameter types before edges are added.
@@ -258,7 +258,7 @@ algebraic identities, folds constant or identical branches, and removes
 unreachable blocks, unused instructions and unused non-entry block parameters.
 Dead parameter cycles are removed by tracing dependencies from returned values
 and branch conditions, including dependencies carried by control-flow edges.
-Integer identities and reflexive comparisons apply to both `I32` and `I64`.
+Integer identities and reflexive comparisons apply to all four integer widths.
 Folding preserves the result width and respects wrapping arithmetic and each
 width's masked shift counts; checked shifts retain their separate trap semantics. Control-flow
 cleanup repeats while the number of values, blocks or branches decreases.
