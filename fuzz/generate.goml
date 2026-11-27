@@ -98,11 +98,24 @@ pub fn generate(seed: u64) -> Result[Case, ir::Error] {
     b.stack_store(integer_slot, input[0])?;
     b.stack_store(float_slot, input[2])?;
     b.stack_store(unused_slot, delta)?;
-    b.branch(
-        input[3],
-        ir::Edge { target: left, arguments: Vec::new() },
-        ir::Edge { target: right, arguments: Vec::new() },
-    )?;
+    let left_edge = ir::Edge { target: left, arguments: Vec::new() };
+    let right_edge = ir::Edge { target: right, arguments: Vec::new() };
+    if seed % 3 == 0 {
+        let targets = Vec::from_array([left_edge]);
+        let length = (random(state) % 11).to_isize();
+        for _ in 0..length {
+            targets.push(
+                if random(state) & 1 == 0 {
+                    right_edge
+                } else {
+                    left_edge
+                },
+            );
+        }
+        b.br_table(count, right_edge, targets)?;
+    } else {
+        b.branch(input[3], left_edge, right_edge)?;
+    }
     b.switch_to(left)?;
     let value = b.call(helper_ref, Vec::from_array([input[0]]))?[0];
     b.stack_store(integer_slot, value)?;
