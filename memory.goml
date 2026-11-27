@@ -68,7 +68,7 @@ impl Type {
             Bool | I8 => 1,
             I16 => 2,
             I32 | F32 => 4,
-            I64 | GcRef | Ptr | F64 | FuncPtr(_) => 8,
+            I64 | GcRef | Ptr | F64 | Closure(_) | FuncPtr(_) => 8,
         }
     }
 }
@@ -85,7 +85,7 @@ fn check_access(
 ) -> Result[(), Error] {
     let managed = function.value_type(ptr)? == Type::GcRef;
     if managed {
-        if offset < 0 || flags.region != AliasRegion::Heap || (ty == Type::GcRef && offset % 8 != 0) {
+        if offset < 0 || flags.region != AliasRegion::Heap || (ty.is_managed() && offset % 8 != 0) {
             return Err(
                 error(
                     ErrorKind::InvalidArgument,
@@ -96,7 +96,7 @@ fn check_access(
     } else {
         require_type(function, ptr, Type::Ptr)?;
     }
-    if ty == Type::GcRef && (!managed || store) {
+    if ty.is_managed() && (!managed || store) {
         return Err(
             error(
                 ErrorKind::TypeMismatch,

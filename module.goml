@@ -51,7 +51,10 @@ fn check_signature_shape(inputs: Vec[Type], outputs: Vec[Type]) -> Result[(), Er
         }
         remaining -= types.len();
         for ty in types {
-            if let FuncPtr(sig) = ty {
+            if let Some(sig) = match ty {
+                Closure(s) | FuncPtr(s) => Option::Some(s),
+                _ => Option::None,
+            } {
                 pending.push((sig.inputs, depth + 1));
                 pending.push((sig.outputs, depth + 1));
             }

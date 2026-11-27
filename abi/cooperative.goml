@@ -85,7 +85,8 @@ impl InternalContext {
             for inst in block.instructions {
                 let bytes = match inst.operation {
                     Call(target, _) => self.plan(target.signature()).frame_bytes,
-                    CallIndirect(sig, _, _) => self.plan(sig).frame_bytes + 8,
+                    CallClosure(sig, _, _) | CallIndirect(sig, _, _) => self.plan(sig).frame_bytes
+                        + 8,
                     _ => 0,
                 };
                 if size < bytes {
@@ -313,6 +314,7 @@ impl InternalContext {
         results: Vec[string],
         callee: string,
         indirect: bool,
+        closure: bool,
     ) -> () {
         let layout = self.plan(sig);
         let temp = self.scratch();
@@ -332,7 +334,16 @@ impl InternalContext {
         }
         self.move_all(lines, movements, false);
         let target = if indirect {
-            self.move_value(lines, self.stack(layout.frame_bytes), temp, ir::Type::Ptr);
+            if closure {
+                let environment = self.arch.closure_register();
+                self.move_value(lines, self.stack(layout.frame_bytes), environment, ir::Type::GcRef);
+                match self.arch {
+                    Amd64 => lines.push(f"    MOVQ ({environment}), {temp}"),
+                    Arm64 => lines.push(f"    MOVD ({environment}), {temp}"),
+                };
+            } else {
+                self.move_value(lines, self.stack(layout.frame_bytes), temp, ir::Type::Ptr);
+            }
             match self.arch {
                 Amd64 => temp,
                 Arm64 => "(" + temp + ")",

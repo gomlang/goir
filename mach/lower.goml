@@ -150,13 +150,18 @@ fn lower_for_arch(checked: ir::VerifiedFunction, arch: Architecture, features: X
                 results.push(reg(identity, result, source)?);
             }
             match instruction.operation {
-                CallIndirect(signature, pointer, arguments) => {
+                CallClosure(signature, pointer, arguments) | CallIndirect(signature, pointer, arguments) => {
+                    let closure = match instruction.operation {
+                        CallClosure(_, _, _) => true,
+                        _ => false,
+                    };
                     let values = Vec::new();
                     for argument in arguments {
                         values.push(reg(identity, argument, source)?);
                     }
                     instructions.push(
                         Instruction::CallIndirect {
+                            closure,
                             signature,
                             pointer: reg(identity, pointer, source)?,
                             arguments: values,
@@ -605,7 +610,8 @@ fn map_instruction(instruction: Instruction, mapping: Vec[isize]) -> Instruction
             slot,
             value: map_reg(value, mapping),
         },
-        CallIndirect { signature, pointer, arguments, results } => Instruction::CallIndirect {
+        CallIndirect { closure, signature, pointer, arguments, results } => Instruction::CallIndirect {
+            closure,
             signature,
             pointer: map_reg(pointer, mapping),
             arguments: map_regs(arguments, mapping),

@@ -14,6 +14,7 @@ impl PartialEq for Datum {
 impl Datum {
     pub fn bits(self: Datum) -> i64 {
         match self {
+            Closure(_, token) => token,
             FuncPtr(_, token) => token,
             GcRef(value) | Ptr(value) => value.to_i64(),
             I64(value) => value,
@@ -33,6 +34,7 @@ impl Datum {
 
 pub fn datum_from_bits(ty: Type, value: i64) -> Datum {
     match ty {
+        Closure(sig) => Datum::Closure(sig, value),
         FuncPtr(sig) => Datum::FuncPtr(sig, value),
         GcRef => Datum::GcRef(value.to_u64()),
         Ptr => Datum::Ptr(value.to_u64()),

@@ -15,7 +15,7 @@ fn mark_value(live: Vec[bool], function: ir::Function, value: ir::Value, base: i
     (),
     ir::Error,
 ] {
-    if function.value_type(value)? == ir::Type::GcRef {
+    if function.value_type(value)?.is_managed() {
         live[base / 8 + value.index()] = state;
     }
     Ok(())
@@ -33,7 +33,7 @@ fn root_words(bits: Vec[bool]) -> Vec[isize] {
 
 fn may_call(operation: ir::Operation) -> bool {
     match operation {
-        StoreGcRef { .. } | Call(_, _) | CallIndirect(_, _, _) | MemoryCopy(_, _, _) | MemoryFill(_, _, _) => true,
+        StoreGcRef { .. } | Call(_, _) | CallClosure(_, _, _) | CallIndirect(_, _, _) | MemoryCopy(_, _, _) | MemoryFill(_, _, _) => true,
         Binary(op, _, _) => op.is_checked_shift(),
         _ => false,
     }
@@ -89,7 +89,7 @@ fn scan_managed_block(
         match instruction.operation {
             StackLoad(slot) | StackStore(slot, _) => {
                 let desc = function.stack_descriptor(slot)?;
-                if desc.kind == ir::StackKind::PrivateScalar(ir::Type::GcRef) {
+                if desc.kind.is_managed() {
                     live[(locals + desc.offset) / 8] = match instruction.operation {
                         StackLoad(_) => true,
                         _ => false,
@@ -152,7 +152,7 @@ fn managed_maps(function: ir::Function, base: isize, locals: isize, words: isize
     let args = abi::StackMap::new((plan.argument_bytes + 7) / 8)?;
     let entry = Vec::new();
     for parameter in plan.parameters {
-        if parameter.ty == ir::Type::GcRef {
+        if parameter.ty.is_managed() {
             entry.push(parameter.offset / 8);
         }
     }

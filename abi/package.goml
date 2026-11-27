@@ -23,6 +23,7 @@ pub fn outgoing_bytes(function: ir::Function) -> Result[isize, ir::Error] {
             }
             let signature = match instruction.operation {
                 Call(target, _) => Option::Some(target.signature()),
+                CallClosure(sig, _, _) => Option::Some(closure_bridge_signature(sig)?),
                 CallIndirect(sig, _, _) => Option::Some(sig),
                 _ => Option::None,
             };

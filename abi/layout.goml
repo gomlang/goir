@@ -24,7 +24,7 @@ fn slots(types: Vec[Type], offset: Ref[isize]) -> Vec[Slot] {
     let result = Vec::new();
     for ty in types {
         let size = match ty {
-            GcRef | Ptr | FuncPtr(_) | I64 | F64 => 8,
+            GcRef | Closure(_) | Ptr | FuncPtr(_) | I64 | F64 => 8,
             I16 => 2,
             I8 => 1,
             I32 | F32 => 4,
@@ -66,13 +66,25 @@ pub fn go_type(ty: Type) -> string {
         I32 => "int32",
         F32 => "float32",
         F64 => "float64",
+        Closure(sig) => {
+            let args = Vec::new();
+            let results = Vec::new();
+            for ty in sig.parameter_types() {
+                args.push(go_type(ty));
+            }
+            for ty in sig.result_types() {
+                results.push(go_type(ty));
+            }
+            "func(" + args.join(",") + ") (" + results.join(",") + ")"
+        },
         FuncPtr(_) => "uintptr",
         Bool => "bool",
     }
 }
 
 pub fn validate_identifier(name: string) -> Result[(), Error] {
-    if name.len() < 1 || name.len() > 128 || name == "_" || name.starts_with("goirStoreGcRef_")
+    if name.len() < 1 || name.len() > 128 || name == "_" || name.starts_with("goirClosure_")
+        || name.starts_with("goirStoreGcRef_")
         || name.starts_with("goirPanicNegativeShift_") {
         return Result::Err(error(ErrorKind::InvalidArgument, "invalid Go identifier"))
     }
@@ -158,5 +170,8 @@ pub fn declaration(function: Function) -> Result[string, Error] {
             }
         }
     }
-    Result::Ok("func " + function.name() + "(" + inputs.join(", ") + ")" + suffix + "\n" + helper)
+    Result::Ok(
+        "func " + function.name() + "(" + inputs.join(", ") + ")" + suffix + "\n" + helper
+            + closure_declarations(function),
+    )
 }

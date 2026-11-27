@@ -195,12 +195,16 @@ fn instruction(
             abi::validate_identifier(target.name())?;
             lines.push("    LEAQ ·" + target.name() + "(SB), AX");
         },
-        Call(_, arguments) | CallIndirect(_, _, arguments) => {
+        CallClosure(_, _, arguments) | Call(_, arguments) | CallIndirect(_, _, arguments) => {
             let (signature, destination) = match value.operation {
                 Call(target, _) => {
                     abi::validate_identifier(target.name())?;
                     (target.signature(), "·" + target.name() + "(SB)")
                 },
+                CallClosure(sig, _, _) => (
+                    abi::closure_bridge_signature(sig)?,
+                    "·" + abi::closure_bridge(function, sig)? + "(SB)",
+                ),
                 CallIndirect(sig, pointer, _) => {
                     load(lines, pointer, "CX", base);
                     (sig, "CX")
@@ -214,6 +218,10 @@ fn instruction(
                 let opcode = abi_store_opcode(slot.ty);
                 let offset = slot.offset;
                 lines.push(f"    {opcode} AX, {offset}(SP)");
+            }
+            if let ir::Operation::CallClosure(_, pointer, _) = value.operation {
+                load(lines, pointer, "AX", base);
+                lines.push(f"    MOVQ AX, {plan.parameters[arguments.len()].offset}(SP)");
             }
             lines.push("    CALL " + destination);
             for position in 0..value.results.len() {
@@ -708,7 +716,7 @@ fn emit_float_binary(
 
 fn abi_load_opcode(ty: ir::Type) -> string {
     match ty {
-        GcRef | Ptr | FuncPtr(_) | I64 | F64 => "MOVQ",
+        GcRef | Closure(_) | Ptr | FuncPtr(_) | I64 | F64 => "MOVQ",
         I8 => "MOVBQSX",
         I16 => "MOVWQSX",
         I32 | F32 => "MOVL",
@@ -718,7 +726,7 @@ fn abi_load_opcode(ty: ir::Type) -> string {
 
 fn abi_store_opcode(ty: ir::Type) -> string {
     match ty {
-        GcRef | Ptr | FuncPtr(_) | I64 | F64 => "MOVQ",
+        GcRef | Closure(_) | Ptr | FuncPtr(_) | I64 | F64 => "MOVQ",
         I8 => "MOVB",
         I16 => "MOVW",
         I32 | F32 => "MOVL",

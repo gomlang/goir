@@ -71,6 +71,30 @@ fn generated_managed_frames_keep_references_across_gc_and_stack_growth() -> () {
     testing::assert_ok(
         module.define(install, testing::expect_ok(writer.finish(), "writer function")),
     );
+    let single = Vec::from_array([ir::Type::I64]);
+    let callable = testing::expect_ok(ir::Signature::new(single, single), "closure type");
+    let invoke = testing::expect_ok(
+        module.declare(
+            "Invoke",
+            testing::expect_ok(
+                ir::Signature::new(
+                    Vec::from_array([ir::Type::Closure(callable), ir::Type::I64]),
+                    single,
+                ),
+                "caller type",
+            ),
+        ),
+        "invoke",
+    );
+    let b = testing::expect_ok(ir::Builder::for_function(invoke), "closure builder");
+    let inputs = testing::expect_ok(b.parameters(b.entry()), "closure args");
+    let _ = testing::expect_ok(b.call(collect, Vec::new()), "collect with live closure");
+    let result = testing::expect_ok(
+        b.call_closure(callable, inputs[0], Vec::from_array([inputs[1]])),
+        "closure call",
+    );
+    testing::assert_ok(b.ret(result));
+    testing::assert_ok(module.define(invoke, testing::expect_ok(b.finish(), "closure function")));
     let wide_types = Vec::new();
     let wide_decls = Vec::new();
     let wide_args = Vec::new();
@@ -128,6 +152,12 @@ fn generated_managed_frames_keep_references_across_gc_and_stack_growth() -> () {
         fs::write_file_structured(
             path::join(dir, "barrier_test.go"),
             "package generated\nimport (\"runtime\";\"sync\";\"testing\";\"unsafe\")\ntype node struct { pad uintptr; child *byte }\nfunc TestWriteBarrier(t *testing.T) { nodes:=make([]node,2000); done:=make(chan struct{}); var wg sync.WaitGroup; wg.Add(1); go func(){defer wg.Done(); for {select {case <-done:return;default:runtime.GC()}}}(); for i:=range nodes {p:=Produce(); *p=byte(i); if Install((*byte)(unsafe.Pointer(&nodes[i])),p)!=p {t.Fatal(i)}}; close(done); wg.Wait(); runtime.GC(); for i:=range nodes {if *nodes[i].child!=byte(i){t.Fatal(i)}} }\n",
+        ),
+    );
+    testing::assert_ok(
+        fs::write_file_structured(
+            path::join(dir, "closure_test.go"),
+            "package generated\nimport \"testing\"\nfunc TestClosures(t *testing.T){var capture int64=39; closure:=func(n int64)int64 {return capture+n}; if v:=Invoke(closure,3);v!=42{t.Fatal(v)};capture=99;if v:=Invoke(closure,-4);v!=95{t.Fatal(v)};defer func(){if v:=recover();v!=\"captured panic\"{t.Fatal(v)}}(); Invoke(func(int64)int64{panic(\"captured panic\")},1)}\n",
         ),
     );
     let wide_test = Vec::from_array(

@@ -11,6 +11,7 @@ pub enum Type {
     F32,
     F64,
     Bool,
+    Closure(Signature),
     FuncPtr(Signature),
 }
 
@@ -22,6 +23,13 @@ impl Type {
             I32 => 32,
             I64 => 64,
             _ => 0,
+        }
+    }
+
+    pub fn is_managed(self: Type) -> bool {
+        match self {
+            GcRef | Closure(_) => true,
+            _ => false,
         }
     }
 
@@ -230,6 +238,7 @@ pub enum Datum {
     F32(f32),
     F64(f64),
     Bool(bool),
+    Closure(Signature, i64),
     FuncPtr(Signature, i64),
 }
 
@@ -245,6 +254,7 @@ impl Datum {
             F32(_) => Type::F32,
             F64(_) => Type::F64,
             Bool(_) => Type::Bool,
+            Closure(signature, _) => Type::Closure(signature),
             FuncPtr(signature, _) => Type::FuncPtr(signature),
         }
     }
@@ -288,6 +298,7 @@ pub enum Operation {
     StackLoad(StackSlot),
     StackStore(StackSlot, Value),
     FunctionAddr(FuncRef),
+    CallClosure(Signature, Value, Vec[Value]),
     CallIndirect(Signature, Value, Vec[Value]),
     Call(FuncRef, Vec[Value]),
 }
@@ -343,6 +354,15 @@ struct ValueData {
 pub enum StackKind {
     PrivateScalar(Type),
     Addressable,
+}
+
+impl StackKind {
+    pub fn is_managed(self: StackKind) -> bool {
+        match self {
+            PrivateScalar(ty) => ty.is_managed(),
+            _ => false,
+        }
+    }
 }
 
 pub struct StackSlotDesc {
@@ -421,6 +441,11 @@ fn copy_terminator(term: Terminator) -> Terminator {
 
 fn copy_operation(operation: Operation) -> Operation {
     match operation {
+        CallClosure(sig, pointer, arguments) => Operation::CallClosure(
+            sig,
+            pointer,
+            copy_vec(arguments),
+        ),
         CallIndirect(sig, pointer, arguments) => Operation::CallIndirect(
             sig,
             pointer,
@@ -498,16 +523,18 @@ impl Function {
     }
 
     pub fn has_managed_references(self: Function) -> bool {
-        if self.inputs.contains(Type::GcRef) || self.outputs.contains(Type::GcRef) {
-            return true
+        for ty in self.outputs {
+            if ty.is_managed() {
+                return true
+            }
         }
         for value in self.values {
-            if value.ty == Type::GcRef {
+            if value.ty.is_managed() {
                 return true
             }
         }
         for slot in self.slots {
-            if slot.kind == StackKind::PrivateScalar(Type::GcRef) {
+            if slot.kind.is_managed() {
                 return true
             }
         }
@@ -602,7 +629,7 @@ pub fn operands(operation: Operation) -> Vec[Value] {
             [left, right],
         ),
         Select(condition, yes, no) => Vec::from_array([condition, yes, no]),
-        CallIndirect(_, pointer, arguments) => {
+        CallClosure(_, pointer, arguments) | CallIndirect(_, pointer, arguments) => {
             let values = Vec::from_array([pointer]);
             values.extend(arguments);
             values
@@ -657,6 +684,12 @@ fn operation_types(function: Function, operation: Operation) -> Result[Vec[Type]
             }
             Ok(Vec::from_array([Type::GcRef]))
         },
+        Constant(Datum::Closure(sig, token)) => {
+            if token != 0 {
+                return Err(error(ErrorKind::InvalidArgument, "closure constants must be nil"))
+            }
+            Ok(Vec::from_array([Type::Closure(sig)]))
+        },
         Constant(Datum::FuncPtr(signature, bits)) => {
             if bits != 0 {
                 return Err(
@@ -674,7 +707,9 @@ fn operation_types(function: Function, operation: Operation) -> Result[Vec[Type]
         },
         StoreGcRef { base_obj, offset, new_ref } => {
             require_type(function, base_obj, Type::GcRef)?;
-            require_type(function, new_ref, Type::GcRef)?;
+            if !function.value_type(new_ref)?.is_managed() {
+                return Err(error(ErrorKind::TypeMismatch, "expected a managed pointer field value"))
+            }
             if offset < 0 || offset % 8 != 0 {
                 return Err(
                     error(
@@ -829,6 +864,10 @@ fn operation_types(function: Function, operation: Operation) -> Result[Vec[Type]
             check_callee_owner(function, target)?;
             Ok(Vec::from_array([Type::FuncPtr(target.signature())]))
         },
+        CallClosure(signature, pointer, arguments) => {
+            require_type(function, pointer, Type::Closure(signature))?;
+            call_types(function, signature, arguments)
+        },
         CallIndirect(signature, pointer, arguments) => {
             require_type(function, pointer, Type::FuncPtr(signature))?;
             call_types(function, signature, arguments)
@@ -925,7 +964,7 @@ impl Operation {
                 may_trap: false,
                 call: false,
             },
-            CallIndirect(_, _, _) | Call(_, _) => Effects {
+            CallClosure(_, _, _) | CallIndirect(_, _, _) | Call(_, _) => Effects {
                 reads_memory: true,
                 writes_memory: true,
                 may_trap: true,

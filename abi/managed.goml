@@ -23,7 +23,7 @@ pub fn allocated_maps(
     };
     let entry = Vec::new();
     for parameter in plan.parameters {
-        if parameter.ty == ir::Type::GcRef {
+        if parameter.ty.is_managed() {
             entry.push(parameter.offset / 8);
         }
     }

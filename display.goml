@@ -15,6 +15,7 @@ impl Type {
             F32 => "f32",
             F64 => "f64",
             Bool => "bool",
+            Closure(sig) => "closure" + sig.text(),
             FuncPtr(signature) => "fn" + signature.text(),
         }
     }
@@ -130,8 +131,12 @@ fn operation_text(operation: Operation) -> string {
         Convert(conversion, value) => conversion.name() + f" v{value.slot}",
         StackLoad(slot) => f"stack_load slot{slot.slot}",
         StackStore(slot, value) => f"stack_store slot{slot.slot}, v{value.slot}",
+        Constant(Datum::Closure(sig, _)) => "null_closure " + sig.text(),
         Constant(Datum::FuncPtr(signature, _)) => "null_func " + signature.text(),
         FunctionAddr(target) => "function_addr " + target.name(),
+        CallClosure(sig, pointer, arguments) => "call_closure " + sig.text() + f" v{pointer.slot}("
+            + value_list(arguments)
+            + ")",
         CallIndirect(signature, pointer, arguments) => "call_indirect " + signature.text()
             + f" v{pointer.slot}("
             + value_list(arguments)

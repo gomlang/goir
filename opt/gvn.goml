@@ -73,6 +73,7 @@ fn expression_key(operation: ir::Operation) -> string {
         FloatUnary(op, value) => f"funary:{op.debug()}:{value.index()}",
         Unary(op, value) => f"unary:{op.debug()}:{value.index()}",
         Convert(conversion, value) => f"convert:{conversion.debug()}:{value.index()}",
+        Constant(ir::Datum::Closure(sig, _)) => "closure:" + sig.text(),
         Constant(ir::Datum::FuncPtr(sig, _)) => "null:" + sig.text(),
         FunctionAddr(target) => "function_addr:" + target.name(),
         Call(target, args) => {
@@ -82,7 +83,7 @@ fn expression_key(operation: ir::Operation) -> string {
             }
             key.join(":")
         },
-        CallIndirect(_, _, _) | StackLoad(_) | StackStore(_, _) => "effectful",
+        CallClosure(_, _, _) | CallIndirect(_, _, _) | StackLoad(_) | StackStore(_, _) => "effectful",
     }
 }
 

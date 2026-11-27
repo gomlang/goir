@@ -38,7 +38,8 @@ fn copy_plan(input: Vec[AllocatedBlock]) -> Vec[AllocatedBlock] {
         let instructions = Vec::new();
         for instruction in block.instructions {
             let operation = match instruction.instruction {
-                CallIndirect { signature, pointer, arguments, results } => mach::Instruction::CallIndirect {
+                CallIndirect { closure, signature, pointer, arguments, results } => mach::Instruction::CallIndirect {
+                    closure,
                     signature,
                     pointer,
                     arguments: copy_vec(arguments),

@@ -26,6 +26,7 @@ fn emit_call(
     args: Vec[mach::Reg],
     frame: Frame,
     internal: Option[abi::InternalContext],
+    source: ir::Function,
 ) -> Result[(), ir::Error] {
     if let Some(ctx) = internal {
         let (sig, target, indirect, start, results) = match inst.instruction {
@@ -53,11 +54,20 @@ fn emit_call(
         for i in 0..results.len() {
             destinations.push(place(inst.operands[start + i].location, frame.spills));
         }
-        ctx.call(lines, sig, sources, destinations, target, indirect);
+        let closure = match inst.instruction {
+            CallIndirect { closure, .. } => closure,
+            _ => false,
+        };
+        ctx.call(lines, sig, sources, destinations, target, indirect, closure);
         return Ok(())
     }
     let (sig, dest, results) = match inst.instruction {
         Call { target, .. } => (target.signature(), "·" + target.name() + "(SB)", args.len()),
+        CallIndirect { signature, closure: true, .. } => (
+            abi::closure_bridge_signature(signature)?,
+            "·" + abi::closure_bridge(source, signature)? + "(SB)",
+            args.len() + 1,
+        ),
         CallIndirect { signature, .. } => {
             let ptr = operand(lines, inst.operands[args.len()].location, frame.spills, "R14");
             (signature, "(" + ptr + ")", args.len() + 1)
@@ -65,7 +75,7 @@ fn emit_call(
         _ => return Err(ir::error(ir::ErrorKind::InvalidState, "expected call")),
     };
     let layout = abi::abi0_64_signature(sig)?;
-    for i in 0..args.len() {
+    for i in 0..layout.parameters.len() {
         let slot = layout.parameters[i];
         move_bits(lines, place(inst.operands[i].location, frame.spills), "R10");
         lines.push("    " + abi_opcode(slot.ty) + f" R10, {8+slot.offset}(RSP)");
@@ -277,6 +287,7 @@ fn emit_instruction(
             arguments,
             frame,
             internal,
+            source,
         )?,
         _ => return Err(ir::error(ir::ErrorKind::InvalidState, "x86 instruction in arm64 lowering")),
     }

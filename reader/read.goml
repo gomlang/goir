@@ -13,6 +13,7 @@ enum ParsedOperation {
     Compare(ir::IntCC, isize, isize),
     Select(isize, isize, isize),
     FunctionAddr(ir::FuncRef),
+    CallClosure(ir::Signature, isize, Vec[isize]),
     CallIndirect(ir::Signature, isize, Vec[isize]),
     Call(ir::FuncRef, Vec[isize]),
     FloatBinary(ir::FloatOp, isize, isize),
@@ -341,9 +342,18 @@ fn instruction(cursor: Cursor, references: Vec[ir::FuncRef], data: HashMap[strin
         "function_addr" => ParsedOperation::FunctionAddr(
             reference(references, cursor.next()?, cursor.line)?,
         ),
+        "null_closure" => ParsedOperation::Constant(
+            ir::Datum::Closure(signature_at_depth(cursor, 0)?, 0),
+        ),
         "null_func" => ParsedOperation::Constant(
             ir::Datum::FuncPtr(signature_at_depth(cursor, 0)?, 0),
         ),
+        "call_closure" => {
+            let sig = signature_at_depth(cursor, 0)?;
+            let pointer = value_id(cursor)?;
+            cursor.expect("(")?;
+            ParsedOperation::CallClosure(sig, pointer, value_ids(cursor, ")")?)
+        },
         "call_indirect" => {
             let sig = signature_at_depth(cursor, 0)?;
             let pointer = value_id(cursor)?;
@@ -380,7 +390,7 @@ fn operation_uses(operation: ParsedOperation) -> Vec[isize] {
             [left, right],
         ),
         Select(condition, yes, no) => Vec::from_array([condition, yes, no]),
-        CallIndirect(_, pointer, arguments) => {
+        CallClosure(_, pointer, arguments) | CallIndirect(_, pointer, arguments) => {
             let ids = Vec::from_array([pointer]);
             ids.extend(arguments);
             ids
@@ -418,6 +428,13 @@ fn insert(
 ) -> Result[Vec[ir::Value], ir::Error] {
     let line = instruction.line;
     builder.set_source(instruction.location)?;
+    if let ParsedOperation::CallClosure(sig, pointer, arguments) = instruction.operation {
+        return builder.call_closure(
+            sig,
+            resolve(values, pointer, line)?,
+            resolved_values(values, arguments, line)?,
+        )
+    }
     if let ParsedOperation::CallIndirect(sig, pointer, arguments) = instruction.operation {
         return builder.call_indirect(
             sig,
@@ -520,7 +537,7 @@ fn insert(
             conversion,
             resolve(values, value, line)?,
         ),
-        CallIndirect(_, _, _) | Call(_, _) | StackLoad(_) | StackStore(_, _) => return Result::Err(
+        CallClosure(_, _, _) | CallIndirect(_, _, _) | Call(_, _) | StackLoad(_) | StackStore(_, _) => return Result::Err(
             syntax(line, "unexpected effectful operation"),
         ),
     };

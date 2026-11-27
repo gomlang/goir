@@ -245,6 +245,7 @@ pub enum Instruction {
         target: ir::FuncRef,
     },
     CallIndirect {
+        closure: bool,
         signature: ir::Signature,
         pointer: Reg,
         arguments: Vec[Reg],
@@ -647,7 +648,8 @@ fn copy_vec[T](input: Vec[T]) -> Vec[T] {
 
 fn copy_instruction(instruction: Instruction) -> Instruction {
     match instruction {
-        CallIndirect { signature, pointer, arguments, results } => Instruction::CallIndirect {
+        CallIndirect { closure, signature, pointer, arguments, results } => Instruction::CallIndirect {
+            closure,
             signature,
             pointer,
             arguments: copy_vec(arguments),

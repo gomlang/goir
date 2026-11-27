@@ -56,7 +56,7 @@ fn slot_liveness(
         match instruction {
             StackLoad { slot, .. } | StackStore { slot, .. } => {
                 let desc = function.stack_descriptor(slot)?;
-                if desc.kind == ir::StackKind::PrivateScalar(ir::Type::GcRef) {
+                if desc.kind.is_managed() {
                     live[desc.offset / 8] = match instruction {
                         StackLoad { .. } => true,
                         _ => false,
@@ -127,7 +127,7 @@ fn collect_roots(
                     for interval in allocation.live.local_ranges[block.index] {
                         spend(budget)?;
                         if interval.start > position || interval.end <= position
-                            || allocation.function().register_type(interval.reg)? != ir::Type::GcRef
+                            || !allocation.function().register_type(interval.reg)?.is_managed()
                             || constants[interval.reg.index()] == Option::Some(0) {
                             continue
                         }

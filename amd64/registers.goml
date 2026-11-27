@@ -366,7 +366,11 @@ fn allocated_instruction(
                 for i in 0..results.len() {
                     outputs.push(place_at(operands[first_result + i].location, base));
                 }
-                ctx.call(lines, sig, args, outputs, target, indirect);
+                let closure = match instruction.instruction {
+                    CallIndirect { closure, .. } => closure,
+                    _ => false,
+                };
+                ctx.call(lines, sig, args, outputs, target, indirect, closure);
                 return emit_edits(lines, instruction.after, base)
             }
             let (signature, destination, result_start) = match instruction.instruction {
@@ -374,6 +378,11 @@ fn allocated_instruction(
                     abi::validate_identifier(target.name())?;
                     (target.signature(), "·" + target.name() + "(SB)", arguments.len())
                 },
+                CallIndirect { signature, closure: true, .. } => (
+                    abi::closure_bridge_signature(signature)?,
+                    "·" + abi::closure_bridge(function.source(), signature)? + "(SB)",
+                    arguments.len() + 1,
+                ),
                 CallIndirect { signature, .. } => {
                     move_operand(lines, place_at(operands[arguments.len()].location, base), "CX");
                     (signature, "CX", arguments.len() + 1)
@@ -381,7 +390,7 @@ fn allocated_instruction(
                 _ => return Err(ir::error(ir::ErrorKind::InvalidState, "invalid machine call")),
             };
             let plan = abi::amd64_abi0_signature(signature)?;
-            for index in 0..arguments.len() {
+            for index in 0..plan.parameters.len() {
                 let location = operands[index].location;
                 let register = if register_location(location) {
                     place_at(location, base)

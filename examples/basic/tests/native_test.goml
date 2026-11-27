@@ -85,6 +85,10 @@ fn native_stack() -> ir::Function {
 
 fn literal(value: ir::Datum) -> string {
     match value {
+        Closure(_, token) => {
+            testing::assert_eq(token, 0);
+            "nil"
+        },
         FuncPtr(_, token) => {
             testing::assert_eq(token, 0);
             "uintptr(0)"

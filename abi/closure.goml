@@ -1,0 +1,67 @@
+package abi;
+
+use ecosystem::goir as ir;
+
+pub fn closure_bridge_signature(sig: ir::Signature) -> Result[ir::Signature, ir::Error] {
+    let inputs = sig.parameter_types();
+    inputs.push(ir::Type::Closure(sig));
+    ir::Signature::new(inputs, sig.result_types())
+}
+
+fn closure_signatures(f: ir::Function) -> Vec[ir::Signature] {
+    let signatures = Vec::new();
+    for block in f.blocks() {
+        for inst in block.instructions {
+            if let ir::Operation::CallClosure(sig, _, _) = inst.operation {
+                if !signatures.contains(sig) {
+                    signatures.push(sig);
+                }
+            }
+        }
+    }
+    signatures
+}
+
+pub fn closure_bridge(f: ir::Function, sig: ir::Signature) -> Result[string, ir::Error] {
+    let list = closure_signatures(f);
+    for i in 0..list.len() {
+        if list[i] == sig {
+            return Ok(f"goirClosure_{f.name()}_{i}")
+        }
+    }
+    Err(ir::error(ir::ErrorKind::InvalidState, "missing closure bridge signature"))
+}
+
+fn closure_declarations(f: ir::Function) -> string {
+    let bridges = Vec::new();
+    let sigs = closure_signatures(f);
+    for i in 0..sigs.len() {
+        let sig = sigs[i];
+        let args = Vec::new();
+        let names = Vec::new();
+        let outputs = Vec::new();
+        let types = sig.parameter_types();
+        for j in 0..types.len() {
+            names.push(f"p{j}");
+            args.push(f"p{j} " + go_type(types[j]));
+        }
+        for ty in sig.result_types() {
+            outputs.push(go_type(ty));
+        }
+        args.push("closure " + go_type(ir::Type::Closure(sig)));
+        let keyword = if outputs.is_empty() {
+            ""
+        } else {
+            "return "
+        };
+        bridges.push(
+            f"func goirClosure_{f.name()}_{i}(" + args.join(",") + ") (" + outputs.join(",")
+                + ") { "
+                + keyword
+                + "closure("
+                + names.join(",")
+                + ") }\n",
+        );
+    }
+    bridges.join("")
+}

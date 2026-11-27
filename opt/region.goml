@@ -94,7 +94,7 @@ fn forward_stores(
                         dead.remove(key);
                     }
                 },
-                Call(_, _) | CallIndirect(_, _, _) | MemoryCopy(_, _, _) | MemoryFill(_, _, _) => {
+                Call(_, _) | CallClosure(_, _, _) | CallIndirect(_, _, _) | MemoryCopy(_, _, _) | MemoryFill(_, _, _) => {
                     stores = HashMap::new();
                     dead = HashMap::new();
                 },

@@ -88,7 +88,7 @@ fn evaluate(
         PtrAdd(ptr, offset) => values[ptr.slot] + values[offset.slot],
         StackLoad(slot) => slots[slot.slot],
         FunctionAddr(target) => target.index().to_i64() + 1,
-        CallIndirect(_, _, _) | StackStore(_, _) | Call(_, _) => return Result::Err(
+        CallClosure(_, _, _) | CallIndirect(_, _, _) | StackStore(_, _) | Call(_, _) => return Result::Err(
             error(ErrorKind::InvalidState, "scalar evaluation received a call"),
         ),
     };
@@ -187,7 +187,7 @@ fn execute(
             current.position = current.position + 1;
             frames[index] = current;
             let operation = match instruction.operation {
-                CallIndirect(signature, pointer, arguments) => {
+                CallClosure(signature, pointer, arguments) | CallIndirect(signature, pointer, arguments) => {
                     let module = module.ok_or(
                         error(ErrorKind::InvalidState, "indirect call requires interpret_module"),
                     )?;

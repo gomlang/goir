@@ -229,7 +229,7 @@ pub fn analyze_module(module: ir::Module, budget: Ref[isize]) -> Result[CallGrap
                             self_calls[idx] = true;
                         }
                     },
-                    CallIndirect(_, _, _) => {
+                    CallClosure(_, _, _) | CallIndirect(_, _, _) => {
                         indirect[idx] = true;
                         effects = unknown_effects();
                     },

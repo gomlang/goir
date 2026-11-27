@@ -117,6 +117,15 @@ fn resolve_operation(operation: ir::Operation, aliases: Vec[Option[ir::Value]], 
                 resolve(b, aliases, budget)?,
             ),
         ),
+        CallClosure(signature, pointer, arguments) => {
+            let values = Vec::new();
+            for value in arguments {
+                values.push(resolve(value, aliases, budget)?);
+            }
+            Result::Ok(
+                ir::Operation::CallClosure(signature, resolve(pointer, aliases, budget)?, values),
+            )
+        },
         CallIndirect(signature, pointer, arguments) => {
             let values = Vec::new();
             for value in arguments {

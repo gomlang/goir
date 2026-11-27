@@ -79,6 +79,7 @@ fn zero_datum(ty: ir::Type) -> ir::Datum {
         I32 => ir::Datum::I32(0),
         F32 => ir::Datum::F32(0.0),
         F64 => ir::Datum::F64(0.0),
+        Closure(sig) => ir::Datum::Closure(sig, 0),
         FuncPtr(sig) => ir::Datum::FuncPtr(sig, 0),
         GcRef => ir::Datum::GcRef(0),
         Ptr => ir::Datum::Ptr(0),

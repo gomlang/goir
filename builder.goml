@@ -151,6 +151,15 @@ impl Builder {
         self.ins(Operation::FunctionAddr(target))
     }
 
+    pub fn call_closure(self: Builder, signature: Signature, pointer: Value, arguments: Vec[Value]) -> Result[
+        Vec[Value],
+        Error,
+    ] {
+        self.require_insertion()?;
+        let operation = Operation::CallClosure(signature, pointer, copy_vec(arguments));
+        self.insert(operation, operation_types(self.function, operation)?)
+    }
+
     pub fn call_indirect(self: Builder, signature: Signature, pointer: Value, arguments: Vec[Value]) -> Result[
         Vec[Value],
         Error,

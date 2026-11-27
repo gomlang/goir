@@ -124,6 +124,15 @@ fn rewritten_operation(
                 ),
             )
         },
+        CallClosure(signature, pointer, arguments) => {
+            let output = Vec::new();
+            for argument in arguments {
+                output.push(rewritten_value(source, values, argument)?);
+            }
+            Result::Ok(
+                Operation::CallClosure(signature, rewritten_value(source, values, pointer)?, output),
+            )
+        },
         CallIndirect(signature, pointer, arguments) => {
             let output = Vec::new();
             for argument in arguments {
