@@ -1,0 +1,61 @@
+name: Nightly compiler qualification
+on:
+  schedule:
+    - cron: '18 1 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: gomlang/workflows
+          ref: bf6d97bd6e544d5fa7a7c4d5a7aac316637daf59
+          path: _artifact/infrastructure
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.26'
+          cache: false
+      - name: Install pinned GoML toolchain
+        run: |
+          python3 _artifact/infrastructure/ci/ecosystem.py install --prefix "$RUNNER_TEMP/goml"
+          echo "$RUNNER_TEMP/goml/bin" >> "$GITHUB_PATH"
+      - name: Restore performance baseline
+        uses: actions/cache/restore@v5
+        with:
+          path: _artifact/baseline.json
+          key: goir-benchmark-v1-${{ github.run_id }}
+          restore-keys: goir-benchmark-v1-
+      - name: Exercise GC and native differential corpus
+        run: |
+          goml test --example basic managed --timeout 300s
+          export GOIR_FUZZ_START=$((GITHUB_RUN_NUMBER * 10000 % 2100000000))
+          GOIR_FUZZ_SEEDS=10000 goml test --example basic native_seeded_modules --timeout 7200s
+      - name: Measure compiler and generated code
+        env:
+          GOIR_BENCHMARK: '1'
+        run: |
+          goml test --example basic native_go_abi0_matches --timeout 300s
+          python3 qa/dashboard.py _artifact --baseline _artifact/baseline.json >> "$GITHUB_STEP_SUMMARY"
+          cp _artifact/performance.json _artifact/baseline.json
+      - uses: actions/cache/save@v5
+        with:
+          path: _artifact/baseline.json
+          key: goir-benchmark-v1-${{ github.run_id }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: compiler-qualification
+          path: |
+            _artifact/*tsv
+            _artifact/performance.json
+            _artifact/benchmarks.txt
+            _artifact/goir-fuzz-*/

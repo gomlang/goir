@@ -529,10 +529,14 @@ fn native_go_abi0_matches_interpreter_and_go_oracle() -> () {
     }
     let report = Vec::from_array(
         [
-            "function\tbackend\tframe_bytes\tstack_reads\tstack_writes\tinstructions\tassembly_bytes\tssa_values\toptimize_ns_median\temit_ns_median\tcompile_samples",
+            "function\tbackend\tframe_bytes\tstack_reads\tstack_writes\tinstructions\tassembly_bytes\tssa_values\toptimize_ns_median\temit_ns_median\tcompile_samples\tinput_ir_instructions",
         ],
     );
     for function in functions {
+        let mut input_ir = 0;
+        for block in function.blocks() {
+            input_ir += block.instructions.len() + 1;
+        }
         let optimization_times = Vec::new();
         let mut optimized = function;
         for _ in 0..3 {
@@ -595,7 +599,7 @@ fn native_go_abi0_matches_interpreter_and_go_oracle() -> () {
                 function.name()
                     + f"\t{name}\t{compiled.frame_bytes}\t{metrics.stack_reads}\t{metrics.stack_writes}\t{metrics.instructions}\t{metrics.assembly_bytes}\t"
                     + source.value_count().to_string()
-                    + f"\t{optimization_ns}\t{emit_ns}\t3",
+                    + f"\t{optimization_ns}\t{emit_ns}\t3\t{input_ir}",
             );
         }
     }
@@ -605,6 +609,17 @@ fn native_go_abi0_matches_interpreter_and_go_oracle() -> () {
             (report.join("\n") + "\n").replace("\t", char_from_u32(9).unwrap_or(' ').to_string()),
         ),
     );
+    if env::var_structured("GOIR_BENCHMARK").unwrap_or("") == "1" {
+        if let Ok(status) = fs::read_file_structured("/proc/self/status") {
+            for line in status.split("\n") {
+                if line.starts_with("VmHWM:") {
+                    testing::assert_ok(
+                        fs::write_file_structured("_artifact/compiler-rss.txt", line + "\n"),
+                    );
+                }
+            }
+        }
+    }
     let output = testing::expect_ok(amd64::emit_package("generated", functions), "native output");
     testing::assert_ok(
         fs::write_file_structured(
