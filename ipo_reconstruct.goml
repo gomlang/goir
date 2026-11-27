@@ -240,7 +240,7 @@ pub fn inline_direct_call(
         || position >= original.body[block_index].instructions.len() {
         return Err(error(ErrorKind::InvalidHandle, "invalid inline site"))
     }
-    let mut f = rewrite_verified(caller, original.blocks())?.function();
+    let mut f = rebuild_body(original, original.body)?;
     f.sites = Ref::new(f.sites.get().clone_map()?);
     let source = f.body[block_index];
     let site = source.instructions[position];
@@ -278,7 +278,39 @@ pub fn inline_direct_call(
         terminator: Some(Terminator::Jump(Edge { target: entry, arguments: args })),
         ..source,
     };
-    finish_region(f, budget)
+    // A callee without a return makes the rest of this path unreachable.
+    // Shared successors may still be reachable through other caller paths.
+    for block in input.body {
+        if let Some(Return(_)) = block.terminator {
+            return finish_region(f, budget)
+        }
+    }
+    let seen = index_array(f.body.len(), 0);
+    let queue = Vec::from_array([0]);
+    seen[0] = 1;
+    let mut cursor = 0;
+    while cursor < queue.len() {
+        let view = f.block_view(queue[cursor])?;
+        for i in 0..view.successor_count() {
+            charge(budget)?;
+            let target = view.successor_target(i)?.index();
+            if seen[target] == 0 {
+                seen[target] = 1;
+                queue.push(target);
+            }
+        }
+        cursor += 1;
+    }
+    let reachable = Vec::new();
+    for block in f.body {
+        charge(budget)?;
+        if seen[block.id.index()] != 0 {
+            reachable.push(block);
+        }
+    }
+    let pruned = rebuild_body(f, reachable)?;
+    verify(pruned)?;
+    Ok(pruned)
 }
 
 pub fn eliminate_self_tail_calls(source: VerifiedFunction, target: FuncRef, budget: Ref[isize]) -> Result[

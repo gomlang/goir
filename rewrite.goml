@@ -184,7 +184,10 @@ pub fn rewrite_verified(checked: VerifiedFunction, body: Vec[BlockData]) -> Resu
     VerifiedFunction,
     Error,
 ] {
-    let source = checked.function();
+    verified(rebuild_body(checked.function(), body)?)
+}
+
+fn rebuild_body(source: Function, body: Vec[BlockData]) -> Result[Function, Error] {
     if body.is_empty() || body.len() > source.body.len() {
         return Result::Err(
             error(ErrorKind::InvalidArgument, "rewrite requires a subset of source blocks"),
@@ -297,7 +300,7 @@ pub fn rewrite_verified(checked: VerifiedFunction, body: Vec[BlockData]) -> Resu
         slots: copy_vec(source.slots),
         limits: source.limits,
     };
-    verified(function)
+    Ok(function)
 }
 
 fn rewritten_terminator(

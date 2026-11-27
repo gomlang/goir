@@ -145,3 +145,35 @@ fn inlining_preserves_addressable_frame_lifetimes() -> () {
         );
     }
 }
+
+#[test]
+fn inlining_a_trap_discards_its_continuation_and_preserves_shared_successors() -> () {
+    let source = testing::expect_ok(
+        reader::read_module(
+            "module {\ninternal Stop() -> (i64)\ndeclare Main(bool) -> (i64)\nfunction Stop() -> (i64) {\nblock0():\n trap unreachable\n}\nfunction Main(bool) -> (i64) {\nblock0(v0: bool):\n brif v0, block1(), block2()\nblock1():\n v1: i64 = call Stop()\n jump block3(v1)\nblock2():\n v2: i64 = iconst 7\n jump block3(v2)\nblock3(v3: i64):\n return v3\n}\n}\n",
+        ),
+        "module",
+    );
+    let main = source.references()[1];
+    let optimized = testing::expect_ok(
+        opt::optimize_module(source, opt::OptLevel::O2),
+        "inline trap",
+    );
+    testing::assert(
+        !testing::expect_ok(reader::display_module(optimized), "print").contains("call Stop"),
+    );
+    testing::assert_eq(
+        testing::expect_ok(
+            ir::interpret_module(optimized, main, Vec::from_array([ir::Datum::Bool(false)]), 20),
+            "surviving path",
+        )[0],
+        ir::Datum::I64(7),
+    );
+    testing::assert_eq(
+        testing::expect_err(
+            ir::interpret_module(optimized, main, Vec::from_array([ir::Datum::Bool(true)]), 20),
+            "trap",
+        ).message,
+        "unreachable",
+    );
+}
