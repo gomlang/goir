@@ -1,0 +1,61 @@
+package abi;
+
+use ecosystem::goir::{Error, ErrorKind, error};
+
+pub struct StackMap {
+    words: isize,
+    rows: Vec[Vec[isize]],
+}
+
+impl StackMap {
+    pub fn new(words: isize) -> Result[StackMap, Error] {
+        if words < 0 || words > 4096 {
+            return Err(
+                error(ErrorKind::LimitExceeded, "stack bitmap must cover at most 4096 words"),
+            )
+        }
+        Ok(StackMap { words, rows: Vec::new() })
+    }
+
+    pub fn add(self: StackMap, pointers: Vec[isize]) -> Result[isize, Error] {
+        let bytes = Vec::new();
+        for _ in 0..((self.words + 7) / 8) {
+            bytes.push(0);
+        }
+        for word in pointers {
+            if word < 0 || word >= self.words {
+                return Err(error(ErrorKind::InvalidArgument, "pointer outside stack bitmap"))
+            }
+            let i = word / 8;
+            bytes[i] = bytes[i] | (1 << (word % 8));
+        }
+        let index = self.rows.len();
+        if (index + 1) * (bytes.len() + 1) > 1048576 {
+            return Err(error(ErrorKind::LimitExceeded, "stack bitmap metadata exceeds budget"))
+        }
+        self.rows.push(bytes);
+        Ok(index)
+    }
+
+    pub fn assembly(self: StackMap, symbol: string) -> Result[string, Error] {
+        validate_identifier(symbol)?;
+        if self.rows.is_empty() {
+            return Err(error(ErrorKind::InvalidState, "missing entry stack bitmap"))
+        }
+        let count = self.rows.len();
+        let lines = Vec::from_array(
+            [f"DATA {symbol}<>+0(SB)/4, ${count}", f"DATA {symbol}<>+4(SB)/4, ${self.words}"],
+        );
+        let mut offset = 8;
+        for row in self.rows {
+            for byte in row {
+                if byte != 0 {
+                    lines.push(f"DATA {symbol}<>+{offset}(SB)/1, ${byte}");
+                }
+                offset += 1;
+            }
+        }
+        lines.push(f"GLOBL {symbol}<>(SB), RODATA|NOPTR, ${offset}");
+        Ok(lines.join("\n"))
+    }
+}

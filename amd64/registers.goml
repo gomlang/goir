@@ -438,6 +438,9 @@ fn emit_allocated_lines(allocation: regalloc::Allocation, header: bool, lines: V
         )
     }
     let function = allocation.function().source();
+    if function.has_managed_references() {
+        return emit_stack_function(function, header)
+    }
     let declaration = scalar_declaration(function)?;
     let plan = abi::amd64_abi0(function)?;
     let base = abi::outgoing_bytes(function)?;
@@ -614,7 +617,19 @@ fn emit_target_package(
         assembly.push(compiled.assembly);
         declarations.push(compiled.declaration);
     }
-    Result::Ok(Package { assembly: assembly.join("\n"), declarations: declarations.join("\n") })
+    let mut build_tag = "";
+    for function in functions {
+        if function.has_managed_references() {
+            build_tag = "//go:build go1.26 && !go1.27\n\n";
+            break;
+        }
+    }
+    Result::Ok(
+        Package {
+            assembly: build_tag + assembly.join("\n"),
+            declarations: build_tag + declarations.join("\n"),
+        },
+    )
 }
 
 pub fn emit_module(name: string, module: ir::Module) -> Result[Package, ir::Error] {

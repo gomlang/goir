@@ -6,6 +6,7 @@ use std::encoding::hex;
 impl Type {
     pub fn name(self: Type) -> string {
         match self {
+            GcRef => "gcref",
             Ptr => "ptr",
             I64 => "i64",
             I8 => "i8",
@@ -109,6 +110,7 @@ fn operation_text(operation: Operation) -> string {
         StackAddr(slot, offset) => f"stack_addr slot{slot.index()}, {offset}",
         GlobalAddr(id) => "global_addr " + id.name(),
         PtrAdd(a, b) => f"ptr_add v{a.slot}, v{b.slot}",
+        Constant(Datum::GcRef(_)) => "null_ref",
         Constant(Datum::Ptr(value)) => f"ptrconst {value}",
         Constant(Datum::I64(value)) => f"iconst {value}",
         Constant(Datum::I8(value)) => f"i8const {value}",

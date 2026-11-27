@@ -53,6 +53,9 @@ fn prefix(value: string, start: string) -> Option[string] {
 }
 
 pub fn parse_datum(text: string) -> Result[ir::Datum, ir::Error] {
+    if text == "gcref:0" {
+        return Ok(ir::Datum::GcRef(0))
+    }
     if let Some(value) = prefix(text, "funcptr:") {
         let parts = value.split(":");
         if parts.len() != 2 {
@@ -146,6 +149,7 @@ pub fn datum_text(value: ir::Datum) -> string {
         F32(value) => f"f32bits:{float32_to_bits(value)}",
         F64(value) => f"f64bits:{float64_to_bits(value)}",
         FuncPtr(sig, token) => f"funcptr:{token}:" + sig.text(),
+        GcRef(bits) => f"gcref:{bits}",
         Ptr(bits) => f"ptr:{bits}",
         Bool(value) => f"bool:{value}",
     }

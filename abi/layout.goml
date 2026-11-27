@@ -23,7 +23,7 @@ fn slots(types: Vec[Type], offset: Ref[isize]) -> Vec[Slot] {
     let result = Vec::new();
     for ty in types {
         let size = match ty {
-            Ptr | FuncPtr(_) | I64 | F64 => 8,
+            GcRef | Ptr | FuncPtr(_) | I64 | F64 => 8,
             I16 => 2,
             I8 => 1,
             I32 | F32 => 4,
@@ -58,6 +58,7 @@ pub fn abi0_64_signature(signature: Signature) -> Result[Plan, Error] {
 pub fn go_type(ty: Type) -> string {
     match ty {
         Ptr => "uintptr",
+        GcRef => "*byte",
         I64 => "int64",
         I8 => "int8",
         I16 => "int16",

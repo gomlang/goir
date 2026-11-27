@@ -1,0 +1,182 @@
+package amd64;
+
+use ecosystem::goir as ir;
+use module::abi;
+
+struct ManagedMaps {
+    args: abi::StackMap,
+    locals: abi::StackMap,
+    points: Vec[Vec[isize]],
+}
+
+fn gc_row(size: isize) -> Vec[bool] {
+    let row = Vec::new();
+    for _ in 0..size {
+        row.push(false);
+    }
+    row
+}
+
+fn mark_value(live: Vec[bool], function: ir::Function, value: ir::Value, base: isize, state: bool) -> Result[
+    (),
+    ir::Error,
+] {
+    if function.value_type(value)? == ir::Type::GcRef {
+        live[base / 8 + value.index()] = state;
+    }
+    Ok(())
+}
+
+fn root_words(bits: Vec[bool]) -> Vec[isize] {
+    let roots = Vec::new();
+    for i in 0..bits.len() {
+        if bits[i] {
+            roots.push(i);
+        }
+    }
+    roots
+}
+
+fn may_call(operation: ir::Operation) -> bool {
+    match operation {
+        Call(_, _) | CallIndirect(_, _, _) | MemoryCopy(_, _, _) | MemoryFill(_, _, _) => true,
+        Binary(op, _, _) => op.is_checked_shift(),
+        _ => false,
+    }
+}
+
+fn scan_managed_block(
+    function: ir::Function,
+    block: ir::BlockData,
+    incoming: Vec[Vec[bool]],
+    base: isize,
+    locals: isize,
+    words: isize,
+    maps: Option[ManagedMaps],
+    budget: Ref[isize],
+) -> Result[Vec[bool], ir::Error] {
+    let live = gc_row(words);
+    let term = block.terminator.ok_or(ir::error(ir::ErrorKind::ControlFlow, "missing terminator"))?;
+    let edges = ir::successors(term);
+    budget.set(budget.get() - (edges.len() + 1) * (words + 1) - block.instructions.len());
+    if budget.get() < 0 {
+        return Err(ir::error(ir::ErrorKind::LimitExceeded, "managed liveness work limit exceeded"))
+    }
+    for edge in edges {
+        let successor = incoming[edge.target.index()];
+        for i in 0..words {
+            if successor[i] {
+                live[i] = true;
+            }
+        }
+        for value in edge.arguments {
+            mark_value(live, function, value, base, true)?;
+        }
+    }
+    if let ir::Terminator::Return(values) = term {
+        for value in values {
+            mark_value(live, function, value, base, true)?;
+        }
+    }
+    let mut i = block.instructions.len();
+    while i > 0 {
+        i -= 1;
+        let instruction = block.instructions[i];
+        for value in instruction.results {
+            mark_value(live, function, value, base, false)?;
+        }
+        if may_call(instruction.operation) {
+            if let Some(out) = maps {
+                let row = out.locals.add(root_words(live))?;
+                let _ = out.args.add(Vec::new())?;
+                out.points[block.id.index()][i] = row;
+            }
+        }
+        match instruction.operation {
+            StackLoad(slot) | StackStore(slot, _) => {
+                let desc = function.stack_descriptor(slot)?;
+                if desc.kind == ir::StackKind::PrivateScalar(ir::Type::GcRef) {
+                    live[(locals + desc.offset) / 8] = match instruction.operation {
+                        StackLoad(_) => true,
+                        _ => false,
+                    };
+                }
+            },
+            _ => (),
+        }
+        for value in ir::operands(instruction.operation) {
+            mark_value(live, function, value, base, true)?;
+        }
+    }
+    for value in block.parameters {
+        mark_value(live, function, value, base, false)?;
+    }
+    Ok(live)
+}
+
+fn managed_maps(function: ir::Function, base: isize, locals: isize, words: isize, plan: abi::Plan) -> Result[
+    ManagedMaps,
+    ir::Error,
+] {
+    let blocks = function.blocks();
+    if blocks.len() * (words + 1) > 1048576 {
+        return Err(ir::error(ir::ErrorKind::LimitExceeded, "managed liveness matrix too large"))
+    }
+    let incoming = Vec::new();
+    let points = Vec::new();
+    for block in blocks {
+        incoming.push(gc_row(words));
+        let row = Vec::new();
+        for _ in block.instructions {
+            row.push(-1);
+        }
+        points.push(row);
+    }
+    let budget = Ref::new(10000000);
+    let mut changed = true;
+    while changed {
+        changed = false;
+        let mut index = blocks.len();
+        while index > 0 {
+            index -= 1;
+            let row = scan_managed_block(
+                function,
+                blocks[index],
+                incoming,
+                base,
+                locals,
+                words,
+                Option::None,
+                budget,
+            )?;
+            if row != incoming[index] {
+                incoming[index] = row;
+                changed = true;
+            }
+        }
+    }
+    let args = abi::StackMap::new((plan.argument_bytes + 7) / 8)?;
+    let entry = Vec::new();
+    for parameter in plan.parameters {
+        if parameter.ty == ir::Type::GcRef {
+            entry.push(parameter.offset / 8);
+        }
+    }
+    let _ = args.add(entry)?;
+    let local_maps = abi::StackMap::new(words)?;
+    let _ = local_maps.add(Vec::new())?;
+    let maps = ManagedMaps { args, locals: local_maps, points };
+    for block in blocks {
+        let _ = scan_managed_block(
+            function,
+            block,
+            incoming,
+            base,
+            locals,
+            words,
+            Option::Some(maps),
+            budget,
+        )?;
+    }
+    Ok(maps)
+}

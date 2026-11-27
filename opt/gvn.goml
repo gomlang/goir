@@ -52,6 +52,7 @@ fn expression_key(operation: ir::Operation) -> string {
         StackAddr(slot, offset) => f"stackaddr:{slot.index()}:{offset}",
         GlobalAddr(id) => f"global:{id.index()}",
         PtrAdd(a, b) => f"ptradd:{a.index()}:{b.index()}",
+        Constant(ir::Datum::GcRef(_)) => "null_ref",
         Constant(ir::Datum::Ptr(value)) => f"ptr:{value}",
         Constant(ir::Datum::I64(value)) => f"i64:{value}",
         Constant(ir::Datum::I8(value)) => f"i8:{value}",
