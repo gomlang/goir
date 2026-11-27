@@ -21,6 +21,14 @@ fn rela(out: Vec[u8], offset: isize, sym: isize, kind: u32, addend: i64) -> () {
 }
 
 pub fn elf64(code: Code) -> Result[Vec[u8], ir::Error] {
+    elf64_impl(code, None)
+}
+
+pub fn elf64_with_unwind(code: Code, rows: Vec[FrameRow]) -> Result[Vec[u8], ir::Error] {
+    elf64_impl(code, Some(rows))
+}
+
+fn elf64_impl(code: Code, rows: Option[Vec[FrameRow]]) -> Result[Vec[u8], ir::Error] {
     let (names, ids) = symbols(code)?;
     let arm = code.architecture == mach::Architecture::Arm64;
     let strings: Vec[u8] = Vec::from_array([0]);
@@ -136,6 +144,36 @@ pub fn elf64(code: Code) -> Result[Vec[u8], ir::Error] {
             ElfSection { name: ".note.GNU-stack", ..template },
         ],
     );
+    if rows.is_some() || code.frame_bytes == 0 {
+        let (frames, addr) = unwind(code, rows.unwrap_or(Vec::new()))?;
+        let records = Vec::new();
+        rela(
+            records,
+            addr,
+            1,
+            if arm {
+                261
+            } else {
+                2
+            },
+            0,
+        );
+        sections.push(
+            ElfSection { name: ".eh_frame", flags: 2, align: 8, data: frames, ..template },
+        );
+        sections.push(
+            ElfSection {
+                name: ".rela.eh_frame",
+                ty: 4,
+                align: 8,
+                entry: 24,
+                link: 3,
+                info: 9,
+                data: records,
+                ..template,
+            },
+        );
+    }
     let offsets = Vec::new();
     for section in sections {
         offsets.push(cstring(section_names, section.name));
@@ -160,7 +198,7 @@ pub fn elf64(code: Code) -> Result[Vec[u8], ir::Error] {
     put(out, 0, 2);
     put(out, 0, 2);
     put(out, 64, 2);
-    put(out, 9, 2);
+    put(out, (sections.len() + 1).to_u64(), 2);
     put(out, 7, 2);
     let headers = Vec::new();
     for _ in 0..64 {

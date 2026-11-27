@@ -1,0 +1,87 @@
+package native;
+
+use ecosystem::goir as ir;
+use module::mach;
+
+/// Describe a change to the CFA and the return-address recovery rule.
+/// A stack return address is expressed as a negative byte offset from the CFA.
+/// None recovers the return address from its original register.
+pub struct FrameRow {
+    pub pc: isize,
+    pub cfa_register: u32,
+    pub cfa_offset: isize,
+    pub saved_return_address: Option[isize],
+}
+
+fn unwind(code: Code, rows: Vec[FrameRow]) -> Result[(Vec[u8], isize), ir::Error] {
+    let arm = code.architecture == mach::Architecture::Arm64;
+    let ra: u8 = if arm {
+        30
+    } else {
+        16
+    };
+    let out: Vec[u8] = Vec::new();
+    put(out, 0, 4);
+    put(out, 0, 4);
+    out.extend(Vec::from_array([1, 122, 82, 0, 1, 120, ra, 1, 0x1b]));
+    out.push(0x0c);
+    uleb(
+        out,
+        if arm {
+            31
+        } else {
+            7
+        },
+    );
+    uleb(
+        out,
+        if arm {
+            0
+        } else {
+            8
+        },
+    );
+    if arm {
+        out.extend(Vec::from_array([0x08, 30]));
+    } else {
+        out.extend(Vec::from_array([0x90, 1]));
+    }
+    pad(out, 4);
+    patch(out, 0, (out.len() - 4).to_u64(), 4);
+    let fde = out.len();
+    put(out, 0, 4);
+    put(out, (fde + 4).to_u64(), 4);
+    let address = out.len();
+    put(out, 0, 4);
+    put(out, code.text.len().to_u64(), 4);
+    out.push(0);
+    let mut pc = 0;
+    if rows.len() > 262144 {
+        return Err(invalid("too many unwind rows"))
+    }
+    for row in rows {
+        if row.pc < pc || row.pc >= code.text.len() || row.cfa_offset < 0 || row.cfa_register > 63 {
+            return Err(invalid("invalid unwind row"))
+        }
+        if row.pc != pc {
+            out.push(4);
+            put(out, (row.pc - pc).to_u64(), 4);
+            pc = row.pc;
+        }
+        out.push(0x0c);
+        uleb(out, row.cfa_register.to_u64());
+        uleb(out, row.cfa_offset.to_u64());
+        if let Some(offset) = row.saved_return_address {
+            if offset > 0 || offset < -16777216 || offset % 8 != 0 {
+                return Err(invalid("invalid saved return address offset"))
+            }
+            out.push(0x80 | ra);
+            uleb(out, (-offset / 8).to_u64());
+        } else {
+            out.extend(Vec::from_array([0x08, ra]));
+        }
+    }
+    pad(out, 8);
+    patch(out, fde, (out.len() - fde - 4).to_u64(), 4);
+    Ok((out, address))
+}
