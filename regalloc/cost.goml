@@ -64,13 +64,12 @@ fn constants_for(function: mach::Function) -> Vec[Option[i64]] {
     output
 }
 
-// Work backwards from explicit traps. A predecessor is cold only when every
-// outgoing path already leads to a trap, keeping the hot side of a guard hot.
-fn execution_weights(
-    function: mach::Function,
-    graph: analysis::Graph,
-    budget: Ref[isize],
-) -> Result[Vec[isize], ir::Error] {
+/// Work backwards from explicit traps. A predecessor is cold only when every
+/// outgoing path already leads to a trap, keeping the hot side of a guard hot.
+fn execution_weights(function: mach::Function, graph: analysis::Graph, budget: Ref[isize]) -> Result[
+    Vec[isize],
+    ir::Error,
+] {
     let weights = graph.block_weights();
     let remaining = Vec::new();
     let todo = Vec::new();

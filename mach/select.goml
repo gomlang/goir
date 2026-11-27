@@ -100,8 +100,12 @@ fn match_private_stack_load(previous: Instruction, instruction: Instruction, use
                         return Option::Some(Instruction::BinaryStack { dst, op, left: right, slot })
                     }
                 },
-                Compare{dst,cc,left,right:CompareInput::Value(r)}=> {
-                    if r==loaded{return Some(Instruction::Compare{dst,cc,left,right:CompareInput::Local(slot)})}
+                Compare { dst, cc, left, right: CompareInput::Value(r) } => {
+                    if r == loaded {
+                        return Some(
+                            Instruction::Compare { dst, cc, left, right: CompareInput::Local(slot) },
+                        )
+                    }
                 },
                 FloatBinary { dst, op, left, right } => {
                     if right == loaded {
@@ -135,13 +139,20 @@ fn fold_private_stack_loads(block: Block, uses: Vec[isize]) -> Block {
         }
         locations.push(block.locations[pos]);
     }
-    let mut term=block.terminator;
-    if let Terminator::CompareBranch {left,right:CompareInput::Value(r),cc,yes,no}=term {
-        if !output.is_empty() && uses[r.slot]==1 {
-            if let Instruction::StackLoad {dst,slot}=output[output.len()-1] {
-                if dst==r {
-                    let _=output.pop();let _=locations.pop();
-                    term=Terminator::CompareBranch{left,right:CompareInput::Local(slot),cc,yes,no};
+    let mut term = block.terminator;
+    if let Terminator::CompareBranch { left, right: CompareInput::Value(r), cc, yes, no } = term {
+        if !output.is_empty() && uses[r.slot] == 1 {
+            if let Instruction::StackLoad { dst, slot } = output[output.len() - 1] {
+                if dst == r {
+                    let _ = output.pop();
+                    let _ = locations.pop();
+                    term = Terminator::CompareBranch {
+                        left,
+                        right: CompareInput::Local(slot),
+                        cc,
+                        yes,
+                        no,
+                    };
                 }
             }
         }
@@ -156,31 +167,36 @@ fn fold_private_stack_loads(block: Block, uses: Vec[isize]) -> Block {
     }
 }
 
-// Quotient and remainder share the same hardware divide. Keeping the operation
-// at the first division's original position preserves divide-by-zero fault order.
-fn fold_division_pairs(block:Block)->Block {
-    let pending:HashMap[(isize,isize,bool),isize]=HashMap::new();
-    let output=Vec::new();
-    let locations=Vec::new();
+/// Quotient and remainder share the same hardware divide. Keeping the operation
+/// at the first division's original position preserves divide-by-zero fault order.
+fn fold_division_pairs(block: Block) -> Block {
+    let pending: HashMap[(isize, isize, bool), isize] = HashMap::new();
+    let output = Vec::new();
+    let locations = Vec::new();
     for pos in 0..block.instructions.len() {
-        let inst=block.instructions[pos];
-        if let Instruction::Divide {dst,op,left,right}=inst {
-            let signed=op==ir::BinaryOp::DivS || op==ir::BinaryOp::RemS;
-            let key=(left.index(),right.index(),signed);
-            if let Some(i)=pending.get(key) {
-                if let Instruction::Divide {dst:prev,op:prev_op,..}=output[i] {
-                    if op!=prev_op {
-                        let (quotient,remainder)=if op==ir::BinaryOp::DivS || op==ir::BinaryOp::DivU {(dst,prev)}else{(prev,dst)};
-                        output[i]=Instruction::DivRem {quotient,remainder,left,right,signed};
+        let inst = block.instructions[pos];
+        if let Instruction::Divide { dst, op, left, right } = inst {
+            let signed = op == ir::BinaryOp::DivS || op == ir::BinaryOp::RemS;
+            let key = (left.index(), right.index(), signed);
+            if let Some(i) = pending.get(key) {
+                if let Instruction::Divide { dst: prev, op: prev_op, .. } = output[i] {
+                    if op != prev_op {
+                        let (quotient, remainder) = if op == ir::BinaryOp::DivS
+                            || op == ir::BinaryOp::DivU {
+                            (dst, prev)
+                        } else {
+                            (prev, dst)
+                        };
+                        output[i] = Instruction::DivRem { quotient, remainder, left, right, signed };
                         pending.remove(key);
                         continue;
                     }
                 }
             }
-            pending.insert(key,output.len());
+            pending.insert(key, output.len());
         }
         output.push(inst);
         locations.push(block.locations[pos]);
     }
-    Block {instructions:output,locations,..block}
+    Block { instructions: output, locations, ..block }
 }

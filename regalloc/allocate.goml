@@ -238,7 +238,7 @@ fn allocate_in_workspace(
         },
         None => allocation_graph(function, budget)?,
     };
-    let block_weights = execution_weights(function,graph,budget)?;
+    let block_weights = execution_weights(function, graph, budget)?;
     let live = analyze_with_workspace(function, budget, workspace)?;
     let liveness_ns = started.elapsed().as_nanoseconds();
     let allocation_started = time::Instant::now();

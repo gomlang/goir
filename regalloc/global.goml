@@ -220,10 +220,12 @@ struct RegionCosts {
     uses: Vec[Vec[isize]],
 }
 
-fn region_costs(function: mach::Function, graph: analysis::Graph, block_weights:Vec[isize],budget: Ref[isize]) -> Result[
-    RegionCosts,
-    ir::Error,
-] {
+fn region_costs(
+    function: mach::Function,
+    graph: analysis::Graph,
+    block_weights: Vec[isize],
+    budget: Ref[isize],
+) -> Result[RegionCosts, ir::Error] {
     let blocks = function.blocks();
     let keys = Vec::new();
     let leaders = Vec::new();
@@ -235,7 +237,7 @@ fn region_costs(function: mach::Function, graph: analysis::Graph, block_weights:
     for loop_data in graph.loops() {
         for block in loop_data.blocks {
             spend(budget)?;
-            if block_weights[block]!=0 && loop_data.depth > depths[block] {
+            if block_weights[block] != 0 && loop_data.depth > depths[block] {
                 keys[block] = loop_data.header;
                 depths[block] = loop_data.depth;
             }
@@ -291,7 +293,7 @@ fn placements_for(
     homes: Vec[isize],
     owners: Vec[Vec[mach::Reg]],
     graph: analysis::Graph,
-    block_weights:Vec[isize],
+    block_weights: Vec[isize],
     options: Options,
     algorithm: Algorithm,
     budget: Ref[isize],
@@ -322,7 +324,7 @@ fn placements_for(
     let constants = constants_for(function);
     let mut evictions = 0;
     let regional = if algorithm == Algorithm::Global {
-        Option::Some(region_costs(function, graph, block_weights,budget)?)
+        Option::Some(region_costs(function, graph, block_weights, budget)?)
     } else {
         Option::None
     };
