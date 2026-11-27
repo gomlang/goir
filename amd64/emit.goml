@@ -238,6 +238,22 @@ fn emit_stack_function(function: ir::Function, header: bool) -> Result[Compiled,
                 }
                 lines.push("    RET");
             },
+            BrTable { index: selector, default, targets } => {
+                load(lines, selector, "AX", base);
+                let cases = Vec::new();
+                for key in 0..targets.len() {
+                    if targets[key] != default {
+                        cases.push(key);
+                    }
+                }
+                table_dispatch(lines, index, targets.len(), cases);
+                for key in cases {
+                    lines.push(f"table_case_{index}_{key}:");
+                    transfer(lines, targets[key], blocks, base + function.value_count() * 8, base);
+                }
+                lines.push(f"table_default_{index}:");
+                transfer(lines, default, blocks, base + function.value_count() * 8, base);
+            },
             Jump(edge) => transfer(lines, edge, blocks, base + function.value_count() * 8, base),
             Branch(condition, yes, no) => {
                 load(lines, condition, "AX", base);

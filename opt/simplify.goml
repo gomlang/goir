@@ -113,6 +113,32 @@ fn resolve_term(
 ) -> Result[ir::Terminator, ir::Error] {
     match term {
         Jump(edge) => Result::Ok(ir::Terminator::Jump(resolve_edge(edge, aliases, budget)?)),
+        BrTable { index, default, targets } => {
+            let index = resolve(index, aliases, budget)?;
+            if let Some(datum) = constants[index.index()] {
+                return Result::Ok(
+                    ir::Terminator::Jump(
+                        resolve_edge(
+                            ir::table_edge(datum.bits(), default, targets),
+                            aliases,
+                            budget,
+                        )?,
+                    ),
+                )
+            }
+            let edges = Vec::new();
+            for edge in targets {
+                spend(budget)?;
+                edges.push(resolve_edge(edge, aliases, budget)?);
+            }
+            Result::Ok(
+                ir::Terminator::BrTable {
+                    index,
+                    default: resolve_edge(default, aliases, budget)?,
+                    targets: edges,
+                },
+            )
+        },
         Branch(condition, yes, no) => {
             let condition = resolve(condition, aliases, budget)?;
             let yes = resolve_edge(yes, aliases, budget)?;
@@ -200,7 +226,9 @@ fn progress_size(function: ir::Function) -> isize {
     let mut count = function.value_count() + blocks.len();
     for block in blocks {
         match block.terminator {
-            Option::Some(ir::Terminator::Branch(_, _, _)) => {
+            Option::Some(ir::Terminator::Branch(_, _, _)) | Option::Some(ir::Terminator::BrTable {
+                ..,
+            }) => {
                 count = count + 1;
             },
             _ => (),

@@ -1,0 +1,45 @@
+package tests;
+
+use ecosystem::goir as ir;
+use ecosystem::goir::opt;
+use ecosystem::goir::reader;
+use std::testing;
+
+#[test]
+fn branch_table_carries_distinct_edges_to_the_same_block() -> () {
+    let source = "function Table(i32) -> (i32) {\nblock0(v0: i32):\n    v2: i32 = i32const 88\n    br_table v0, block1(v0), block1(v2), block1(v0), block1(v2)\nblock1(v1: i32):\n    return v1\n}\n";
+    let input = testing::expect_ok(reader::read(source), "read table");
+    let printed = testing::expect_ok(ir::display(input), "display table");
+    let restored = testing::expect_ok(reader::read(printed), "roundtrip table");
+    for f in Vec::from_array(
+        [restored, testing::expect_ok(opt::simplify(restored), "simplify table")],
+    ) {
+        for (key, want) in Vec::from_array([(-1, -1), (0, 88), (1, 1), (2, 88), (3, 3)]) {
+            let got = testing::expect_ok(
+                ir::interpret(f, Vec::from_array([ir::Datum::I32(key)]), 20),
+                "execute",
+            );
+            testing::assert_eq(got[0], ir::Datum::I32(want));
+        }
+    }
+    testing::assert_err(reader::read(source.replace("br_table v0,", "br_table v99,")));
+    testing::assert_err(reader::read(source.replace("block1(v2),", "block1(),")));
+    testing::assert_err(
+        reader::read(
+            "function Bad(bool) -> () {\nblock0(v0: bool):\n    br_table v0, block1()\nblock1():\n    return\n}\n",
+        ),
+    );
+    let constant = source.replace("br_table v0,", "br_table v2,");
+    let folded = testing::expect_ok(
+        opt::simplify(testing::expect_ok(reader::read(constant), "constant input")),
+        "fold table",
+    );
+    testing::assert(!testing::expect_ok(ir::display(folded), "folded source").contains("br_table"));
+    testing::assert_eq(
+        testing::expect_ok(
+            ir::interpret(folded, Vec::from_array([ir::Datum::I32(5)]), 20),
+            "default edge",
+        )[0],
+        ir::Datum::I32(5),
+    );
+}

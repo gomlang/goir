@@ -133,7 +133,9 @@ fn propagate(function: ir::Function, budget: Ref[isize]) -> Result[
         }
         let term = terminator(block)?;
         match term {
-            Branch(condition, _, _) => state.users[condition.index()].push(block.id.index()),
+            Branch(condition, _, _) | BrTable { index: condition, .. } => state.users[condition.index()].push(
+                block.id.index(),
+            ),
             _ => (),
         }
         for edge in ir::successors(term) {
@@ -164,6 +166,20 @@ fn propagate(function: ir::Function, budget: Ref[isize]) -> Result[
         }
         match terminator(block)? {
             Jump(edge) => state.edge(edge, blocks)?,
+            BrTable { index, default, targets } => match state.values[index.index()] {
+                Constant(datum) => state.edge(
+                    ir::table_edge(datum.bits(), default, targets),
+                    blocks,
+                )?,
+                Overdefined => {
+                    state.edge(default, blocks)?;
+                    for edge in targets {
+                        spend(budget)?;
+                        state.edge(edge, blocks)?;
+                    }
+                },
+                _ => (),
+            },
             Branch(condition, yes, no) => match state.values[condition.index()] {
                 Constant(ir::Datum::Bool(taken)) => state.edge(
                     if taken {
@@ -227,6 +243,17 @@ fn materialize_parameters(
         instructions.extend(block.instructions);
         let term = match terminator(block)? {
             Jump(edge) => ir::Terminator::Jump(constant_edge(edge, blocks, constants, budget)?),
+            BrTable { index: selector, default, targets } => {
+                let edges = Vec::new();
+                for edge in targets {
+                    edges.push(constant_edge(edge, blocks, constants, budget)?);
+                }
+                ir::Terminator::BrTable {
+                    index: selector,
+                    default: constant_edge(default, blocks, constants, budget)?,
+                    targets: edges,
+                }
+            },
             Branch(condition, yes, no) => ir::Terminator::Branch(
                 condition,
                 constant_edge(yes, blocks, constants, budget)?,

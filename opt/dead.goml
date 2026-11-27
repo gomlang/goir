@@ -63,7 +63,7 @@ fn eliminate(blocks: Vec[ir::BlockData], count: isize, budget: Ref[isize]) -> Re
         }
         let term = terminator(block)?;
         match term {
-            Branch(condition, _, _) => roots.push(condition),
+            Branch(condition, _, _) | BrTable { index: condition, .. } => roots.push(condition),
             Return(values) => roots.extend(values),
             _ => (),
         }
@@ -121,6 +121,17 @@ fn eliminate(blocks: Vec[ir::BlockData], count: isize, budget: Ref[isize]) -> Re
         }
         let term = match terminator(block)? {
             Jump(edge) => ir::Terminator::Jump(retain_edge(edge, blocks, live)),
+            BrTable { index: selector, default, targets } => {
+                let edges = Vec::new();
+                for edge in targets {
+                    edges.push(retain_edge(edge, blocks, live));
+                }
+                ir::Terminator::BrTable {
+                    index: selector,
+                    default: retain_edge(default, blocks, live),
+                    targets: edges,
+                }
+            },
             Branch(condition, yes, no) => ir::Terminator::Branch(
                 condition,
                 retain_edge(yes, blocks, live),

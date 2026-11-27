@@ -449,23 +449,25 @@ fn validate_graph(function: mach::Function, graph: analysis::Graph, budget: Ref[
             ir::error(ir::ErrorKind::InvalidArgument, "analysis graph differs from machine CFG"),
         )
     }
+    let counts = Vec::new();
+    for _ in blocks {
+        counts.push(0);
+    }
     for block in blocks {
-        let targets = Vec::new();
-        for edge in block.terminator.successors() {
-            spend(budget)?;
-            if !targets.contains(edge.target) {
-                targets.push(edge.target);
-            }
-        }
+        let edges = block.terminator.successors();
         let expected = graph.successors(block.index)?;
-        if expected.len() != targets.len() {
+        if expected.len() != edges.len() {
             return Result::Err(
                 ir::error(ir::ErrorKind::InvalidArgument, "analysis graph differs from machine CFG"),
             )
         }
-        for target in targets {
+        for edge in edges {
             spend(budget)?;
-            if !expected.contains(target) {
+            counts[edge.target] += 1;
+        }
+        for target in expected {
+            spend(budget)?;
+            if counts[target] == 0 {
                 return Result::Err(
                     ir::error(
                         ir::ErrorKind::InvalidArgument,
@@ -473,6 +475,7 @@ fn validate_graph(function: mach::Function, graph: analysis::Graph, budget: Ref[
                     ),
                 )
             }
+            counts[target] -= 1;
         }
     }
     Result::Ok(())

@@ -197,6 +197,17 @@ pub fn rewrite_verified(checked: VerifiedFunction, body: Vec[BlockData]) -> Resu
         )?;
         let terminator = match term {
             Jump(edge) => Terminator::Jump(rewritten_edge(source, blocks, values, edge)?),
+            BrTable { index: selector, default, targets } => {
+                let edges = Vec::new();
+                for edge in targets {
+                    edges.push(rewritten_edge(source, blocks, values, edge)?);
+                }
+                Terminator::BrTable {
+                    index: rewritten_value(source, values, selector)?,
+                    default: rewritten_edge(source, blocks, values, default)?,
+                    targets: edges,
+                }
+            },
             Branch(condition, yes, no) => Terminator::Branch(
                 rewritten_value(source, values, condition)?,
                 rewritten_edge(source, blocks, values, yes)?,

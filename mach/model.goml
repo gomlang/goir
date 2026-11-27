@@ -349,17 +349,24 @@ impl Instruction {
     }
 }
 
+#[derive(PartialEq, Eq)]
 pub struct Copy {
     pub source: Reg,
     pub destination: Reg,
 }
 
+#[derive(PartialEq, Eq)]
 pub struct Edge {
     pub target: isize,
     pub copies: Vec[Copy],
 }
 
 pub enum Terminator {
+    BrTable {
+        index: Reg,
+        default: Edge,
+        targets: Vec[Edge],
+    },
     Trap(ir::TrapCode),
     Jump(Edge),
     Branch {
@@ -380,6 +387,11 @@ pub enum Terminator {
 impl Terminator {
     pub fn successors(self: Terminator) -> Vec[Edge] {
         match self {
+            BrTable { default, targets, .. } => {
+                let edges = Vec::from_array([copy_edge(default)]);
+                edges.extend(copy_edges(targets));
+                edges
+            },
             Jump(edge) => Vec::from_array([copy_edge(edge)]),
             Branch { yes, no, .. } | CompareBranch { yes, no, .. } => Vec::from_array(
                 [copy_edge(yes), copy_edge(no)],
@@ -391,7 +403,9 @@ impl Terminator {
     pub fn uses(self: Terminator) -> Vec[Reg] {
         let values = match self {
             Return(values) => copy_vec(values),
-            Branch { condition, .. } => Vec::from_array([condition]),
+            Branch { condition, .. } | BrTable { index: condition, .. } => Vec::from_array(
+                [condition],
+            ),
             CompareBranch { left, right, .. } => Vec::from_array([left, right]),
             _ => Vec::new(),
         };
@@ -441,8 +455,21 @@ fn copy_edge(edge: Edge) -> Edge {
     Edge { target: edge.target, copies: copy_vec(edge.copies) }
 }
 
+fn copy_edges(edges: Vec[Edge]) -> Vec[Edge] {
+    let output = Vec::new();
+    for edge in edges {
+        output.push(copy_edge(edge));
+    }
+    output
+}
+
 fn copy_term(term: Terminator) -> Terminator {
     match term {
+        BrTable { index, default, targets } => Terminator::BrTable {
+            index,
+            default: copy_edge(default),
+            targets: copy_edges(targets),
+        },
         Jump(edge) => Terminator::Jump(copy_edge(edge)),
         Branch { condition, yes, no } => Terminator::Branch {
             condition,

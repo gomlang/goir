@@ -353,6 +353,22 @@ fn emit_allocated_lines(allocation: regalloc::Allocation, header: bool, lines: V
                 }
                 lines.push("    RET");
             },
+            BrTable { default, targets, .. } => {
+                move_operand(lines, place_at(block.terminator_operands[0].location, base), "AX");
+                let cases = Vec::new();
+                for key in 0..targets.len() {
+                    if targets[key] != default {
+                        cases.push(key);
+                    }
+                }
+                table_dispatch(lines, index, targets.len(), cases);
+                for key in cases {
+                    lines.push(f"table_case_{index}_{key}:");
+                    emit_allocated_edge(lines, block.edges[key + 1], base, -1)?;
+                }
+                lines.push(f"table_default_{index}:");
+                emit_allocated_edge(lines, block.edges[0], base, index + 1)?;
+            },
             Jump(_) => emit_allocated_edge(lines, block.edges[0], base, index + 1)?,
             CompareBranch { cc, left, .. } => {
                 let a = block.terminator_operands[0].location;

@@ -209,6 +209,7 @@ pub struct Instruction {
     pub operation: Operation,
 }
 
+#[derive(PartialEq, Eq)]
 pub struct Edge {
     pub target: Block,
     pub arguments: Vec[Value],
@@ -224,6 +225,11 @@ pub enum TrapCode {
 }
 
 pub enum Terminator {
+    BrTable {
+        index: Value,
+        default: Edge,
+        targets: Vec[Edge],
+    },
     Trap(TrapCode),
     Jump(Edge),
     Branch(Value, Edge, Edge),
@@ -287,8 +293,21 @@ fn copy_edge(edge: Edge) -> Edge {
     Edge { target: edge.target, arguments: copy_vec(edge.arguments) }
 }
 
+fn copy_edges(edges: Vec[Edge]) -> Vec[Edge] {
+    let output = Vec::new();
+    for edge in edges {
+        output.push(copy_edge(edge));
+    }
+    output
+}
+
 fn copy_terminator(term: Terminator) -> Terminator {
     match term {
+        BrTable { index, default, targets } => Terminator::BrTable {
+            index,
+            default: copy_edge(default),
+            targets: copy_edges(targets),
+        },
         Jump(edge) => Terminator::Jump(copy_edge(edge)),
         Branch(condition, yes, no) => Terminator::Branch(condition, copy_edge(yes), copy_edge(no)),
         Trap(code) => Terminator::Trap(code),
@@ -435,8 +454,21 @@ pub fn operands(operation: Operation) -> Vec[Value] {
     }
 }
 
+pub fn table_edge(bits: i64, default: Edge, targets: Vec[Edge]) -> Edge {
+    if bits >= 0 && bits < targets.len().to_i64() {
+        targets[bits.to_isize()]
+    } else {
+        default
+    }
+}
+
 pub fn successors(term: Terminator) -> Vec[Edge] {
     match term {
+        BrTable { default, targets, .. } => {
+            let edges = Vec::from_array([copy_edge(default)]);
+            edges.extend(copy_edges(targets));
+            edges
+        },
         Jump(edge) => Vec::from_array([copy_edge(edge)]),
         Branch(_, yes, no) => Vec::from_array([copy_edge(yes), copy_edge(no)]),
         Return(_) | Trap(_) => Vec::new(),

@@ -63,13 +63,15 @@ registry dependencies track the repository default branch. Sources use `.goml`.
 | Floating-point operations | `fbinary`: `FloatOp::Add`, `Sub`, `Mul`, `Div`, `Fmin`, `Fmax`; `fcmp`: `FloatCC::Equal`, `NotEqual`, `Less`, `LessEqual` |
 | Private memory | `stack_slot(type)`, `stack_load(slot)`, `stack_store(slot, value)` |
 | Selection | `select(condition, yes, no)` for values of the same supported type |
-| Control flow | `jump`, `branch`, `ret`; edges carry block arguments |
+| Control flow | `jump`, `branch`, `br_table(index, default, targets)`, `trap`, `ret`. Edges carry block arguments. |
 | Construction | `new`, `with_limits`, `entry`, `parameters`, `append_block`, `switch_to`, `ins`, `terminate`, `finish` |
 | Inspection | Function name, parameter/result types, value types, value count, block snapshots, `stack_slots()` and `stack_slot_type(slot)` |
 | Modules/calls | `Signature`, `FuncRef`, `ModuleBuilder`, `Builder::for_function`, `call` |
 | Execution | `interpret`, `interpret_module`, `interpret_module_with_host`, returning `Vec[Datum]` |
 | Validation | `verify(function)`, `verified(function)` and `display(function)` |
 | Frontend | `Frontend`, `Variable`, `declare_var`, `def_var`, `use_var`, `seal_block` |
+
+`br_table` accepts an I32 or I64 index. Indices in `0..targets.len()` select a case, and all other indices select the default edge. Its text form lists the default edge first. The amd64 emitter uses a table of relative offsets for dense cases and a balanced comparison tree for sparse cases.
 
 `Builder::new` creates the entry block and its parameters from the input
 signature. New blocks declare their parameter types before edges are added.

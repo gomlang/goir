@@ -230,6 +230,28 @@ impl Frontend {
         )
     }
 
+    pub fn br_table(self: Frontend, index: Value, default: Block, targets: Vec[Block]) -> Result[
+        (),
+        Error,
+    ] {
+        self.require_open()?;
+        let ty = self.engine.function.value_type(index)?;
+        if ty != Type::I32 && ty != Type::I64 {
+            return Result::Err(error(ErrorKind::TypeMismatch, "br_table requires an integer index"))
+        }
+        let edges = Vec::new();
+        for target in targets {
+            edges.push(Edge { target, arguments: Vec::new() });
+        }
+        self.terminate(
+            Terminator::BrTable {
+                index,
+                default: Edge { target: default, arguments: Vec::new() },
+                targets: edges,
+            },
+        )
+    }
+
     pub fn ret(self: Frontend, values: Vec[Value]) -> Result[(), Error] {
         self.require_open()?;
         self.engine.ret(values)
@@ -282,6 +304,17 @@ impl Frontend {
                 )?;
                 let next = match term {
                     Jump(edge) => Terminator::Jump(self.fill_edge(source, edge)?),
+                    BrTable { index: selector, default, targets } => {
+                        let edges = Vec::new();
+                        for edge in targets {
+                            edges.push(self.fill_edge(source, edge)?);
+                        }
+                        Terminator::BrTable {
+                            index: selector,
+                            default: self.fill_edge(source, default)?,
+                            targets: edges,
+                        }
+                    },
                     Branch(condition, yes, no) => Terminator::Branch(
                         condition,
                         self.fill_edge(source, yes)?,

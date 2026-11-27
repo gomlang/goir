@@ -297,6 +297,17 @@ fn promote_slots(checked: ir::VerifiedFunction, budget: Ref[isize]) -> Result[
             Jump(edge) => ir::Terminator::Jump(
                 memory_edge(edge, blocks, values, outgoing[index], live, budget)?,
             ),
+            BrTable { index: selector, default, targets } => {
+                let edges = Vec::new();
+                for edge in targets {
+                    edges.push(memory_edge(edge, blocks, values, outgoing[index], live, budget)?);
+                }
+                ir::Terminator::BrTable {
+                    index: mapped_value(values, selector)?,
+                    default: memory_edge(default, blocks, values, outgoing[index], live, budget)?,
+                    targets: edges,
+                }
+            },
             Branch(condition, yes, no) => ir::Terminator::Branch(
                 mapped_value(values, condition)?,
                 memory_edge(yes, blocks, values, outgoing[index], live, budget)?,

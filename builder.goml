@@ -262,6 +262,13 @@ impl Builder {
         self.terminate(Terminator::Branch(condition, yes, no))
     }
 
+    pub fn br_table(self: Builder, index: Value, default: Edge, targets: Vec[Edge]) -> Result[
+        (),
+        Error,
+    ] {
+        self.terminate(Terminator::BrTable { index, default, targets })
+    }
+
     pub fn trap(self: Builder, code: TrapCode) -> Result[(), Error] {
         self.terminate(Terminator::Trap(code))
     }

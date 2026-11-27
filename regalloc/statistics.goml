@@ -90,7 +90,7 @@ fn allocation_statistics(
         let term_count = match machine[block.index].terminator {
             Trap(_) => 0,
             Return(values) => values.len(),
-            Branch { .. } => 1,
+            Branch { .. } | BrTable { .. } => 1,
             CompareBranch { .. } => 2,
             Jump(_) => 0,
         };

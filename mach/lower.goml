@@ -68,7 +68,7 @@ fn lower_source(source: ir::Function) -> Result[Function, ir::Error] {
                     uses[value.index()] = uses[value.index()] + 1;
                 }
             },
-            Branch(value, _, _) => {
+            Branch(value, _, _) | BrTable { index: value, .. } => {
                 uses[value.index()] = uses[value.index()] + 1;
             },
             _ => (),
@@ -210,6 +210,17 @@ fn lower_source(source: ir::Function) -> Result[Function, ir::Error] {
         let terminator = match term {
             Trap(code) => Terminator::Trap(code),
             Jump(edge) => Terminator::Jump(lower_edge(identity, edge, blocks, source)?),
+            BrTable { index: selector, default, targets } => {
+                let edges = Vec::new();
+                for edge in targets {
+                    edges.push(lower_edge(identity, edge, blocks, source)?);
+                }
+                Terminator::BrTable {
+                    index: reg(identity, selector, source)?,
+                    default: lower_edge(identity, default, blocks, source)?,
+                    targets: edges,
+                }
+            },
             Branch(condition, yes, no) => {
                 let yes = lower_edge(identity, yes, blocks, source)?;
                 let no = lower_edge(identity, no, blocks, source)?;
@@ -438,6 +449,17 @@ fn compact(function: Function) -> Result[Function, ir::Error] {
         }
         let terminator = match block.terminator {
             Jump(edge) => Terminator::Jump(map_edge(edge, mapping)),
+            BrTable { index: selector, default, targets } => {
+                let edges = Vec::new();
+                for edge in targets {
+                    edges.push(map_edge(edge, mapping));
+                }
+                Terminator::BrTable {
+                    index: map_reg(selector, mapping),
+                    default: map_edge(default, mapping),
+                    targets: edges,
+                }
+            },
             Branch { condition, yes, no } => Terminator::Branch {
                 condition: map_reg(condition, mapping),
                 yes: map_edge(yes, mapping),

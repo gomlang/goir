@@ -1,0 +1,66 @@
+package amd64;
+
+// AX holds the canonical integer index. Slots identical to the default edge
+// need no handler. Distinct arguments to the same target still need a transfer.
+
+fn table_dispatch(lines: Vec[string], block: isize, size: isize, cases: Vec[isize]) -> () {
+    let fallback = f"table_default_{block}";
+    if cases.len() < 4 || cases.len() * 2 < size {
+        compare_cases(lines, block, cases, 0, cases.len(), fallback);
+        return
+    }
+    lines.push(f"    CMPQ AX, ${size}");
+    lines.push("    JCC " + fallback);
+    // Go asm cannot express label differences as DATA relocations. Align the
+    // local dispatch to 16 bytes and use relative offsets to equally spaced
+    // branch stubs. Raw directives fix its length even with jump padding.
+    lines.push("    PCALIGN $16");
+    // LEAQ 9(IP), CX; MOVLQSX (CX)(AX*4), AX; ADDQ CX, AX; JMP AX.
+    lines.push("    BYTE $0x48; BYTE $0x8d; BYTE $0x0d; LONG $9");
+    lines.push("    BYTE $0x48; BYTE $0x63; BYTE $0x04; BYTE $0x81");
+    lines.push("    BYTE $0x48; BYTE $0x01; BYTE $0xc8; BYTE $0xff; BYTE $0xe0");
+    let first = (size * 4 + 15) / 16 * 16;
+    let mut next = 0;
+    for index in 0..size {
+        let stub = if next < cases.len() && cases[next] == index {
+            next += 1;
+            next - 1
+        } else {
+            cases.len()
+        };
+        lines.push("    LONG $" + (first + stub * 16).to_string());
+    }
+    for index in cases {
+        lines.push("    PCALIGN $16");
+        lines.push(f"    JMP table_case_{block}_{index}");
+    }
+    lines.push("    PCALIGN $16");
+    lines.push("    JMP " + fallback);
+}
+
+fn compare_cases(
+    lines: Vec[string],
+    block: isize,
+    cases: Vec[isize],
+    start: isize,
+    end: isize,
+    fallback: string,
+) -> () {
+    if start == end {
+        lines.push("    JMP " + fallback);
+        return
+    }
+    let middle = start + (end - start) / 2;
+    let key = cases[middle];
+    lines.push(f"    CMPQ AX, ${key}");
+    lines.push(f"    JEQ table_case_{block}_{key}");
+    if middle == start {
+        compare_cases(lines, block, cases, middle + 1, end, fallback);
+    } else {
+        let left = f"table_left_{block}_{key}";
+        lines.push("    JCS " + left);
+        compare_cases(lines, block, cases, middle + 1, end, fallback);
+        lines.push(left + ":");
+        compare_cases(lines, block, cases, start, middle, fallback);
+    }
+}

@@ -215,6 +215,11 @@ fn execute(
                 }
                 continue;
             },
+            BrTable { index, default, targets } => table_edge(
+                current.values[index.slot],
+                default,
+                targets,
+            ),
             Jump(edge) => edge,
             Branch(condition, yes, no) => if current.values[condition.slot] != 0 {
                 yes

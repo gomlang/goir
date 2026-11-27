@@ -190,6 +190,29 @@ fn native_minmax_function(name: string, ty: ir::Type) -> ir::Function {
     testing::expect_ok(b.finish(), "minmax function")
 }
 
+fn native_table(name: string, dense: bool) -> ir::Function {
+    let b = testing::expect_ok(
+        ir::Builder::new(name, Vec::from_array([ir::Type::I64]), Vec::from_array([ir::Type::I64])),
+        "table builder",
+    );
+    let index = testing::expect_ok(b.parameters(b.entry()), "index")[0];
+    let target = testing::expect_ok(b.append_block(Vec::from_array([ir::Type::I64])), "join");
+    let default = ir::Edge { target, arguments: Vec::from_array([index]) };
+    let targets = Vec::new();
+    for key in 0..11 {
+        if (dense && key != 6) || key == 8 || key == 1 || key == 10 {
+            let value = testing::expect_ok(b.iconst(100 + key.to_i64()), "case");
+            targets.push(ir::Edge { target, arguments: Vec::from_array([value]) });
+        } else {
+            targets.push(default);
+        }
+    }
+    testing::assert_ok(b.br_table(index, default, targets));
+    testing::assert_ok(b.switch_to(target));
+    testing::assert_ok(b.ret(testing::expect_ok(b.parameters(target), "result")));
+    testing::expect_ok(b.finish(), "table")
+}
+
 #[test]
 fn native_division_checked_shifts_and_folded_loads_match_go_reference() -> () {
     let directory = path::join(
@@ -200,6 +223,8 @@ fn native_division_checked_shifts_and_folded_loads_match_go_reference() -> () {
     let source = Vec::from_array(
         [
             native_identity_i32(),
+            native_table("DenseTable", true),
+            native_table("SparseTable", false),
             native_bswap_function("Bswap32", ir::Type::I32),
             native_bswap_function("Bswap64", ir::Type::I64),
             native_minmax_function("Minmax32", ir::Type::I32),

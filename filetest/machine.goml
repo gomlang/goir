@@ -34,6 +34,13 @@ fn edit_text(edit: regalloc::Edit) -> string {
 fn terminator_text(term: mach::Terminator) -> string {
     match term {
         Jump(edge) => f"jump block{edge.target}",
+        BrTable { index, default, targets } => {
+            let names = Vec::from_array([f"block{default.target}"]);
+            for edge in targets {
+                names.push(f"block{edge.target}");
+            }
+            f"br_table {index.debug()}, " + names.join(", ")
+        },
         Branch { condition, yes, no } => f"branch {condition.debug()}, block{yes.target}, block{no.target}",
         CompareBranch { cc, left, right, yes, no } => f"compare_branch {cc.name()} {left.debug()}, {right.debug()}, block{yes.target}, block{no.target}",
         Trap(code) => "trap " + code.name(),

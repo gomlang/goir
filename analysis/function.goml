@@ -103,7 +103,9 @@ fn build_analysis(function: ir::Function, budget: Ref[isize], scratch: Scratch) 
         let position = block.instruction_count();
         let values = match term {
             Return(values) => values,
-            Branch(condition, _, _) => Vec::from_array([condition]),
+            Branch(condition, _, _) | BrTable { index: condition, .. } => Vec::from_array(
+                [condition],
+            ),
             _ => Vec::new(),
         };
         add_use(references, values, Use { block: index, position, edge: false }, budget)?;

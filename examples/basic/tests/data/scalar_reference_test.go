@@ -413,3 +413,25 @@ func TestBswap64(t *testing.T) {
 		})
 	}
 }
+
+func TestBranchTables(t *testing.T) {
+	for _, variant := range []struct{ dense, sparse func(int64) int64 }{
+		{DenseTable, SparseTable}, {baseline.DenseTable, baseline.SparseTable},
+		{spilled.DenseTable, spilled.SparseTable}, {constrained.DenseTable, constrained.SparseTable},
+		{optimized.DenseTable, optimized.SparseTable}, {optstack.DenseTable, optstack.SparseTable},
+		{linear.DenseTable, linear.SparseTable},
+	} {
+		for _, index := range []int64{math.MinInt64, -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, math.MaxInt64} {
+			dense, sparse := index, index
+			if index >= 0 && index < 11 && index != 6 {
+				dense = 100 + index
+			}
+			if index == 1 || index == 8 || index == 10 {
+				sparse = 100 + index
+			}
+			if d, s := variant.dense(index), variant.sparse(index); d != dense || s != sparse {
+				t.Fatalf("table index %d yielded (%d, %d), want (%d, %d)", index, d, s, dense, sparse)
+			}
+		}
+	}
+}

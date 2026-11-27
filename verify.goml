@@ -23,6 +23,24 @@ fn check_edge(function: Function, edge: Edge) -> Result[(), Error] {
 fn check_terminator(function: Function, term: Terminator) -> Result[(), Error] {
     match term {
         Jump(edge) => check_edge(function, edge),
+        BrTable { index, default, targets } => {
+            let ty = function.value_type(index)?;
+            if ty != Type::I32 && ty != Type::I64 {
+                return Result::Err(
+                    error(ErrorKind::TypeMismatch, "br_table requires an integer index"),
+                )
+            }
+            if targets.len() > function.limits.max_verify_steps {
+                return Result::Err(
+                    error(ErrorKind::LimitExceeded, "br_table exceeds verification budget"),
+                )
+            }
+            check_edge(function, default)?;
+            for edge in targets {
+                check_edge(function, edge)?;
+            }
+            Result::Ok(())
+        },
         Branch(condition, yes, no) => {
             require_type(function, condition, Type::Bool)?;
             check_edge(function, yes)?;
@@ -177,7 +195,9 @@ pub fn verify(function: Function) -> Result[(), Error] {
         let term = block.terminator.ok_or(error(ErrorKind::ControlFlow, "missing terminator"))?;
         let used = match term {
             Return(values) => copy_vec(values),
-            Branch(condition, _, _) => Vec::from_array([condition]),
+            Branch(condition, _, _) | BrTable { index: condition, .. } => Vec::from_array(
+                [condition],
+            ),
             _ => Vec::new(),
         };
         for edge in successors(term) {

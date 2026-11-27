@@ -419,7 +419,8 @@ pub fn read_with_references(source: string, references: Vec[ir::FuncRef]) -> Res
         let body = Vec::new();
         while position < lines.len() {
             let word = lines[position].peek();
-            if word == "trap" || word == "jump" || word == "brif" || word == "return" {
+            if word == "trap" || word == "jump" || word == "brif" || word == "br_table"
+                || word == "return" {
                 break
             }
             instructions += 1;
@@ -535,6 +536,17 @@ pub fn read_with_references(source: string, references: Vec[ir::FuncRef]) -> Res
                 },
             )?,
             "jump" => builder.terminate(ir::Terminator::Jump(edge(cursor, blocks, values)?))?,
+            "br_table" => {
+                let index = resolve(values, value_id(cursor)?, cursor.line)?;
+                cursor.expect(",")?;
+                let default = edge(cursor, blocks, values)?;
+                let targets = Vec::new();
+                while cursor.peek() != "" {
+                    cursor.expect(",")?;
+                    targets.push(edge(cursor, blocks, values)?);
+                }
+                builder.br_table(index, default, targets)?;
+            },
             "brif" => {
                 let condition = resolve(values, value_id(cursor)?, cursor.line)?;
                 cursor.expect(",")?;

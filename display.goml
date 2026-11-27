@@ -137,6 +137,13 @@ pub fn display(function: Function) -> Result[string, Error] {
         lines.push(
             "    "
                 + match term {
+                    BrTable { index, default, targets } => {
+                        let edges = Vec::from_array([edge_text(default)]);
+                        for edge in targets {
+                            edges.push(edge_text(edge));
+                        }
+                        f"br_table v{index.slot}, " + edges.join(", ")
+                    },
                     Jump(edge) => "jump " + edge_text(edge),
                     Branch(condition, yes, no) => f"brif v{condition.slot}, " + edge_text(yes)
                         + ", "

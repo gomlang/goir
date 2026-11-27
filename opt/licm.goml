@@ -115,6 +115,27 @@ fn reconstruct_hoist(
             Jump(edge) => ir::Terminator::Jump(
                 hoisted_edge(edge, index, natural_loop, preheader, blocks, values, budget)?,
             ),
+            BrTable { index: selector, default, targets } => {
+                let edges = Vec::new();
+                for edge in targets {
+                    edges.push(
+                        hoisted_edge(edge, index, natural_loop, preheader, blocks, values, budget)?,
+                    );
+                }
+                ir::Terminator::BrTable {
+                    index: mapped_value(values, selector)?,
+                    default: hoisted_edge(
+                        default,
+                        index,
+                        natural_loop,
+                        preheader,
+                        blocks,
+                        values,
+                        budget,
+                    )?,
+                    targets: edges,
+                }
+            },
             Branch(condition, yes, no) => ir::Terminator::Branch(
                 mapped_value(values, condition)?,
                 hoisted_edge(yes, index, natural_loop, preheader, blocks, values, budget)?,
