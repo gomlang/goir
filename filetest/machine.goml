@@ -102,10 +102,10 @@ pub fn selected_machine_stage(
                 }
                 for instruction in block.instructions {
                     lines.push("    " + machine_text(instruction));
-                    for operand in instruction.operands() {
+                    for operand in machine.operands(instruction) {
                         lines.push("        " + operand.debug());
                     }
-                    for clobber in instruction.clobbers() {
+                    for clobber in machine.clobbers(instruction) {
                         lines.push("        clobber " + clobber.debug());
                     }
                 }
@@ -142,7 +142,7 @@ pub fn selected_machine_stage(
                         lines.push("    before " + edit_text(edit));
                     }
                     lines.push("    " + machine_text(instruction.instruction));
-                    for clobber in instruction.instruction.clobbers() {
+                    for clobber in machine.clobbers(instruction.instruction) {
                         lines.push("        clobber " + clobber.debug());
                     }
                     for binding in instruction.operands {

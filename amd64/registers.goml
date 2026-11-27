@@ -440,7 +440,7 @@ fn emit_allocated_lines(allocation: regalloc::Allocation, header: bool, lines: V
     let function = allocation.function().source();
     let declaration = scalar_declaration(function)?;
     let plan = abi::amd64_abi0(function)?;
-    let base = outgoing_bytes(function)?;
+    let base = abi::outgoing_bytes(function)?;
     let stack_slots = base / 8 + allocation.stack_slots() + ((function.local_bytes() + 7) / 8);
     let locals = base + allocation.stack_slots() * 8;
     let frame_bytes = stack_slots * 8;
@@ -609,7 +609,7 @@ fn emit_target_package(
         assembly.push(compiled.assembly);
         declarations.push(compiled.declaration);
     }
-    Result::Ok(Package { assembly: assembly.join("\n"), declarations: declarations.join("\n") })
+    Result::Ok(abi::Package { assembly: assembly.join("\n"), declarations: declarations.join("\n") })
 }
 
 pub fn emit_module(name: string, module: ir::Module) -> Result[Package, ir::Error] {
@@ -664,5 +664,8 @@ fn emit_target_module(
             )
         }
     }
-    emit_data(module, emit_target_package(name, module.functions(), options, algorithm, target)?)
+    abi::emit_data(
+        module,
+        emit_target_package(name, module.functions(), options, algorithm, target)?,
+    )
 }

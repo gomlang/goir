@@ -582,6 +582,7 @@ pub struct Block {
 }
 
 pub struct Function {
+    arch: Architecture,
     source_value: ir::Function,
     identity: Ref[()],
     body: Vec[Block],

@@ -252,7 +252,7 @@ fn call_plan(planner: Planner, state: BlockState, instruction: mach::Instruction
         }
     }
     let operands = Vec::new();
-    let descriptors = instruction.operands();
+    let descriptors = planner.function.operands(instruction);
     materialize_uses(planner, state, descriptors, before)?;
     for operand in descriptors {
         if operand.kind == mach::OperandKind::Use {
@@ -326,7 +326,7 @@ fn instruction_plan(
     }
     let before = Vec::new();
     let after = Vec::new();
-    let descriptors = instruction.operands();
+    let descriptors = planner.function.operands(instruction);
     let places: Vec[Option[Location]] = Vec::new();
     for _ in descriptors {
         places.push(Option::None);

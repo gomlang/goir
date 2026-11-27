@@ -1,0 +1,50 @@
+package mach;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Architecture {
+    Amd64,
+    Arm64,
+}
+
+impl Function {
+    pub fn architecture(self: Function) -> Architecture {
+        self.arch
+    }
+
+    pub fn operands(self: Function, inst: Instruction) -> Vec[Operand] {
+        if self.arch == Architecture::Amd64 {
+            return inst.operands()
+        }
+        let output = Vec::new();
+        for reg in inst.uses() {
+            output.push(
+                Operand {
+                    reg,
+                    kind: OperandKind::Use,
+                    position: OperandPosition::Early,
+                    constraint: Constraint::Any,
+                },
+            );
+        }
+        let constraint = match inst {
+            Call { .. } | CallIndirect { .. } => Constraint::Any,
+            _ => Constraint::Register,
+        };
+        for reg in inst.definitions() {
+            output.push(
+                Operand { reg, kind: OperandKind::Def, position: OperandPosition::Late, constraint },
+            );
+        }
+        output
+    }
+
+    pub fn clobbers(self: Function, inst: Instruction) -> Vec[Clobber] {
+        if self.arch == Architecture::Amd64 {
+            return inst.clobbers()
+        }
+        match inst {
+            Call { .. } | CallIndirect { .. } => inst.clobbers(),
+            _ => Vec::from_array([Clobber::Flags]),
+        }
+    }
+}

@@ -1,0 +1,18 @@
+package abi;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum OperatingSystem {
+    Linux,
+    Windows,
+    MacOS,
+}
+
+impl OperatingSystem {
+    pub fn name(self: OperatingSystem) -> string {
+        match self {
+            Linux => "linux",
+            Windows => "windows",
+            MacOS => "darwin",
+        }
+    }
+}

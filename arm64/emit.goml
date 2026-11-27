@@ -1,0 +1,163 @@
+package arm64;
+
+use ecosystem::goir as ir;
+use module::abi;
+use module::mach;
+use module::regalloc;
+
+fn transfer(lines: Vec[string], edge: regalloc::AllocatedEdge, frame: Frame, next: isize) -> () {
+    edits(lines, edge.edits, frame.spills);
+    if edge.edge.target != next {
+        lines.push(f"    B block{edge.edge.target}");
+    }
+}
+
+fn branch_table(lines: Vec[string], block: isize, cases: Vec[isize], start: isize, end: isize) -> () {
+    if start >= end {
+        lines.push(f"    B table_default{block}");
+        return
+    }
+    let mid = start + (end - start) / 2;
+    let key = cases[mid];
+    lines.push(f"    CMP ${key}, R10");
+    lines.push(f"    BEQ table_{block}_{key}");
+    if mid > start {
+        lines.push(f"    BLO table_left_{block}_{key}");
+        branch_table(lines, block, cases, mid + 1, end);
+        lines.push(f"table_left_{block}_{key}:");
+        branch_table(lines, block, cases, start, mid);
+    } else {
+        branch_table(lines, block, cases, mid + 1, end);
+    }
+}
+
+fn emit_function(lines: Vec[string], allocation: regalloc::Allocation) -> Result[string, ir::Error] {
+    let machine = allocation.function();
+    if machine.architecture() != mach::Architecture::Arm64 {
+        return Err(ir::error(ir::ErrorKind::InvalidArgument, "expected arm64 allocation"))
+    }
+    let source = machine.source();
+    let plan = abi::abi0_64_signature(source.signature())?;
+    let outgoing = abi::outgoing_bytes(source)?;
+    let spills = 8 + outgoing;
+    let locals = (spills + allocation.stack_slots() * 8 + 15) / 16 * 16;
+    let frame_bytes = locals - 8 + (source.local_bytes() + 7) / 8 * 8;
+    if frame_bytes > 32768 {
+        return Err(ir::error(ir::ErrorKind::LimitExceeded, "arm64 stack frame exceeds 32768 bytes"))
+    }
+    let frame = Frame { spills, locals };
+    let name = source.name();
+    lines.push(f"TEXT ·{name}(SB), ${frame_bytes}-{plan.argument_bytes}");
+    lines.push("    NO_LOCAL_POINTERS");
+    for word in 0..((source.local_bytes() + 7) / 8) {
+        lines.push(f"    MOVD ZR, {locals + word*8}(RSP)");
+    }
+    let original = machine.blocks();
+    for i in 0..plan.parameters.len() {
+        let slot = plan.parameters[i];
+        lines.push("    " + abi_opcode(slot.ty) + f" p{i}+{slot.offset}(FP), R10");
+        move_bits(lines, "R10", place(allocation.location(original[0].parameters[i])?, spills));
+    }
+    let mut label = 0;
+    let mut checked = false;
+    let mut division = false;
+    for block in allocation.blocks() {
+        let n = block.index;
+        lines.push(f"block{n}:");
+        for inst in block.instructions {
+            if let mach::Instruction::Binary { op, .. } = inst.instruction {
+                checked = checked || op.is_checked_shift();
+                division = division || op.is_division();
+            }
+            emit_instruction(lines, inst, frame, machine, label)?;
+            label += 1;
+        }
+        edits(lines, block.terminal_edits, spills);
+        let term = original[n].terminator;
+        match term {
+            Return(values) => {
+                for i in 0..values.len() {
+                    let slot = plan.results[i];
+                    move_bits(lines, place(block.terminator_operands[i].location, spills), "R10");
+                    lines.push("    " + abi_opcode(slot.ty) + f" R10, r{i}+{slot.offset}(FP)");
+                }
+                lines.push("    RET");
+            },
+            Trap(_) => lines.push("    UNDEF"),
+            Jump(_) => transfer(lines, block.edges[0], frame, n + 1),
+            Branch { .. } | CompareBranch { .. } => {
+                match term {
+                    Branch { .. } => {
+                        let cond = value_reg(lines, block.terminator_operands, 0, frame);
+                        lines.push(f"    CBNZ {cond}, edge_yes{n}");
+                    },
+                    CompareBranch { cc, left, .. } => {
+                        int_compare(
+                            lines,
+                            cc,
+                            machine.register_type(left)?,
+                            value_reg(lines, block.terminator_operands, 0, frame),
+                            value_reg(lines, block.terminator_operands, 1, frame),
+                        );
+                        lines.push("    B" + cc_name(cc) + f" edge_yes{n}");
+                    },
+                    _ => (),
+                }
+                transfer(lines, block.edges[1], frame, -1);
+                lines.push(f"edge_yes{n}:");
+                transfer(lines, block.edges[0], frame, n + 1);
+            },
+            BrTable { default, targets, .. } => {
+                move_bits(lines, place(block.terminator_operands[0].location, spills), "R10");
+                let cases = Vec::new();
+                for i in 0..targets.len() {
+                    if targets[i] != default {
+                        cases.push(i);
+                    }
+                }
+                branch_table(lines, n, cases, 0, cases.len());
+                for i in cases {
+                    lines.push(f"table_{n}_{i}:");
+                    transfer(lines, block.edges[i + 1], frame, -1);
+                }
+                lines.push(f"table_default{n}:");
+                transfer(lines, block.edges[0], frame, n + 1);
+            },
+        }
+    }
+    let mut decl = abi::declaration(source)?;
+    if checked {
+        decl = decl + "func goirPanicNegativeShift_" + name
+            + "() { panic(\"negative shift amount\") }\n";
+    }
+    if division {
+        decl = decl + "func goirPanicNegativeShift_div_" + name
+            + "() { panic(\"integer division by zero\") }\n";
+    }
+    Ok(decl)
+}
+
+pub fn emit_module_with_algorithm(
+    name: string,
+    module: ir::Module,
+    options: regalloc::Options,
+    algorithm: regalloc::Algorithm,
+) -> Result[abi::Package, ir::Error] {
+    abi::validate_identifier(name)?;
+    ir::verify_module(module)?;
+    let lines = Vec::from_array(["#include \"funcdata.h\"", ""]);
+    let declarations = Vec::from_array(["package " + name + "\n"]);
+    for reference in module.references() {
+        abi::validate_identifier(reference.name())?;
+    }
+    for f in module.functions() {
+        let machine = mach::lower_for_arm64(ir::verified(f)?)?;
+        let allocation = regalloc::allocate_with_algorithm(machine, options, algorithm)?;
+        declarations.push(emit_function(lines, allocation)?);
+        lines.push("");
+    }
+    abi::emit_data(
+        module,
+        abi::Package { assembly: lines.join("\n"), declarations: declarations.join("\n") },
+    )
+}

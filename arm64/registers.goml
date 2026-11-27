@@ -1,0 +1,121 @@
+package arm64;
+
+use module::regalloc;
+use module::mach;
+use ecosystem::goir as ir;
+
+fn place(location: regalloc::Location, base: isize) -> string {
+    match location {
+        Register(index) => if index < 7 {
+            f"R{index + 3}"
+        } else {
+            f"F{index - 4}"
+        },
+        Fixed(reg) => match reg {
+            AX => "R0",
+            CX => "R1",
+            DX => "R2",
+            X0 => "F0",
+            X1 => "F1",
+            X2 => "F2",
+        },
+        Stack(slot) => f"{base + slot * 8}(RSP)",
+        Rematerialized { bits, .. } => f"${bits}",
+    }
+}
+
+fn move_bits(lines: Vec[string], src: string, dst: string) -> () {
+    if src != dst {
+        let opcode = if src.starts_with("F") || dst.starts_with("F") {
+            "FMOVD"
+        } else {
+            "MOVD"
+        };
+        lines.push(f"    {opcode} {src}, {dst}");
+    }
+}
+
+fn operand(lines: Vec[string], location: regalloc::Location, base: isize, scratch: string) -> string {
+    let src = place(location, base);
+    if src.starts_with("R") || src.starts_with("F") {
+        return src
+    }
+    if src.starts_with("$") && scratch.starts_with("F") {
+        move_bits(lines, src, "R15");
+        move_bits(lines, "R15", scratch);
+    } else {
+        move_bits(lines, src, scratch);
+    }
+    scratch
+}
+
+fn edits(lines: Vec[string], list: Vec[regalloc::Edit], base: isize) -> () {
+    for edit in list {
+        let src = place(edit.source, base);
+        let dst = place(edit.destination, base);
+        move_bits(lines, src, dst);
+    }
+}
+
+fn integer_move(ty: ir::Type, signed: bool) -> string {
+    match ty.integer_width() {
+        8 => if signed {
+            "MOVB"
+        } else {
+            "MOVBU"
+        },
+        16 => if signed {
+            "MOVH"
+        } else {
+            "MOVHU"
+        },
+        32 => if signed {
+            "MOVW"
+        } else {
+            "MOVWU"
+        },
+        _ => "MOVD",
+    }
+}
+
+fn normalize(lines: Vec[string], ty: ir::Type, reg: string) -> () {
+    let width = ty.integer_width();
+    if width != 0 && width < 64 {
+        lines.push("    " + integer_move(ty, true) + f" {reg}, {reg}");
+    }
+}
+
+fn extend(lines: Vec[string], ty: ir::Type, value: string, dest: string, signed: bool) -> string {
+    if ty.integer_width() == 64 || ty.integer_width() == 0 {
+        return value
+    }
+    lines.push("    " + integer_move(ty, signed) + f" {value}, {dest}");
+    dest
+}
+
+fn abi_opcode(ty: ir::Type) -> string {
+    match ty {
+        Bool => "MOVBU",
+        F32 => "MOVWU",
+        _ => integer_move(ty, true),
+    }
+}
+
+fn precision(ty: ir::Type) -> string {
+    if ty == ir::Type::F32 {
+        "S"
+    } else {
+        "D"
+    }
+}
+
+fn cc_name(cc: ir::IntCC) -> string {
+    match cc {
+        Equal => "EQ",
+        NotEqual => "NE",
+        SignedLess => "LT",
+        SignedLessEqual => "LE",
+        UnsignedLess => "LO",
+        UnsignedLessEqual => "LS",
+    }
+}

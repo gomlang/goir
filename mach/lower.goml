@@ -47,6 +47,17 @@ pub fn lower_for_x86(checked: ir::VerifiedFunction, features: X86Features) -> Re
     Function,
     ir::Error,
 ] {
+    lower_for_arch(checked, Architecture::Amd64, features)
+}
+
+pub fn lower_for_arm64(checked: ir::VerifiedFunction) -> Result[Function, ir::Error] {
+    lower_for_arch(checked, Architecture::Arm64, X86Features::baseline())
+}
+
+fn lower_for_arch(checked: ir::VerifiedFunction, arch: Architecture, features: X86Features) -> Result[
+    Function,
+    ir::Error,
+] {
     let source = checked.function();
     let identity = Ref::new(());
     let blocks = source.blocks();
@@ -194,14 +205,23 @@ pub fn lower_for_x86(checked: ir::VerifiedFunction, features: X86Features) -> Re
                     } else {
                         Instruction::Immediate { dst, value: value.bits() }
                     },
-                    Binary(op, left, right) => lower_binary(
-                        dst,
-                        op,
-                        reg(identity, left, source)?,
-                        reg(identity, right, source)?,
-                        definitions,
-                        types[dst.slot],
-                    ),
+                    Binary(op, left, right) => if arch == Architecture::Arm64 {
+                        Instruction::Binary {
+                            dst,
+                            op,
+                            left: reg(identity, left, source)?,
+                            right: reg(identity, right, source)?,
+                        }
+                    } else {
+                        lower_binary(
+                            dst,
+                            op,
+                            reg(identity, left, source)?,
+                            reg(identity, right, source)?,
+                            definitions,
+                            types[dst.slot],
+                        )
+                    },
                     Compare(cc, left, right) => Instruction::Compare {
                         dst,
                         cc,
@@ -321,7 +341,11 @@ pub fn lower_for_x86(checked: ir::VerifiedFunction, features: X86Features) -> Re
     let selected = Vec::new();
     let specialized = features != X86Features::baseline();
     for block in body {
-        let block = fold_private_stack_loads(block, uses);
+        let block = if arch == Architecture::Amd64 {
+            fold_private_stack_loads(block, uses)
+        } else {
+            block
+        };
         if specialized {
             for index in 0..block.instructions.len() {
                 block.instructions[index] = select_features(
@@ -333,7 +357,7 @@ pub fn lower_for_x86(checked: ir::VerifiedFunction, features: X86Features) -> Re
         }
         selected.push(block);
     }
-    compact(Function { source_value: source, identity, body: selected, types })
+    compact(Function { arch, source_value: source, identity, body: selected, types })
 }
 
 fn map_reg(reg: Reg, mapping: Vec[isize]) -> Reg {
@@ -635,6 +659,7 @@ fn compact(function: Function) -> Result[Function, ir::Error] {
     }
     Result::Ok(
         Function {
+            arch: function.arch,
             source_value: function.source_value,
             identity: function.identity,
             body: output,

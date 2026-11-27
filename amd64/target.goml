@@ -3,19 +3,8 @@ package amd64;
 use ecosystem::goir as ir;
 use module::mach;
 use module::regalloc;
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum OperatingSystem {
-    Linux,
-    Windows,
-    MacOS,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum Architecture {
-    Amd64,
-    Arm64,
-}
+pub use module::abi::{OperatingSystem};
+pub use module::mach::{Architecture};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum CallingConvention {
@@ -63,16 +52,6 @@ impl CpuLevel {
             );
         }
         features
-    }
-}
-
-impl OperatingSystem {
-    pub fn name(self: OperatingSystem) -> string {
-        match self {
-            Linux => "linux",
-            Windows => "windows",
-            MacOS => "darwin",
-        }
     }
 }
 

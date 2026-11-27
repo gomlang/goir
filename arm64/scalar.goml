@@ -1,0 +1,159 @@
+package arm64;
+
+use ecosystem::goir as ir;
+
+fn int_compare(lines: Vec[string], cc: ir::IntCC, ty: ir::Type, left: string, right: string) -> () {
+    let signed = cc != ir::IntCC::UnsignedLess && cc != ir::IntCC::UnsignedLessEqual;
+    let a = extend(lines, ty, left, "R12", signed);
+    let b = extend(lines, ty, right, "R13", signed);
+    lines.push(f"    CMP {b}, {a}");
+}
+
+fn arithmetic(
+    lines: Vec[string],
+    op: ir::BinaryOp,
+    ty: ir::Type,
+    left: string,
+    right: string,
+    dst: string,
+    label: isize,
+    name: string,
+) -> () {
+    let width = ty.integer_width();
+    if op.is_division() {
+        let signed = op == ir::BinaryOp::DivS || op == ir::BinaryOp::RemS;
+        let a = extend(lines, ty, left, "R12", signed);
+        let b = extend(lines, ty, right, "R13", signed);
+        lines.push(f"    CBNZ {b}, div_ok{label}");
+        lines.push("    CALL ·goirPanicNegativeShift_div_" + name + "(SB)");
+        lines.push(f"div_ok{label}:");
+        let opcode = if signed {
+            "SDIV"
+        } else {
+            "UDIV"
+        };
+        lines.push(f"    {opcode} {b}, {a}, R14");
+        if op == ir::BinaryOp::RemS || op == ir::BinaryOp::RemU {
+            lines.push(f"    MUL {b}, R14, R14");
+            lines.push(f"    SUB R14, {a}, {dst}");
+        } else {
+            move_bits(lines, "R14", dst);
+        }
+    } else if op.is_minmax() {
+        let signed = op == ir::BinaryOp::Smin || op == ir::BinaryOp::Smax;
+        let a = extend(lines, ty, left, "R12", signed);
+        let b = extend(lines, ty, right, "R13", signed);
+        lines.push(f"    CMP {b}, {a}");
+        let cc = match op {
+            Smin => "LT",
+            Smax => "GT",
+            Umin => "LO",
+            _ => "HI",
+        };
+        lines.push(f"    CSEL {cc}, {a}, {b}, {dst}");
+    } else if op.is_checked_shift() {
+        let b = extend(lines, ty, right, "R13", true);
+        lines.push(f"    TBZ $63, {b}, shift_valid{label}");
+        lines.push("    CALL ·goirPanicNegativeShift_" + name + "(SB)");
+        lines.push(f"shift_valid{label}:");
+        lines.push(f"    CMP ${width}, {b}");
+        lines.push(f"    BLO shift_inrange{label}");
+        if op == ir::BinaryOp::ShrSChecked {
+            let a = extend(lines, ty, left, "R12", true);
+            lines.push(f"    ASR $63, {a}, {dst}");
+        } else {
+            lines.push(f"    MOVD ZR, {dst}");
+        }
+        lines.push(f"    B shift_done{label}");
+        lines.push(f"shift_inrange{label}:");
+        let a = extend(lines, ty, left, "R12", op == ir::BinaryOp::ShrSChecked);
+        let opcode = match op {
+            ShlChecked => "LSL",
+            ShrSChecked => "ASR",
+            _ => "LSR",
+        };
+        lines.push(f"    {opcode} {b}, {a}, {dst}");
+        lines.push(f"shift_done{label}:");
+    } else {
+        match op {
+            Shl | ShrS | ShrU | Rotl | Rotr => {
+                let a = extend(lines, ty, left, "R12", op == ir::BinaryOp::ShrS);
+                lines.push(f"    AND ${width - 1}, {right}, R13");
+                if op == ir::BinaryOp::Rotl || op == ir::BinaryOp::Rotr {
+                    if op == ir::BinaryOp::Rotl {
+                        lines.push("    NEG R13, R13");
+                    }
+                    if width == 64 || width == 32 {
+                        let opcode = if width == 64 {
+                            "ROR"
+                        } else {
+                            "RORW"
+                        };
+                        lines.push(f"    {opcode} R13, {a}, {dst}");
+                    } else {
+                        lines.push(f"    AND ${width - 1}, R13, R13");
+                        lines.push(f"    LSR R13, {a}, R14");
+                        lines.push("    NEG R13, R13");
+                        lines.push(f"    AND ${width - 1}, R13, R13");
+                        lines.push(f"    LSL R13, {a}, R13");
+                        lines.push(f"    ORR R14, R13, {dst}");
+                    }
+                } else {
+                    let opcode = match op {
+                        Shl => "LSL",
+                        ShrS => "ASR",
+                        _ => "LSR",
+                    };
+                    lines.push(f"    {opcode} R13, {a}, {dst}");
+                }
+            },
+            _ => {
+                let opcode = match op {
+                    Add => "ADD",
+                    Sub => "SUB",
+                    Mul => "MUL",
+                    And => "AND",
+                    Or => "ORR",
+                    _ => "EOR",
+                };
+                lines.push(f"    {opcode} {right}, {left}, {dst}");
+            },
+        }
+    }
+    normalize(lines, ty, dst);
+}
+
+fn int_unary(lines: Vec[string], op: ir::UnaryOp, ty: ir::Type, input: string, dst: string) -> () {
+    let width = ty.integer_width();
+    let a = extend(lines, ty, input, "R12", false);
+    match op {
+        Clz => {
+            lines.push(f"    CLZ {a}, {dst}");
+            if width < 64 {
+                lines.push(f"    SUB ${64 - width}, {dst}, {dst}");
+            }
+        },
+        Ctz => {
+            if width < 64 {
+                lines.push(f"    ORR ${1.to_u64() << width.to_isize()}, {a}, R12");
+                lines.push("    RBIT R12, R12");
+            } else {
+                lines.push(f"    RBIT {a}, R12");
+            }
+            lines.push(f"    CLZ R12, {dst}");
+        },
+        Popcnt => {
+            lines.push(f"    FMOVD {a}, F14");
+            lines.push("    VCNT V14.B8, V14.B8");
+            lines.push("    VUADDLV V14.B8, V14");
+            lines.push(f"    VMOV V14.H[0], {dst}");
+        },
+        Bswap => {
+            lines.push(f"    REV {a}, {dst}");
+            if width < 64 {
+                lines.push(f"    LSR ${64 - width}, {dst}, {dst}");
+            }
+            normalize(lines, ty, dst);
+        },
+    }
+}
