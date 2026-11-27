@@ -1,10 +1,12 @@
 package goir_anf;
 
 use gomlc::anf;
+use gomlc::ast;
 use gomlc::repr;
 use std::crypto::hash;
 use std::bytes;
 use ecosystem::goir as ir;
+use ecosystem::goir::abi;
 
 struct Scope {
     locals: Vec[(string, ir::Variable)],
@@ -45,6 +47,7 @@ struct Join {
 }
 
 struct Lowerer {
+    constants: HashMap[string, repr::ConstExpr],
     runtime: Runtime,
     local: bool,
     tags: HashMap[isize, ir::DataId],
@@ -64,7 +67,10 @@ impl Lowerer {
                 Ok(var) => self.front.use_var(var),
                 Err(error) => match self.symbols.get(name) {
                     Some(target) => self.named_closure(target),
-                    None => Err(error),
+                    None => match self.constants.get(name) {
+                        Some(e) => self.constant(e),
+                        None => Err(error),
+                    },
                 },
             },
             Prim { value: repr::Primitive::String { value }, .. } => self.string_literal(value),
@@ -92,6 +98,8 @@ impl Lowerer {
         let b = self.front.builder();
         match v {
             Imm(i) => self.immediate(scope, i),
+            Binary { op: ast::BinaryOp::Shl, lhs, rhs, .. } => self.shift(scope, true, lhs, rhs),
+            Binary { op: ast::BinaryOp::Shr, lhs, rhs, .. } => self.shift(scope, false, lhs, rhs),
             Binary { op, lhs, rhs, .. } => self.compare_or_binary(
                 op,
                 anf::imm_type(lhs),
@@ -134,7 +142,36 @@ impl Lowerer {
                         ir::IntConversion::ZeroExtendTo(to)
                     }
                 } else {
-                    return Err(unsupported("numeric conversion"))
+                    if from.integer_width() > 0 && to.is_float() {
+                        if to == ir::Type::F32 {
+                            if is_signed(src) {
+                                ir::IntConversion::SintToFloat32
+                            } else {
+                                ir::IntConversion::UintToFloat32
+                            }
+                        } else {
+                            if is_signed(src) {
+                                ir::IntConversion::SintToFloat
+                            } else {
+                                ir::IntConversion::UintToFloat
+                            }
+                        }
+                    } else if from.is_float() && to.integer_width() > 0 {
+                        let dest = if is_signed(ty) {
+                            abi::go_type(to)
+                        } else {
+                            f"uint{to.integer_width()}"
+                        };
+                        return Ok(
+                            self.runtime_call(
+                                ir::Signature::new(Vec::from_array([from]), Vec::from_array([to]))?,
+                                Vec::from_array([arg]),
+                                "return " + abi::go_type(to) + "(" + dest + "(a0))",
+                            )?[0],
+                        )
+                    } else {
+                        return Err(unsupported("numeric conversion"))
+                    }
                 };
                 b.convert(op, arg)
             },
@@ -270,6 +307,10 @@ pub fn lower_with_runtime(file: anf::File) -> Result[NativeModule, ir::Error] {
     let m = ir::ModuleBuilder::with_function_limit(65536)?;
     let symbols = HashMap::new();
     let tags = HashMap::new();
+    let constants = HashMap::new();
+    for c in file.constants {
+        constants.insert(c.name, c.value);
+    }
     let runtime = Runtime {
         host: HashMap::new(),
         allocators: HashMap::new(),
@@ -304,6 +345,7 @@ pub fn lower_with_runtime(file: anf::File) -> Result[NativeModule, ir::Error] {
             scope.locals.push((name, var));
         }
         let l = Lowerer {
+            constants,
             runtime,
             local: local_aggregates(f),
             tags,
@@ -327,7 +369,7 @@ pub fn lower_with_runtime(file: anf::File) -> Result[NativeModule, ir::Error] {
             runtime: if runtime.declarations.is_empty() {
                 ""
             } else {
-                "import (\"unsafe\"; \"fmt\")\nvar _ unsafe.Pointer\nvar _=fmt.Print\n"
+                "import (\"unsafe\"; \"fmt\")\nvar _ unsafe.Pointer\nvar _=fmt.Print\ntype gomlNativeMap[K comparable,V any] struct{ values map[K]V; seen map[K]bool; order []K }\n"
                     + runtime.declarations.join("\n")
                     + "\n"
             },

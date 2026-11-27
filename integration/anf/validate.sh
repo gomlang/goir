@@ -11,7 +11,7 @@ goir_root=$(cd "$module_root/../.." && pwd -P)
 compiler_root=$(cd "$1" && pwd -P)
 build_root="$goir_root/_artifact/compiler-anf"
 workspace="$build_root/workspace"
-mkdir -p "$workspace" "$build_root/test" "$build_root/bin"
+mkdir -p "$workspace" "$build_root/test" "$build_root/bin/examples"
 python3 - "$workspace/goml.work" "$module_root" "$goir_root" "$compiler_root/gomlc" <<'PY'
 import json
 import pathlib
@@ -21,7 +21,7 @@ PY
 
 # This gomlc release resolves builtin and standard sources relative to its executable.
 ln -sfn "$compiler_root/lib" "$build_root/test/lib"
-ln -sfn "$compiler_root/lib" "$build_root/lib"
+ln -sfn "$compiler_root/lib" "$build_root/bin/examples/lib"
 export GOML_WORKSPACE="$workspace"
 cd "$module_root"
 goml test --target-dir "$build_root" --timeout 180s

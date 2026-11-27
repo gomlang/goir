@@ -54,8 +54,14 @@ def prepare_driver(source, stage):
     dest = prefix / "bin/gomlc"
     shutil.copy2(compiler_target / "bin/cmd/gomlc/gomlc", dest)
     library = prefix / "lib"
-    if not library.exists():
-        library.symlink_to(source / "lib", target_is_directory=True)
+    if library.is_symlink():
+        library.unlink()
+    library.mkdir(exist_ok=True)
+    for component in ["builtin", "prelude", "std"]:
+        dest_lib = library / component
+        if not dest_lib.exists():
+            dest_lib.symlink_to(source / "lib" / component, target_is_directory=True)
+    run(["goml", "__toolchain-finalize", "--prefix", str(prefix)], module)
     return dest
 
 
@@ -72,20 +78,16 @@ def main():
     stage.mkdir(parents=True, exist_ok=True)
     compiler = prepare_driver(source, stage)
     # The matching goml driver owns package discovery, dependencies, world and linker arguments.
-    target = stage / "workload"
-    build = ["goml", "build", "--jobs", "2", "--target-dir", str(target)]
+    target = stage / "matched-workload"
+    build = ["goml", "build", "--jobs", "4", "--compiler", str(compiler), "--target-dir", str(target)]
     run(build, project)
     plan = run([*build, "--dry-run"], project, stdout=subprocess.PIPE).stdout
     for line in plan.splitlines():
         argv = shlex.split(line)
-        if len(argv) < 2 or argv[:2] != ["gomlc", "link"]:
+        if len(argv) < 2 or Path(argv[0]).name != "gomlc" or argv[1] != "link":
             continue
         if "--entry" not in argv or argv[argv.index("--entry") + 1] != args.entry:
             continue
-        # The staged compiler constructs its world from its own matching source tree.
-        if "--world" in argv:
-            at = argv.index("--world")
-            del argv[at:at + 2]
         directory = stage / "native-package"
         env = dict(os.environ, GOML_NATIVE_ANF_OUTPUT=str(directory))
         run([str(compiler), *argv[1:]], project, env=env)

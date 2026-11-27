@@ -134,7 +134,23 @@ impl Lowerer {
         }
         let s = "(*(*string)(unsafe.Pointer(a0)))";
         let other = "(*(*string)(unsafe.Pointer(a1)))";
+        if key.starts_with("hashmap.") {
+            let container = if params.is_empty() {
+                ret
+            } else {
+                params[0]
+            };
+            return self.runtime_call(sig, values, map_code(key, container)?)
+        }
         let mut code = match key {
+            "core.string_hash" => "s:=" + s
+                + "; h:=uint64(14695981039346656037);for i:=0; i<len(s);i++{h=h*1099511628211+uint64(s[i])};return int64(h)",
+            "core.int_hash" | "core.int8_hash" | "core.int16_hash" | "core.int32_hash" | "core.int64_hash" => "return int64(a0)",
+            "core.uint8_hash" => "return int64(uint8(a0))",
+            "core.uint16_hash" => "return int64(uint16(a0))",
+            "core.uint32_hash" | "core.char_hash" => "return int64(uint32(a0))",
+            "core.uint_hash" | "core.uint64_hash" => "return a0",
+            "core.bool_to_string" => "s:=fmt.Sprint(a0);return (*byte)(unsafe.Pointer(&s))",
             "core.string_get" => "return int32(" + s + "[a1])",
             "core.string_byte_get" => "return int8(" + s + "[a1])",
             "core.string_byte_slice" => "s:=" + s + "[a1:a2]; return (*byte)(unsafe.Pointer(&s))",
@@ -162,6 +178,12 @@ impl Lowerer {
                 "vec.new" => "s:=make(" + slice + ",0);return (*byte)(unsafe.Pointer(&s))",
                 "vec.with_capacity" => "s:=make(" + slice
                     + ",0,a0);return (*byte)(unsafe.Pointer(&s))",
+                "vec.reserve" => "v:=" + p
+                    + ";if a1<0 || a1>int64(^uint(0)>>1)-int64(len(v)){panic(\"invalid vector capacity\")};required:=len(v)+int(a1);if required>cap(v){size:=cap(v)*2;if size<required{size=required};tmp:=make("
+                    + slice
+                    + ",len(v),size);copy(tmp,v);"
+                    + p
+                    + "=tmp}",
                 "vec.push" => p + "=append(" + p + ",a1)",
                 "vec.get" | "mut_slice.get" | "slice.get" => "return " + p + "[a1]",
                 "vec.set" | "mut_slice.set" => p + "[a1]=a2",
@@ -189,5 +211,57 @@ impl Lowerer {
             };
         }
         self.runtime_call(sig, values, code)
+    }
+}
+
+impl Lowerer {
+    fn shift(self: Lowerer, scope: Scope, left: bool, x: anf::Imm, count: anf::Imm) -> Result[
+        ir::Value,
+        ir::Error,
+    ] {
+        let b = self.front.builder();
+        let source = anf::imm_type(x);
+        let dest = native_type(source)?;
+        let t = anf::imm_type(count);
+        let ct = native_type(t)?;
+        let value = self.immediate(scope, x)?;
+        let mut n = self.immediate(scope, count)?;
+        let signed = is_signed(t);
+        if ct != dest || !signed {
+            if ct != ir::Type::I64 {
+                n = b.convert(
+                    if signed {
+                        ir::IntConversion::SignExtendTo(ir::Type::I64)
+                    } else {
+                        ir::IntConversion::ZeroExtendTo(ir::Type::I64)
+                    },
+                    n,
+                )?;
+            }
+            let cap = b.iconst(dest.integer_width())?;
+            n = b.binary(
+                if signed {
+                    ir::BinaryOp::Smin
+                } else {
+                    ir::BinaryOp::Umin
+                },
+                n,
+                cap,
+            )?;
+            if dest != ir::Type::I64 {
+                if signed {
+                    n = b.binary(ir::BinaryOp::Smax, n, b.iconst(-1)?)?;
+                }
+                n = b.convert(ir::IntConversion::TruncateTo(dest), n)?;
+            }
+        }
+        let op = if left {
+            ir::BinaryOp::ShlChecked
+        } else if is_signed(source) {
+            ir::BinaryOp::ShrSChecked
+        } else {
+            ir::BinaryOp::ShrUChecked
+        };
+        b.binary(op, value, n)
     }
 }

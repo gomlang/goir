@@ -21,7 +21,7 @@ fn is_signed(t: repr::Type) -> bool {
 fn native_type(t: repr::Type) -> Result[ir::Type, ir::Error] {
     Ok(
         match t {
-            Unit | Bool => ir::Type::Bool,
+            Unit | Never | Bool => ir::Type::Bool,
             Int8 | Uint8 => ir::Type::I8,
             Int16 | Uint16 => ir::Type::I16,
             Int32 | Uint32 | Char => ir::Type::I32,
@@ -31,8 +31,9 @@ fn native_type(t: repr::Type) -> Result[ir::Type, ir::Error] {
             Named { .. } | Array { .. } | Tuple { .. } | ClosureEnvironment { .. } | String | Slice {
                 ..,
             } | MutSlice { .. } | VecType { .. } | RefType { .. } | GoPointer { .. } => ir::Type::GcRef,
-            Func { .. } => ir::Type::GcRef,
-            _ => return Err(unsupported(repr::diagnostic_type_text(t))),
+            Func { .. } | External { .. } | GoFunction { .. } | GoMap { .. } | HashMap { .. } | Channel {
+                ..,
+            } | Dyn { .. } => ir::Type::GcRef,
         },
     )
 }

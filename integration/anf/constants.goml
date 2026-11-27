@@ -1,0 +1,61 @@
+package goir_anf;
+
+use gomlc::anf;
+use gomlc::repr;
+use ecosystem::goir as ir;
+
+impl Lowerer {
+    fn const_imm(self: Lowerer, scope: Scope, e: repr::ConstExpr) -> Result[anf::Imm, ir::Error] {
+        let (v, ty) = match e {
+            Prim { value, ty } => return Ok(anf::Imm::Prim { value, ty }),
+            Ref { name, ty } => return Ok(anf::Imm::Var { name, ty }),
+            Unary { op, expr, ty } => (
+                anf::Value::Unary { op, expr: self.const_imm(scope, expr)?, ty },
+                ty,
+            ),
+            Cast { expr, ty } => (anf::Value::Cast { expr: self.const_imm(scope, expr)?, ty }, ty),
+            Binary { op, lhs, rhs, ty } => (
+                anf::Value::Binary {
+                    op,
+                    lhs: self.const_imm(scope, lhs)?,
+                    rhs: self.const_imm(scope, rhs)?,
+                    ty,
+                },
+                ty,
+            ),
+            Array { items, ty } => (
+                anf::Value::Array { items: self.const_items(scope, items)?, ty },
+                ty,
+            ),
+            Tuple { items, ty } => (
+                anf::Value::Tuple { items: self.const_items(scope, items)?, ty },
+                ty,
+            ),
+            Constr { constructor, args, ty } => (
+                anf::Value::Constr { constructor, args: self.const_items(scope, args)?, ty },
+                ty,
+            ),
+        };
+        let variable = self.front.declare_var(self.storage(ty)?)?;
+        self.front.def_var(variable, self.value(scope, v)?)?;
+        let name = f"@const{scope.locals.len()}";
+        scope.locals.push((name, variable));
+        Ok(anf::Imm::Var { name, ty })
+    }
+
+    fn const_items(self: Lowerer, scope: Scope, items: Vec[repr::ConstExpr]) -> Result[
+        Vec[anf::Imm],
+        ir::Error,
+    ] {
+        let out = Vec::new();
+        for e in items {
+            out.push(self.const_imm(scope, e)?);
+        }
+        Ok(out)
+    }
+
+    fn constant(self: Lowerer, e: repr::ConstExpr) -> Result[ir::Value, ir::Error] {
+        let scope = Scope { locals: Vec::new(), joins: Vec::new() };
+        self.immediate(scope, self.const_imm(scope, e)?)
+    }
+}

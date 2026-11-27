@@ -162,3 +162,27 @@ fn monomorphic_vectors_slices_and_utf8_headers_execute_together() -> () {
             + "(n);got!=n+6{t.Fatalf(\"%d %d\",n,got)} } }\n",
     );
 }
+
+#[test]
+fn maps_constants_and_unsigned_shift_counts_match_go() -> () {
+    let src = "const OFFSET:i64 = 7;\nfn read(x:i64) -> i64 {let m: HashMap[string,i64] = HashMap::new(); m.insert(\"value\",x); match m.get(\"value\") { Some(v) => v+OFFSET, None=>0 }}\nfn shift(x:u8, n:usize)->u8 {x<<n}\nfn main()->(){let _=read(1);let _=shift(255,7);}";
+    let f = compiler::compile_source("map.goml", src);
+    let native = match adapter::lower_with_runtime(f.anf_value) {
+        Ok(n) => n,
+        Err(e) => {
+            testing::fail(e.message);
+            return
+        },
+    };
+    let map = adapter::symbol_name("read");
+    let shift = adapter::symbol_name("shift");
+    native_oracle(
+        native.module,
+        native.runtime,
+        "package generated\nimport \"testing\"\nfunc TestMap(t *testing.T){ for x:=int64(-50); x<=50;x++{if got:="
+            + map
+            + "(x);got!=x+7{t.Fatal(x,got)}};for _,n:=range []int64{0,1,7,8,9,1<<62,-1}{if v:=uint8("
+            + shift
+            + "(-1,n));v!=uint8(uint8(255)<<uint64(n)){t.Fatal(n,v)}} }\n",
+    );
+}
