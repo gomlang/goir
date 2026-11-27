@@ -164,11 +164,7 @@ fn native_module_calls_match_interpreter_and_survive_go_gc() -> () {
             if stack {
                 amd64::emit_stack_module(name, module)
             } else {
-                amd64::emit_module_with_options(
-                    name,
-                    module,
-                    regalloc::Options { registers, ..regalloc::Options::standard() },
-                )
+                amd64::emit_module_with_options(name, module, regalloc::Options::uniform(registers))
             },
             "emit call module",
         );

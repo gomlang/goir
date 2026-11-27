@@ -14,7 +14,7 @@ fn checker_error(message: string) -> ir::Error {
 fn checker_lane(allocation: Allocation, location: Location) -> Result[isize, ir::Error] {
     match location {
         Register(index) => {
-            if !valid_register(index, allocation.class_limit, allocation.register_count()) {
+            if !valid_register(index, allocation.options, allocation.register_count()) {
                 return Result::Err(checker_error("physical register is outside the allocation"))
             }
             Result::Ok(index)
@@ -440,9 +440,8 @@ pub fn check_with_budget(allocation: Allocation, budget: Ref[isize]) -> Result[(
     if allocation.locations.len() != allocation.function().register_count()
         || allocation.register_count() < 0
         || allocation.register_count() > 14
-        || allocation.class_limit < 0
-        || allocation.class_limit > 7
-        || allocation.register_limit != pool_size(allocation.machine, allocation.class_limit)?
+        || !allocation.options.valid_quotas()
+        || allocation.register_limit != pool_size(allocation.machine, allocation.options)?
         || allocation.stack_slots() < 0
         || allocation.stack_slots() > allocation.locations.len() {
         return Result::Err(

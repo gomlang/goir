@@ -35,7 +35,7 @@ fn fixed_shift_and_two_address_constraints_preserve_live_inputs() -> () {
         let allocation = testing::expect_ok(
             regalloc::allocate_with_options(
                 testing::expect_ok(mach::lower(function), "machine"),
-                regalloc::Options { registers, ..regalloc::Options::standard() },
+                regalloc::Options::uniform(registers),
             ),
             "allocation",
         );

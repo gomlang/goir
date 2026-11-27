@@ -232,7 +232,7 @@ fn native_division_checked_shifts_and_folded_loads_match_go_reference() -> () {
             ("linear", source, false, 7, true),
         ],
     ) {
-        let options = regalloc::Options { registers, ..regalloc::Options::standard() };
+        let options = regalloc::Options::uniform(registers);
         let output = if linear {
             let assembly = Vec::from_array(["#include \"funcdata.h\"\n"]);
             let declarations = Vec::from_array(["package " + name + "\n"]);

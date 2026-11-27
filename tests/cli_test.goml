@@ -63,8 +63,10 @@ fn cli_checks_modules_runs_typed_inputs_and_dumps_complete_phases() -> () {
                     "output",
                     "--algorithm",
                     "linear",
-                    "--registers",
+                    "--integer-registers",
                     "0",
+                    "--float-registers",
+                    "2",
                 ],
             ),
         ),
@@ -72,6 +74,7 @@ fn cli_checks_modules_runs_typed_inputs_and_dumps_complete_phases() -> () {
     );
     let output = testing::expect_ok(cli::execute(request, source), "compile artifact");
     testing::assert_eq(output.artifacts.len(), 4);
+    testing::assert(output.artifacts[3].contents.contains("integer_registers=0\nfloat_registers=2"));
     testing::assert(output.artifacts[1].contents.contains("TEXT ·Fuzz7"));
     testing::assert(output.artifacts[3].contents.contains("algorithm=Algorithm::LinearScan"));
 }
@@ -193,12 +196,12 @@ fn cli_snapshots_match_generated_goldens_and_bench_reports_are_tabular() -> () {
     testing::assert_eq(rows.len(), 19);
     for index in 1..rows.len() {
         let columns = rows[index].split(tab);
-        testing::assert_eq(columns.len(), 18);
-        let p50 = testing::expect_ok(num::parse_int_bits(columns[5], 10, 64), "p50");
-        let p95 = testing::expect_ok(num::parse_int_bits(columns[6], 10, 64), "p95");
+        testing::assert_eq(columns.len(), 19);
+        let p50 = testing::expect_ok(num::parse_int_bits(columns[6], 10, 64), "p50");
+        let p95 = testing::expect_ok(num::parse_int_bits(columns[7], 10, 64), "p95");
         testing::assert(p95 >= p50 && p50 >= 0);
-        testing::assert_eq(columns[15], "1");
-        testing::assert_eq(columns[16], "2");
+        testing::assert_eq(columns[16], "1");
+        testing::assert_eq(columns[17], "2");
     }
     let output = filetest::Output { text: "first second first\n", values: Vec::new() };
     testing::assert_ok(

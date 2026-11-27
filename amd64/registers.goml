@@ -246,7 +246,7 @@ pub fn emit_with_algorithm(
     options: regalloc::Options,
     algorithm: regalloc::Algorithm,
 ) -> Result[Compiled, ir::Error] {
-    if options.registers > 7 {
+    if options.integer_registers > 7 || options.float_registers > 7 {
         return Result::Err(
             ir::error(
                 ir::ErrorKind::Unsupported,
@@ -330,6 +330,7 @@ fn emit_allocated_lines(allocation: regalloc::Allocation, header: bool, lines: V
         }
         emit_edits(lines, block.terminal_edits, base)?;
         match blocks[index].terminator {
+            Trap(_) => lines.push("    UD2"),
             Return(values) => {
                 for position in 0..values.len() {
                     let source = block.terminator_operands[position].location;
@@ -400,7 +401,7 @@ pub fn emit_package_with_algorithm(
             ir::error(ir::ErrorKind::LimitExceeded, "package requires 1..256 functions"),
         )
     }
-    if options.registers > 7 {
+    if options.integer_registers > 7 || options.float_registers > 7 {
         return Result::Err(
             ir::error(
                 ir::ErrorKind::Unsupported,

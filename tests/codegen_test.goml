@@ -136,7 +136,7 @@ fn compilation_context_reuses_storage_and_keeps_previous_results_isolated() -> (
         context.compile_with_options(
             instruction_selection_source("Invalid", 3),
             false,
-            regalloc::Options { registers: -1, ..regalloc::Options::standard() },
+            regalloc::Options::uniform(-1),
         ),
     );
     testing::assert_eq(context.completed_functions(), 2);

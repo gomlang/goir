@@ -383,8 +383,8 @@ occupy a separate area at the bottom of each caller frame. Reported frame sizes
 include all three areas and exclude assembler-added frame-pointer/stack-split
 code.
 
-`regalloc::allocate_with_options` accepts 0..7 registers **per register class**
-and a shared work budget. `Allocation.registers(class)` lists enabled locations.
+`regalloc::allocate_with_options` accepts independent `integer_registers` and `float_registers` quotas
+of 0..7 and a shared work budget. `Options::uniform(n)` sets both quotas to `n`. `Allocation.registers(class)` lists enabled locations.
 Integer register indices are 0..6 and float indices are 7..13;
 `register_count()` reports the physical index span, including disabled gaps
 when a floating-point pool is present.
@@ -525,7 +525,8 @@ target manifest with input SHA-256 and required imports. `snapshot` emits verify
 optimize, lower, allocate, compile and interpreter-run outputs; supply `--entry`
 for a multi-definition module and one typed `--arg` for each parameter. Lower,
 allocate and compile stages optimize by default; `--no-opt` selects original IR.
-`--package`, `--registers`, `--algorithm`, `--target` and `--cpu` select emission
+`--integer-registers` and `--float-registers` set the class quotas independently.
+`--registers` sets both quotas together. `--package`, `--algorithm`, `--target` and `--cpu` select emission
 settings. Currently the only target profile is `linux-amd64-go1.26-abi0`.
 F64 arguments can use `f64bits:U64` to preserve NaNs and signed zero.
 

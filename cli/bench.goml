@@ -24,7 +24,7 @@ fn benchmark(request: Request, module: ir::Module) -> Result[Output, ir::Error] 
     }
     let rows = Vec::from_array(
         [
-            "function\talgorithm\tregisters\tphase\tsamples\tp50_ns\tp95_ns\tframe_bytes\tinstructions\tspill_loads\tspill_stores\tweighted_loads\tweighted_stores\tsplit_values\tevictions\tanalysis_builds\tanalysis_hits\tretained_capacity",
+            "function\talgorithm\tinteger_registers\tfloat_registers\tphase\tsamples\tp50_ns\tp95_ns\tframe_bytes\tinstructions\tspill_loads\tspill_stores\tweighted_loads\tweighted_stores\tsplit_values\tevictions\tanalysis_builds\tanalysis_hits\tretained_capacity",
         ],
     );
     let phases = Vec::from_array(
@@ -85,7 +85,8 @@ fn benchmark(request: Request, module: ir::Module) -> Result[Output, ir::Error] 
                 let p50 = percentile(samples[index], 50);
                 let p95 = percentile(samples[index], 95);
                 rows.push(
-                    function.name() + "\t" + algorithm.debug() + f"\t{request.options.registers}\t"
+                    function.name() + "\t" + algorithm.debug()
+                        + f"\t{request.options.integer_registers}\t{request.options.float_registers}\t"
                         + phases[index]
                         + f"\t{request.samples}\t{p50}\t{p95}\t{result.compiled.frame_bytes}\t{metrics.instructions}\t{stats.spill_loads}\t{stats.spill_stores}\t{stats.weighted_spill_loads}\t{stats.weighted_spill_stores}\t{stats.split_values}\t{stats.global_evictions + stats.regional_evictions}\t{cache.builds}\t{cache.cache_hits}\t{context.retained_capacity()}",
                 );

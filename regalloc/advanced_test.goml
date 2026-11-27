@@ -32,10 +32,7 @@ fn rematerialized_constants() -> Allocation {
         mach::lower(testing::expect_ok(b.finish(), "function")),
         "machine",
     );
-    testing::expect_ok(
-        allocate_with_options(machine, Options { registers: 1, ..Options::standard() }),
-        "allocation",
-    )
+    testing::expect_ok(allocate_with_options(machine, Options::uniform(1)), "allocation")
 }
 
 #[test]
@@ -74,6 +71,26 @@ fn constants_rematerialize_after_call_and_checker_rejects_corrupt_bits() -> () {
     let allocation = rematerialized_constants();
     allocation.plan[0].terminal_edits.clear();
     testing::assert_err(check(allocation));
+}
+
+#[test]
+fn mixed_class_quotas_are_enforced_by_both_allocators() -> () {
+    let machine = rematerialized_constants().function();
+    for algorithm in Vec::from_array([Algorithm::Global, Algorithm::LinearScan]) {
+        for (integer_registers, float_registers) in Vec::from_array([(0, 2), (3, 0), (1, 4)]) {
+            let options = Options { integer_registers, float_registers, ..Options::standard() };
+            let allocation = testing::expect_ok(
+                allocate_with_algorithm(machine, options, algorithm),
+                "allocate",
+            );
+            testing::assert_eq(
+                allocation.registers(mach::RegClass::Integer).len(),
+                integer_registers,
+            );
+            testing::assert_eq(allocation.registers(mach::RegClass::Float).len(), float_registers);
+            testing::assert_ok(verify(allocation));
+        }
+    }
 }
 
 #[test]

@@ -112,7 +112,7 @@ fn allocator_package(
         let allocated = testing::expect_ok(
             regalloc::allocate_with_algorithm(
                 machine,
-                regalloc::Options { registers, ..regalloc::Options::standard() },
+                regalloc::Options::uniform(registers),
                 algorithm,
             ),
             "allocate corpus",
@@ -232,7 +232,7 @@ fn native_global_and_linear_allocators_match_across_hot_cold_regions() -> () {
                 let profile = testing::expect_ok(
                     regalloc::allocate_profiled_with_algorithm(
                         machine,
-                        regalloc::Options { registers, ..regalloc::Options::standard() },
+                        regalloc::Options::uniform(registers),
                         workspace,
                         algorithm,
                     ),
@@ -248,7 +248,7 @@ fn native_global_and_linear_allocators_match_across_hot_cold_regions() -> () {
             let allocated = testing::expect_ok(
                 regalloc::allocate_with_algorithm(
                     testing::expect_ok(mach::lower(function), "report lower"),
-                    regalloc::Options { registers, ..regalloc::Options::standard() },
+                    regalloc::Options::uniform(registers),
                     algorithm,
                 ),
                 "report allocation",

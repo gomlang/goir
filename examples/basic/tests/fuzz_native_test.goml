@@ -85,7 +85,7 @@ fn fuzz_emit(source: ir::Module, name: string, backend: FuzzBackend) -> Result[
         amd64::emit_module_with_algorithm(
             name,
             module,
-            regalloc::Options { registers: backend.registers, ..regalloc::Options::standard() },
+            regalloc::Options::uniform(backend.registers),
             backend.algorithm,
         )
     }

@@ -32,10 +32,7 @@ fn register_allocation_reuses_slots_and_reduces_stack_traffic() -> () {
     testing::assert_ok(regalloc::verify(allocation));
     testing::assert_eq(allocation.stack_slots(), 0);
     let spilled = testing::expect_ok(
-        regalloc::allocate_with_options(
-            machine,
-            regalloc::Options { registers: 0, ..regalloc::Options::standard() },
-        ),
+        regalloc::allocate_with_options(machine, regalloc::Options::uniform(0)),
         "all spills",
     );
     testing::assert_eq(spilled.stack_slots(), 1);
@@ -69,12 +66,7 @@ fn machine_snapshots_and_allocation_handles_remain_isolated() -> () {
     intervals.clear();
     testing::assert_eq(allocation.liveness().intervals().len(), first.register_count());
     testing::assert_err(allocation.liveness().live_in(-1));
-    testing::assert_err(
-        regalloc::allocate_with_options(
-            first,
-            regalloc::Options { registers: -1, ..regalloc::Options::standard() },
-        ),
-    );
+    testing::assert_err(regalloc::allocate_with_options(first, regalloc::Options::uniform(-1)));
     testing::assert_eq(
         testing::expect_err(
             regalloc::allocate_with_options(
@@ -85,12 +77,7 @@ fn machine_snapshots_and_allocation_handles_remain_isolated() -> () {
         ).kind,
         ir::ErrorKind::LimitExceeded,
     );
-    testing::assert_err(
-        amd64::emit_with_options(
-            source,
-            regalloc::Options { registers: 8, ..regalloc::Options::standard() },
-        ),
-    );
+    testing::assert_err(amd64::emit_with_options(source, regalloc::Options::uniform(8)));
 }
 
 #[test]
@@ -152,10 +139,7 @@ fn comparison_metrics_count_both_spilled_operands_as_reads() -> () {
     testing::assert_ok(builder.ret(Vec::from_array([result])));
     let function = testing::expect_ok(builder.finish(), "function");
     let spilled = testing::expect_ok(
-        amd64::emit_with_options(
-            function,
-            regalloc::Options { registers: 0, ..regalloc::Options::standard() },
-        ),
+        amd64::emit_with_options(function, regalloc::Options::uniform(0)),
         "all spills",
     );
     let metrics = amd64::metrics(spilled);

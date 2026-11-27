@@ -128,7 +128,7 @@ fn promote_ranges(
     spans: Vec[Option[Segment]],
     homes: Vec[isize],
     owners: Vec[Vec[mach::Reg]],
-    limit: isize,
+    options: Options,
     budget: Ref[isize],
 ) -> Result[isize, ir::Error] {
     let heap = Vec::new();
@@ -155,7 +155,7 @@ fn promote_ranges(
         let mut best = -1;
         let mut lowest = costs[index];
         let victims = Vec::new();
-        for lane in class_registers(reg.class(), limit) {
+        for lane in class_registers(reg.class(), options) {
             let conflicts = Vec::new();
             let mut total = 0;
             for other in registers {
@@ -291,7 +291,7 @@ fn placements_for(
     homes: Vec[isize],
     owners: Vec[Vec[mach::Reg]],
     graph: analysis::Graph,
-    limit: isize,
+    options: Options,
     algorithm: Algorithm,
     budget: Ref[isize],
 ) -> Result[(Vec[Vec[Placement]], isize), ir::Error] {
@@ -302,7 +302,9 @@ fn placements_for(
             has_spills = true;
         }
     }
-    if algorithm == Algorithm::LinearScan || limit == 0 || function.blocks().len() == 1
+    if algorithm == Algorithm::LinearScan
+        || (options.integer_registers == 0 && options.float_registers == 0)
+        || function.blocks().len() == 1
         || !has_spills {
         for intervals in live.local_ranges {
             let items = Vec::new();
@@ -358,7 +360,7 @@ fn placements_for(
                     spans,
                     homes,
                     owners,
-                    limit,
+                    options,
                     budget,
                 )?;
         }

@@ -35,16 +35,15 @@ fn reproduce_module_failure(
         amd64::emit_module_with_options(
             "reproduce",
             module,
-            regalloc::Options {
-                registers: if backend == "constrained." {
+            regalloc::Options::uniform(
+                if backend == "constrained." {
                     1
                 } else if backend == "spilled." {
                     0
                 } else {
                     7
                 },
-                ..regalloc::Options::standard(),
-            },
+            ),
         )?
     };
     reproduce_module_emitted(directory, source, target, arguments, helpers, output)

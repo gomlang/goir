@@ -41,29 +41,33 @@ pub struct ProfiledAllocation {
     pub checker_ns: i64,
 }
 
-fn class_registers(class: mach::RegClass, limit: isize) -> Vec[isize] {
+fn class_registers(class: mach::RegClass, options: Options) -> Vec[isize] {
     let output = Vec::new();
     let base = match class {
         Integer => 0,
         Float => 7,
     };
-    for index in 0..limit {
+    for index in 0..options.quota(class) {
         output.push(base + index);
     }
     output
 }
 
-fn pool_size(function: mach::Function, limit: isize) -> Result[isize, ir::Error] {
+fn pool_size(function: mach::Function, options: Options) -> Result[isize, ir::Error] {
+    if options.float_registers == 0 {
+        return Result::Ok(options.integer_registers)
+    }
     for index in 0..function.register_count() {
         if function.register(index)?.class() == mach::RegClass::Float {
-            return Result::Ok(7 + limit)
+            return Result::Ok(7 + options.float_registers)
         }
     }
-    Result::Ok(limit)
+    Result::Ok(options.integer_registers)
 }
 
-fn valid_register(index: isize, limit: isize, pool: isize) -> bool {
-    index >= 0 && index < pool && (index < limit || (index >= 7 && index < 7 + limit))
+fn valid_register(index: isize, options: Options, pool: isize) -> bool {
+    index >= 0 && index < pool
+        && (index < options.integer_registers || (index >= 7 && index < 7 + options.float_registers))
 }
 
 fn location_class(location: Location) -> Option[mach::RegClass] {

@@ -10,7 +10,7 @@ struct Planner {
     placements: Vec[Vec[Placement]],
     homes: Vec[isize],
     slot_owners: Vec[Vec[mach::Reg]],
-    limit: isize,
+    options: Options,
     pool: isize,
     constants: Vec[Option[i64]],
     weights: Vec[isize],
@@ -122,7 +122,7 @@ fn choose_lane(
     position: isize,
     edits: Vec[Edit],
 ) -> Result[Location, ir::Error] {
-    if planner.limit == 0 {
+    if planner.options.quota(reg.class()) == 0 {
         return Result::Ok(scratch(reg.class()))
     }
     let preferred = match planner.canonical[reg.index()] {
@@ -138,7 +138,7 @@ fn choose_lane(
     let mut selected = -1;
     let mut farthest = -1;
     let mut lowest = 9223372036854775807;
-    for index in class_registers(reg.class(), planner.limit) {
+    for index in class_registers(reg.class(), planner.options) {
         spend(planner.budget)?;
         match state.lanes[index] {
             None => return Result::Ok(Location::Register(index)),
@@ -283,7 +283,7 @@ fn call_plan(planner: Planner, state: BlockState, instruction: mach::Instruction
                 _ => (),
             }
             if location == Option::None {
-                for index in class_registers(operand.reg.class(), planner.limit) {
+                for index in class_registers(operand.reg.class(), planner.options) {
                     match state.lanes[index] {
                         None => {
                             location = Option::Some(Location::Register(index));
@@ -426,14 +426,14 @@ fn allocate_plan(
     canonical: Vec[Location],
     homes: Vec[isize],
     slot_owners: Vec[Vec[mach::Reg]],
-    limit: isize,
+    options: Options,
     weights: Vec[isize],
     placements: Vec[Vec[Placement]],
     algorithm: Algorithm,
     budget: Ref[isize],
 ) -> Result[Vec[AllocatedBlock], ir::Error] {
     let constants = constants_for(function);
-    let pool = pool_size(function, limit)?;
+    let pool = pool_size(function, options)?;
     let blocks = Vec::new();
     for block in function.blocks() {
         spend(budget)?;
@@ -454,7 +454,7 @@ fn allocate_plan(
             placements,
             homes,
             slot_owners,
-            limit,
+            options,
             budget,
             pool,
             constants,

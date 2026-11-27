@@ -38,10 +38,7 @@ fn disjoint_control_flow_segments_reuse_registers_inside_interval_holes() -> () 
     let function = testing::expect_ok(builder.finish(), "function");
     let machine = testing::expect_ok(mach::lower(function), "machine");
     let allocation = testing::expect_ok(
-        regalloc::allocate_with_options(
-            machine,
-            regalloc::Options { registers: 1, ..regalloc::Options::standard() },
-        ),
+        regalloc::allocate_with_options(machine, regalloc::Options::uniform(1)),
         "allocate",
     );
     let ra = testing::expect_ok(machine.register(a.index()), "a register");

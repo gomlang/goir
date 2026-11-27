@@ -485,18 +485,14 @@ fn native_go_abi0_matches_interpreter_and_go_oracle() -> () {
         "stack backend",
     );
     let constrained = testing::expect_ok(
-        amd64::emit_package_with_options(
-            "constrained",
-            functions,
-            regalloc::Options { registers: 1, ..regalloc::Options::standard() },
-        ),
+        amd64::emit_package_with_options("constrained", functions, regalloc::Options::uniform(1)),
         "single-register backend",
     );
     let spilled = testing::expect_ok(
         amd64::emit_package_with_options(
             "spilled",
             optimized_functions,
-            regalloc::Options { registers: 0, ..regalloc::Options::standard() },
+            regalloc::Options::uniform(0),
         ),
         "all-spill backend",
     );

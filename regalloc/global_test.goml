@@ -137,11 +137,7 @@ fn global_priority_eviction_and_cfg_splitting_reduce_hot_loop_spills() -> () {
         );
         for registers in Vec::from_array([0, 1]) {
             testing::assert_ok(
-                allocate_with_algorithm(
-                    machine,
-                    Options { registers, ..Options::standard() },
-                    Algorithm::Global,
-                ),
+                allocate_with_algorithm(machine, Options::uniform(registers), Algorithm::Global),
             );
         }
     }

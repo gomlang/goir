@@ -20,10 +20,7 @@ fn checker_spilled_add() -> Allocation {
         mach::lower(testing::expect_ok(builder.finish(), "source")),
         "machine",
     );
-    testing::expect_ok(
-        allocate_with_options(machine, Options { registers: 0, max_steps: 10000000 }),
-        "allocation",
-    )
+    testing::expect_ok(allocate_with_options(machine, Options::uniform(0)), "allocation")
 }
 
 #[test]
@@ -131,10 +128,7 @@ fn checker_rotation(registers: isize) -> Allocation {
         mach::lower(testing::expect_ok(builder.finish(), "source")),
         "machine",
     );
-    testing::expect_ok(
-        allocate_with_options(machine, Options { registers, max_steps: 10000000 }),
-        "allocation",
-    )
+    testing::expect_ok(allocate_with_options(machine, Options::uniform(registers)), "allocation")
 }
 
 #[test]

@@ -103,8 +103,9 @@ impl Target {
                 ir::error(ir::ErrorKind::InvalidArgument, "invalid allocator work budget"),
             )
         }
-        if options.registers < 0 || options.registers > self.integer_registers
-            || options.registers > self.float_registers {
+        if options.integer_registers < 0 || options.integer_registers > self.integer_registers
+            || options.float_registers < 0
+            || options.float_registers > self.float_registers {
             return Result::Err(
                 ir::error(
                     ir::ErrorKind::InvalidArgument,

@@ -418,7 +418,7 @@ fn native_i32_f64_stack_slots_and_float_edges_match_interpreter() -> () {
                 amd64::emit_package_with_options(
                     name,
                     source,
-                    regalloc::Options { registers, ..regalloc::Options::standard() },
+                    regalloc::Options::uniform(registers),
                 )
             },
             "emit typed package",

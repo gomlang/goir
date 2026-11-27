@@ -66,10 +66,7 @@ fn division_semantics_wrap_overflow_and_report_zero_traps() -> () {
             testing::assert_eq(operands[1].constraint, mach::Constraint::Fixed(mach::FixedReg::CX));
             for registers in Vec::from_array([0, 1, 7]) {
                 let allocation = testing::expect_ok(
-                    regalloc::allocate_with_options(
-                        machine,
-                        regalloc::Options { registers, ..regalloc::Options::standard() },
-                    ),
+                    regalloc::allocate_with_options(machine, regalloc::Options::uniform(registers)),
                     "division allocation",
                 );
                 testing::assert_ok(regalloc::check(allocation));
@@ -246,10 +243,7 @@ fn stack_load_selection_requires_adjacent_single_use_and_legal_operands() -> () 
         );
         for registers in Vec::from_array([0, 1, 7]) {
             testing::assert_ok(
-                amd64::emit_with_options(
-                    function,
-                    regalloc::Options { registers, ..regalloc::Options::standard() },
-                ),
+                amd64::emit_with_options(function, regalloc::Options::uniform(registers)),
             );
         }
         let repeated = testing::expect_ok(mach::lower(stack_selection(ty, true)), "repeated load");
