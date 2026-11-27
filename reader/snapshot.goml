@@ -1,0 +1,56 @@
+package reader;
+
+use ecosystem::goir as ir;
+use std::bytes;
+use std::hash::crc32;
+
+/// Version one snapshots store the canonical module text as UTF-8. Header fields
+/// are little endian: magic, version, payload length and IEEE CRC32 (4 bytes each).
+pub fn snapshot(module: ir::Module) -> Result[Vec[u8], ir::Error] {
+    let payload = bytes::Bytes::from_string(display_module(module)?);
+    if payload.len() > 4194304 {
+        return Err(ir::error(ir::ErrorKind::LimitExceeded, "snapshot too large"))
+    }
+    let out: Vec[u8] = Vec::from_array([71, 79, 73, 82]);
+    let checksum = crc32::checksum(payload.slice(0, payload.len()), crc32::Table::new(crc32::IEEE));
+    for field in Vec::from_array([1, payload.len().to_u32(), checksum]) {
+        for shift in 0..4 {
+            out.push((field >> (shift * 8)).to_u8());
+        }
+    }
+    out.extend(payload.to_vec());
+    Ok(out)
+}
+
+fn word(input: Vec[u8], offset: isize) -> u32 {
+    let mut value: u32 = 0;
+    for i in 0..4 {
+        value |= input[offset + i].to_u32() << (i * 8);
+    }
+    value
+}
+
+pub fn restore(input: Vec[u8]) -> Result[ir::Module, ir::Error] {
+    if input.len() < 16 || word(input, 0) != 0x52494f47 {
+        return Err(syntax(1, "invalid GOIR snapshot header"))
+    }
+    if word(input, 4) != 1 {
+        return Err(syntax(1, "unsupported snapshot version"))
+    }
+    if input.len() > 4194320 || word(input, 8) != (input.len() - 16).to_u32() {
+        return Err(syntax(1, "invalid snapshot length"))
+    }
+    let payload = bytes::Bytes::from_vec(input).slice(16, input.len());
+    if crc32::checksum(payload, crc32::Table::new(crc32::IEEE)) != word(input, 12) {
+        return Err(syntax(1, "snapshot checksum mismatch"))
+    }
+    let (ok, text) = string_from_utf8(payload.to_vec());
+    if !ok {
+        return Err(syntax(1, "snapshot contains invalid UTF-8"))
+    }
+    read_module(text)
+}
+
+pub fn versioned_module_text(module: ir::Module) -> Result[string, ir::Error] {
+    Ok("goir 1\n" + display_module(module)?)
+}

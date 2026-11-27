@@ -1,0 +1,19 @@
+package tests;
+
+use ecosystem::goir::reader;
+use std::testing;
+
+#[test]
+fn version_one_snapshots_roundtrip_and_detect_corruption() -> () {
+    let text = "goir 1\nmodule {\n}\n";
+    let module = testing::expect_ok(reader::read_module(text), "versioned text");
+    let binary = testing::expect_ok(reader::snapshot(module), "write");
+    let restored = testing::expect_ok(reader::restore(binary), "restore");
+    testing::assert_eq(testing::expect_ok(reader::versioned_module_text(restored), "text"), text);
+    testing::assert(testing::expect_ok(reader::snapshot(restored), "binary again") == binary);
+    binary[16] ^= 1;
+    testing::assert_err(reader::restore(binary));
+    binary[4] = 2;
+    testing::assert_err(reader::restore(binary));
+    testing::assert_err(reader::read_module("goir 2\nmodule {\n}\n"));
+}

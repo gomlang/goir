@@ -58,12 +58,23 @@ pub fn display_module(module: ir::Module) -> Result[string, ir::Error] {
 }
 
 pub fn read_module(source: string) -> Result[ir::Module, ir::Error] {
-    if source.len() > 4194304 {
+    if source.len()
+        > 4194304
+            + (if source.starts_with("goir 1\n") {
+                7
+            } else {
+                0
+            }) {
         return Result::Err(
             ir::error(ir::ErrorKind::LimitExceeded, "module reader input limit exceeded"),
         )
     }
-    let lines = source.split("\n");
+    let text = if source.starts_with("goir 1\n") {
+        source.byte_slice(7, source.len())
+    } else {
+        source
+    };
+    let lines = text.split("\n");
     let declarations = ir::ModuleBuilder::new();
     let functions: Vec[string] = Vec::new();
     let data: HashMap[string, ir::DataId] = HashMap::new();
