@@ -1,0 +1,214 @@
+package goir_anf;
+
+use gomlc::anf;
+use gomlc::ast;
+use gomlc::repr;
+use ecosystem::goir as ir;
+
+// Acyclic call-free functions returning scalars cannot retain an address in
+// another frame. Each allocation site executes at most once per invocation.
+
+fn local_aggregates(f: anf::Function) -> bool {
+    match f.ret_ty {
+        Unit | Bool | Int | Int8 | Int16 | Int32 | Int64 | Uint | Uint8 | Uint16 | Uint32 | Uint64 | Char | Float32 | Float64 => (),
+        _ => return false,
+    }
+    let pending = Vec::from_array([f.body]);
+    while !pending.is_empty() {
+        let block = pending.remove(pending.len() - 1);
+        for binding in block.binds {
+            match binding {
+                JoinRec(_) => return false,
+                Join(j) => pending.push(j.body),
+                Let(b) => match b.value {
+                    Call { .. } | Go { .. } | DynCall { .. } | ToDyn { .. } | PackClosure { .. } => return false,
+                    _ => (),
+                },
+            }
+        }
+        match block.term {
+            Match { arms, default, .. } => {
+                for arm in arms {
+                    pending.push(arm.body);
+                }
+                if let Some(body) = default {
+                    pending.push(body);
+                }
+            },
+            If { then_, else_, .. } => {
+                pending.push(then_);
+                pending.push(else_);
+            },
+            Select { .. } => return false,
+            _ => (),
+        }
+    }
+    true
+}
+
+impl Lowerer {
+    fn tag_object(self: Lowerer, index: isize) -> Result[ir::Value, ir::Error] {
+        let id = match self.tags.get(index) {
+            Some(id) => id,
+            None => {
+                let bytes = Vec::new();
+                for pos in 0..8 {
+                    bytes.push((index.to_u64() >> (8 * pos)).to_u8());
+                }
+                let id = self.module.define_data(f"GomlTag{index}", bytes, 8, true)?;
+                self.tags.insert(index, id);
+                id
+            },
+        };
+        self.front.builder().global_addr(id)
+    }
+
+    fn record(self: Lowerer, scope: Scope, tag: Option[isize], fields: Vec[anf::Imm]) -> Result[
+        ir::Value,
+        ir::Error,
+    ] {
+        let b = self.front.builder();
+        if fields.is_empty() {
+            if let Some(t) = tag {
+                return self.tag_object(t)
+            }
+        }
+        if !self.local {
+            return Err(unsupported("escaping aggregate requires managed allocation"))
+        }
+        let base = if tag.is_some() {
+            1
+        } else {
+            0
+        };
+        let size = (base + fields.len()) * 8;
+        let slot = b.addressable_slot(
+            if size == 0 {
+                8
+            } else {
+                size
+            },
+            8,
+        )?;
+        let ptr = b.stack_addr(slot, 0)?;
+        let flags = ir::MemFlags {
+            region: ir::AliasRegion::StackSlot(slot.index()),
+            aligned: true,
+            notrap: true,
+        };
+        if let Some(t) = tag {
+            b.store(b.iconst(t.to_i64())?, ptr, 0, 8, flags)?;
+        }
+        for i in 0..fields.len() {
+            let ty = native_type(anf::imm_type(fields[i]))?;
+            b.store(
+                self.immediate(scope, fields[i])?,
+                ptr,
+                ((i + base) * 8).to_i32(),
+                ty.memory_bytes(),
+                flags,
+            )?;
+        }
+        Ok(ptr)
+    }
+
+    fn load_field(self: Lowerer, scope: Scope, obj: anf::Imm, index: isize, ty: repr::Type) -> Result[
+        ir::Value,
+        ir::Error,
+    ] {
+        if index < 0 || index > 0x0fffffff {
+            return Err(unsupported("field offset"))
+        }
+        let t = native_type(ty)?;
+        self.front.builder().load(
+            t,
+            self.immediate(scope, obj)?,
+            (index * 8).to_i32(),
+            t.memory_bytes(),
+            ir::MemExtend::Exact,
+            ir::MemFlags::standard(),
+        )
+    }
+
+    fn match_term(
+        self: Lowerer,
+        scope: Scope,
+        input: anf::Imm,
+        arms: Vec[anf::Arm],
+        default: Option[anf::Block],
+    ) -> Result[(), ir::Error] {
+        let default = self.queue(
+            scope,
+            default.unwrap_or(
+                anf::Block {
+                    binds: Vec::new(),
+                    term: anf::Term::Unreachable { ty: self.return_type },
+                },
+            ),
+        )?;
+        let b = self.front.builder();
+        let source = self.immediate(scope, input)?;
+        let mut tags = !arms.is_empty();
+        let mut max = 0;
+        for arm in arms {
+            if let Tag { index, .. } = arm.lhs {
+                if index > max {
+                    max = index;
+                }
+            } else {
+                tags = false;
+            }
+        }
+        if tags && max < 4096 {
+            let list = Vec::new();
+            for _ in 0..max + 1 {
+                list.push(default);
+            }
+            for arm in arms {
+                if let Tag { index, .. } = arm.lhs {
+                    if index < 0 {
+                        return Err(unsupported("negative constructor tag"))
+                    }
+                    list[index] = self.queue(scope, arm.body)?;
+                }
+            }
+            let tag = b.load(
+                ir::Type::I64,
+                source,
+                0,
+                8,
+                ir::MemExtend::Exact,
+                ir::MemFlags::standard(),
+            )?;
+            return self.front.br_table(tag, default, list)
+        }
+        for arm in arms {
+            let cond = match arm.lhs {
+                Tag { index, .. } => {
+                    let t = b.load(
+                        ir::Type::I64,
+                        source,
+                        0,
+                        8,
+                        ir::MemExtend::Exact,
+                        ir::MemFlags::standard(),
+                    )?;
+                    b.icmp(ir::IntCC::Equal, t, b.iconst(index.to_i64())?)?
+                },
+                Prim { value: repr::Primitive::Unit, .. } => b.bconst(true)?,
+                _ => binary(
+                    b,
+                    ast::BinaryOp::Eq,
+                    anf::imm_type(input),
+                    source,
+                    self.immediate(scope, arm.lhs)?,
+                )?,
+            };
+            let yes = self.queue(scope, arm.body)?;
+            let no = self.front.append_block()?;
+            self.front.branch(cond, yes, no)?;
+            self.front.switch_to(no)?;
+        }
+        self.front.jump(default)
+    }
+}

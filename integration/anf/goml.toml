@@ -1,0 +1,6 @@
+[module]
+path = "ecosystem::goir_anf"
+
+[dependencies]
+"ecosystem::goir" = { path = "../.." }
+"gomlc" = true

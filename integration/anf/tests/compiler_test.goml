@@ -1,0 +1,115 @@
+package tests;
+
+use ecosystem::goir_anf as adapter;
+use ecosystem::goir as ir;
+use gomlc::cmd::gomlc as compiler;
+use std::testing;
+use std::utf8;
+use utf8::BytesUtf8;
+use ecosystem::goir::amd64;
+use std::process;
+use std::time;
+use std::path;
+use std::fs;
+use std::crypto::rand;
+use std::crypto::hash;
+
+#[test]
+fn lower_actual_compiler_anf() -> () {
+    let generated = compiler::compile_source(
+        "arithmetic.goml",
+        "fn sum(x:i64) -> i64 { let mut n = x; let mut total = 0; while n > 0 { total = total + n; n = n - 1; }; total }\nfn main() -> () { let _ = sum(5); }",
+    );
+    let m = match adapter::lower(generated.anf_value) {
+        Ok(m) => m,
+        Err(e) => {
+            testing::fail(e.message);
+            return
+        },
+    };
+    let sum = adapter::symbol_name("sum");
+    let mut found = false;
+    for f in m.references() {
+        if f.name() == sum {
+            found = true;
+            testing::assert(
+                testing::expect_ok(
+                    ir::interpret_module(m, f, Vec::from_array([ir::Datum::I64(6)]), 1000),
+                    "run",
+                )
+                    == Vec::from_array([ir::Datum::I64(21)]),
+            );
+        }
+    }
+    testing::assert(found);
+}
+
+#[test]
+fn lower_real_generic_enum_to_native_brtable_and_payload_fields() -> () {
+    let code = "enum Choice[T] { Empty, Value(T) }\nfn add(x:i64) -> i64 { let v = if x < 0 { Choice::Empty } else { Choice::Value(x) }; match v { Empty => 0, Value(y) => y + 5 } }\nfn main() -> () { let _ = add(7); }";
+    let frontend = compiler::compile_source("enum.goml", code);
+    let m = testing::expect_ok(adapter::lower(frontend.anf_value), "real ANF");
+    let sum = adapter::symbol_name("add");
+    let mut found = false;
+    for f in m.references() {
+        if f.name() == sum {
+            found = true;
+            let def = testing::expect_some(
+                testing::expect_ok(m.function(f), "symbol"),
+                "definition",
+            );
+            testing::assert(testing::expect_ok(ir::display(def), "IR").contains("br_table"));
+            for n in Vec::from_array([-7, 0, 5, 99]) {
+                let expected = if n < 0 {
+                    0
+                } else {
+                    n + 5
+                };
+                testing::assert(
+                    testing::expect_ok(
+                        ir::interpret_module(m, f, Vec::from_array([ir::Datum::I64(n)]), 1000),
+                        "interpreted",
+                    )
+                        == Vec::from_array([ir::Datum::I64(expected)]),
+                );
+            }
+        }
+    }
+    testing::assert(found);
+    let native = testing::expect_ok(amd64::emit_module("generated", m), "emit ABI0");
+    let root = path::join(
+        "_artifact",
+        "anf-native-" + hash::sha256(testing::expect_ok(rand::bytes(16), "temp id")),
+    );
+    testing::assert_ok(fs::create_dir_all(root));
+    testing::assert_ok(
+        fs::write_file_structured(path::join(root, "go.mod"), "module anf-native\n\ngo 1.26.0\n"),
+    );
+    testing::assert_ok(
+        fs::write_file_structured(path::join(root, "native_amd64.s"), native.assembly),
+    );
+    testing::assert_ok(
+        fs::write_file_structured(path::join(root, "native.go"), native.declarations),
+    );
+    testing::assert_ok(
+        fs::write_file_structured(
+            path::join(root, "native_test.go"),
+            "package generated\nimport \"testing\"\nfunc TestEnum(t *testing.T) { for _,n := range []int64{-7,0,5,99} { var want int64; if n>=0 {want=n+5}; if got:="
+                + sum
+                + "(n); got!=want {t.Fatalf(\"%d != %d\", got,want)} } }\n",
+        ),
+    );
+    let run = testing::expect_ok(
+        process::Command::new("go").args(Vec::from_array(["test", "."])).current_dir(root).env(
+            "GOWORK",
+            "off",
+        ).output_timeout_structured(time::Duration::from_seconds(90)),
+        "go test",
+    );
+    if run.status().code().unwrap_or(-1) != 0 {
+        testing::fail(
+            testing::expect_ok(run.stdout().to_string_utf8(), "stdout")
+                + testing::expect_ok(run.stderr().to_string_utf8(), "stderr"),
+        );
+    }
+}

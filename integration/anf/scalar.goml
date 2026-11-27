@@ -1,0 +1,194 @@
+package goir_anf;
+
+use gomlc::anf;
+use gomlc::ast;
+use gomlc::numeric;
+use gomlc::repr;
+use ecosystem::goir as ir;
+use std::num;
+
+fn unsupported(detail: string) -> ir::Error {
+    ir::error(ir::ErrorKind::Unsupported, "ANF lowering: " + detail)
+}
+
+fn is_signed(t: repr::Type) -> bool {
+    match t {
+        Int | Int8 | Int16 | Int32 | Int64 => true,
+        _ => false,
+    }
+}
+
+fn native_type(t: repr::Type) -> Result[ir::Type, ir::Error] {
+    Ok(
+        match t {
+            Unit | Bool => ir::Type::Bool,
+            Int8 | Uint8 => ir::Type::I8,
+            Int16 | Uint16 => ir::Type::I16,
+            Int32 | Uint32 | Char => ir::Type::I32,
+            Int | Uint | Int64 | Uint64 => ir::Type::I64,
+            Float32 => ir::Type::F32,
+            Float64 => ir::Type::F64,
+            Named { .. } | Array { .. } | Tuple { .. } | ClosureEnvironment { .. } | String | Slice {
+                ..,
+            } | MutSlice { .. } | VecType { .. } | RefType { .. } | GoPointer { .. } => ir::Type::Ptr,
+            Func { params, ret_ty } => ir::Type::FuncPtr(signature(params, ret_ty)?),
+            _ => return Err(unsupported(repr::diagnostic_type_text(t))),
+        },
+    )
+}
+
+fn types(input: Vec[repr::Type]) -> Result[Vec[ir::Type], ir::Error] {
+    let result = Vec::new();
+    for t in input {
+        result.push(native_type(t)?);
+    }
+    Ok(result)
+}
+
+fn signature(params: Vec[repr::Type], ret_ty: repr::Type) -> Result[ir::Signature, ir::Error] {
+    let outputs = Vec::new();
+    match ret_ty {
+        Unit | Never => (),
+        _ => outputs.push(native_type(ret_ty)?),
+    }
+    ir::Signature::new(types(params)?, outputs)
+}
+
+fn integer_literal(raw: string) -> Result[i64, ir::Error] {
+    let negative = raw.starts_with("-");
+    let digits = if negative {
+        raw.byte_slice(1, raw.byte_len())
+    } else {
+        raw
+    };
+    let decimal = numeric::normalize_integer(digits).ok_or(unsupported("invalid integer " + raw))?;
+    let bits = num::parse_uint_bits(decimal, 10, 64).map_err(
+        |_| unsupported("integer literal exceeds 64 bits"),
+    )?;
+    Ok(
+        if negative {
+            0 - bits.to_i64()
+        } else {
+            bits.to_i64()
+        },
+    )
+}
+
+fn integer(b: ir::Builder, ty: ir::Type, value: i64) -> Result[ir::Value, ir::Error] {
+    match ty {
+        I8 => b.i8const(value.to_i8()),
+        I16 => b.i16const(value.to_i16()),
+        I32 => b.i32const(value.to_i32()),
+        I64 => b.iconst(value),
+        _ => Err(unsupported("expected integer")),
+    }
+}
+
+fn primitive(b: ir::Builder, p: repr::Primitive, ty: repr::Type) -> Result[ir::Value, ir::Error] {
+    match p {
+        Unit => b.bconst(false),
+        Bool { value } => b.bconst(value),
+        Char { value } => b.i32const(value.to_u32().to_i32()),
+        Float32 { value } => b.f32const(
+            num::parse_float32_structured(value).map_err(|_| unsupported("invalid f32 literal"))?,
+        ),
+        Float64 { value } | Float { value } => b.fconst(
+            num::parse_float64_structured(value).map_err(|_| unsupported("invalid f64 literal"))?,
+        ),
+        Int { value } | Int8 { value } | Int16 { value } | Int32 { value } | Int64 { value } | Uint {
+            value,
+        } | Uint8 { value } | Uint16 { value } | Uint32 { value } | Uint64 { value } => integer(
+            b,
+            native_type(ty)?,
+            integer_literal(value)?,
+        ),
+        _ => Err(unsupported("non-scalar literal")),
+    }
+}
+
+fn binary(b: ir::Builder, op: ast::BinaryOp, ty: repr::Type, a: ir::Value, c: ir::Value) -> Result[
+    ir::Value,
+    ir::Error,
+] {
+    let native = native_type(ty)?;
+    if native == ir::Type::Bool {
+        let on = b.bconst(true)?;
+        let off = b.bconst(false)?;
+        return match op {
+            And | BitAnd => b.select(a, c, off),
+            Or | BitOr => b.select(a, on, c),
+            Eq => b.select(a, c, b.select(c, off, on)?),
+            NotEq | BitXor => b.select(a, b.select(c, off, on)?, c),
+            _ => Err(unsupported("boolean operator")),
+        }
+    }
+    if native.is_float() {
+        return match op {
+            Add => b.fbinary(ir::FloatOp::Add, a, c),
+            Sub => b.fbinary(ir::FloatOp::Sub, a, c),
+            Mul => b.fbinary(ir::FloatOp::Mul, a, c),
+            Div => b.fbinary(ir::FloatOp::Div, a, c),
+            Eq => b.fcmp(ir::FloatCC::Equal, a, c),
+            NotEq => b.fcmp(ir::FloatCC::NotEqual, a, c),
+            Less => b.fcmp(ir::FloatCC::Less, a, c),
+            LessEq => b.fcmp(ir::FloatCC::LessEqual, a, c),
+            Greater => b.fcmp(ir::FloatCC::Less, c, a),
+            GreaterEq => b.fcmp(ir::FloatCC::LessEqual, c, a),
+            _ => Err(unsupported("floating operator")),
+        }
+    }
+    let signed = is_signed(ty);
+    let lt = if signed {
+        ir::IntCC::SignedLess
+    } else {
+        ir::IntCC::UnsignedLess
+    };
+    let le = if signed {
+        ir::IntCC::SignedLessEqual
+    } else {
+        ir::IntCC::UnsignedLessEqual
+    };
+    match op {
+        Add => b.binary(ir::BinaryOp::Add, a, c),
+        Sub => b.binary(ir::BinaryOp::Sub, a, c),
+        Mul => b.binary(ir::BinaryOp::Mul, a, c),
+        Div => b.binary(
+            if signed {
+                ir::BinaryOp::DivS
+            } else {
+                ir::BinaryOp::DivU
+            },
+            a,
+            c,
+        ),
+        Rem => b.binary(
+            if signed {
+                ir::BinaryOp::RemS
+            } else {
+                ir::BinaryOp::RemU
+            },
+            a,
+            c,
+        ),
+        BitAnd => b.binary(ir::BinaryOp::And, a, c),
+        BitOr => b.binary(ir::BinaryOp::Or, a, c),
+        BitXor => b.binary(ir::BinaryOp::Xor, a, c),
+        Shl => b.binary(ir::BinaryOp::ShlChecked, a, c),
+        Shr => b.binary(
+            if signed {
+                ir::BinaryOp::ShrSChecked
+            } else {
+                ir::BinaryOp::ShrUChecked
+            },
+            a,
+            c,
+        ),
+        Eq => b.icmp(ir::IntCC::Equal, a, c),
+        NotEq => b.icmp(ir::IntCC::NotEqual, a, c),
+        Less => b.icmp(lt, a, c),
+        Greater => b.icmp(lt, c, a),
+        LessEq => b.icmp(le, a, c),
+        GreaterEq => b.icmp(le, c, a),
+        _ => Err(unsupported("integer operator")),
+    }
+}

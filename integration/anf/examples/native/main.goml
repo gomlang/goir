@@ -1,0 +1,46 @@
+package main;
+
+use ecosystem::goir_anf as adapter;
+use ecosystem::goir::amd64;
+use ecosystem::goir::opt;
+use gomlc::cmd::gomlc as compiler;
+use std::env;
+use std::bytes;
+use std::fs;
+use std::path;
+use std::io;
+use std::process;
+
+fn run() -> Result[(), string] {
+    let args = env::args();
+    if args.len() != 3 {
+        return Err("usage: goir-anf SOURCE.goml OUTPUT_DIR")
+    }
+    let source = fs::read_file_structured(args[1]).map_err(|e| e.debug())?;
+    let config = compiler::source_compiler_for_sources(Vec::from_array([source]));
+    let compilation = match compiler::compile_source_or_diagnostics_with(config, args[1], source) {
+        Diagnostics(message) => return Err(message),
+        Compiled(result) => result,
+    };
+    let module = adapter::lower(compilation.anf_value).map_err(|e| e.message)?;
+    let optimized = opt::optimize_module(module, opt::OptLevel::O2).map_err(|e| e.message)?;
+    let native = amd64::emit_module("main", optimized).map_err(|e| e.message)?;
+    fs::create_dir_all(args[2]).map_err(|e| e.debug())?;
+    fs::write_file_structured(
+        path::join(args[2], "native.go"),
+        native.declarations + "\nfunc main() { " + adapter::symbol_name("main") + "() }\n",
+    ).map_err(|e| e.debug())?;
+    fs::write_file_structured(path::join(args[2], "native_amd64.s"), native.assembly).map_err(
+        |e| e.debug(),
+    )?;
+    fs::write_file_structured(path::join(args[2], "go.mod"), "module goml-native\n\ngo 1.26.0\n").map_err(
+        |e| e.debug(),
+    )
+}
+
+fn main() -> () {
+    if let Err(message) = run() {
+        let _ = io::write_stderr_structured(bytes::Bytes::from_string(message + "\n"));
+        process::exit(1);
+    }
+}

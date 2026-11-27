@@ -1,0 +1,317 @@
+package goir_anf;
+
+use gomlc::anf;
+use gomlc::repr;
+use std::crypto::hash;
+use std::bytes;
+use ecosystem::goir as ir;
+
+struct Scope {
+    locals: Vec[(string, ir::Variable)],
+    joins: Vec[(string, isize)],
+}
+
+fn clone_items[T](values: Vec[T]) -> Vec[T] {
+    let copy = Vec::new();
+    copy.extend(values);
+    copy
+}
+
+fn copy_scope(scope: Scope) -> Scope {
+    Scope { locals: clone_items(scope.locals), joins: clone_items(scope.joins) }
+}
+
+fn lookup[T](entries: Vec[(string, T)], name: string) -> Result[T, ir::Error] {
+    for i in 0..entries.len() {
+        let (key, value) = entries[entries.len() - 1 - i];
+        if key == name {
+            return Ok(value)
+        }
+    }
+    Err(unsupported("unbound name " + name))
+}
+
+struct Work {
+    scope: Scope,
+    block: ir::Block,
+    body: anf::Block,
+}
+
+struct Join {
+    target: Ref[Option[ir::Block]],
+    scope: Scope,
+    body: anf::Block,
+    params: Vec[ir::Variable],
+}
+
+struct Lowerer {
+    local: bool,
+    tags: HashMap[isize, ir::DataId],
+    module: ir::ModuleBuilder,
+    symbols: HashMap[string, ir::FuncRef],
+    front: ir::Frontend,
+    return_type: repr::Type,
+    joins: Vec[Join],
+    work: Vec[Work],
+}
+
+impl Lowerer {
+    fn immediate(self: Lowerer, scope: Scope, v: anf::Imm) -> Result[ir::Value, ir::Error] {
+        let b = self.front.builder();
+        match v {
+            Var { name, .. } => match lookup(scope.locals, name) {
+                Ok(var) => self.front.use_var(var),
+                Err(error) => match self.symbols.get(name) {
+                    Some(target) => b.function_addr(target),
+                    None => Err(error),
+                },
+            },
+            Prim { value, ty } => primitive(b, value, ty),
+            Tag { index, .. } => self.tag_object(index),
+            Callable { callable: repr::Callable::Function(name), .. } => b.function_addr(
+                self.symbols.get(name).ok_or(unsupported("unknown function " + name))?,
+            ),
+            _ => Err(unsupported("callable requires runtime binding")),
+        }
+    }
+
+    fn arguments(self: Lowerer, scope: Scope, values: Vec[anf::Imm]) -> Result[
+        Vec[ir::Value],
+        ir::Error,
+    ] {
+        let result = Vec::new();
+        for v in values {
+            result.push(self.immediate(scope, v)?);
+        }
+        Ok(result)
+    }
+
+    fn value(self: Lowerer, scope: Scope, v: anf::Value) -> Result[ir::Value, ir::Error] {
+        let b = self.front.builder();
+        match v {
+            Imm(i) => self.immediate(scope, i),
+            Binary { op, lhs, rhs, .. } => binary(
+                b,
+                op,
+                anf::imm_type(lhs),
+                self.immediate(scope, lhs)?,
+                self.immediate(scope, rhs)?,
+            ),
+            Unary { op, expr, ty } => {
+                let arg = self.immediate(scope, expr)?;
+                let t = native_type(ty)?;
+                match op {
+                    Not => b.select(arg, b.bconst(false)?, b.bconst(true)?),
+                    Neg => if t.is_float() {
+                        b.funary(ir::FloatUnaryOp::Neg, arg)
+                    } else {
+                        b.binary(ir::BinaryOp::Sub, integer(b, t, 0)?, arg)
+                    },
+                    BitNot => b.binary(ir::BinaryOp::Xor, arg, integer(b, t, -1)?),
+                }
+            },
+            Cast { expr, ty } => {
+                let src = anf::imm_type(expr);
+                let from = native_type(src)?;
+                let to = native_type(ty)?;
+                let arg = self.immediate(scope, expr)?;
+                if from == to {
+                    return Ok(arg)
+                }
+                let op = if from.is_float() && to.is_float() {
+                    if to == ir::Type::F32 {
+                        ir::IntConversion::FloatDemote
+                    } else {
+                        ir::IntConversion::FloatPromote
+                    }
+                } else if from.integer_width() > 0 && to.integer_width() > 0 {
+                    if from.integer_width() > to.integer_width() {
+                        ir::IntConversion::TruncateTo(to)
+                    } else if is_signed(src) {
+                        ir::IntConversion::SignExtendTo(to)
+                    } else {
+                        ir::IntConversion::ZeroExtendTo(to)
+                    }
+                } else {
+                    return Err(unsupported("numeric conversion"))
+                };
+                b.convert(op, arg)
+            },
+            Assign { name, value, .. } => {
+                self.front.def_var(lookup(scope.locals, name)?, self.immediate(scope, value)?)?;
+                b.bconst(false)
+            },
+            Call { func, args, .. } => {
+                let args = self.arguments(scope, args)?;
+                let results = match func {
+                    Callable { callable: repr::Callable::Function(name), .. } => b.call(
+                        self.symbols.get(name).ok_or(unsupported("unknown function " + name))?,
+                        args,
+                    )?,
+                    _ => match native_type(anf::imm_type(func))? {
+                        FuncPtr(sig) => b.call_indirect(sig, self.immediate(scope, func)?, args)?,
+                        _ => return Err(unsupported("call target")),
+                    },
+                };
+                if results.is_empty() {
+                    b.bconst(false)
+                } else {
+                    Ok(results[0])
+                }
+            },
+            Constr { constructor, args, .. } => self.record(scope, constructor.tag, args),
+            Tuple { items, .. } | Array { items, .. } => self.record(scope, None, items),
+            ConstrGet { expr, constructor, field_index, ty } => self.load_field(
+                scope,
+                expr,
+                field_index
+                    + (if constructor.tag.is_some() {
+                        1
+                    } else {
+                        0
+                    }),
+                ty,
+            ),
+            Proj { tuple, index, ty } => self.load_field(scope, tuple, index, ty),
+            _ => Err(unsupported("runtime expression")),
+        }
+    }
+
+    fn declare_joins(self: Lowerer, scope: Scope, group: Vec[anf::JoinBind]) -> Result[
+        (),
+        ir::Error,
+    ] {
+        for i in 0..group.len() {
+            scope.joins.push((group[i].name, self.joins.len() + i));
+        }
+        for j in group {
+            let inner = copy_scope(scope);
+            let params = Vec::new();
+            for (name, ty) in j.params {
+                let var = self.front.declare_var(native_type(ty)?)?;
+                params.push(var);
+                inner.locals.push((name, var));
+            }
+            self.joins.push(Join { target: Ref::new(None), scope: inner, body: j.body, params });
+        }
+        Ok(())
+    }
+
+    fn queue(self: Lowerer, scope: Scope, body: anf::Block) -> Result[ir::Block, ir::Error] {
+        let block = self.front.append_block()?;
+        self.work.push(Work { scope: copy_scope(scope), body, block });
+        Ok(block)
+    }
+
+    fn lower_block(self: Lowerer, task: Work) -> Result[(), ir::Error] {
+        let scope = task.scope;
+        self.front.switch_to(task.block)?;
+        for bind in task.body.binds {
+            match bind {
+                Let(binding) => {
+                    let value = self.value(scope, binding.value)?;
+                    let var = self.front.declare_var(native_type(binding.ty)?)?;
+                    self.front.def_var(var, value)?;
+                    scope.locals.push((binding.name, var));
+                },
+                Join(j) => self.declare_joins(scope, Vec::from_array([j]))?,
+                JoinRec(js) => self.declare_joins(scope, js)?,
+            }
+        }
+        match task.body.term {
+            Return(value) => match self.return_type {
+                Unit => self.front.ret(Vec::new()),
+                Never => self.front.builder().trap(ir::TrapCode::Unreachable),
+                _ => self.front.ret(Vec::from_array([self.immediate(scope, value)?])),
+            },
+            Unreachable { .. } => self.front.builder().trap(ir::TrapCode::Unreachable),
+            If { cond, then_, else_, .. } => self.front.branch(
+                self.immediate(scope, cond)?,
+                self.queue(scope, then_)?,
+                self.queue(scope, else_)?,
+            ),
+            Jump { target, args, .. } => {
+                let j = self.joins[lookup(scope.joins, target)?];
+                let values = self.arguments(scope, args)?;
+                if values.len() != j.params.len() {
+                    return Err(unsupported("join arity"))
+                }
+                for i in 0..values.len() {
+                    self.front.def_var(j.params[i], values[i])?;
+                }
+                let target = match j.target.get() {
+                    Some(b) => b,
+                    None => {
+                        let b = self.queue(j.scope, j.body)?;
+                        j.target.set(Some(b));
+                        b
+                    },
+                };
+                self.front.jump(target)
+            },
+            Match { scrutinee, arms, default, .. } => self.match_term(
+                scope,
+                scrutinee,
+                arms,
+                default,
+            ),
+            _ => Err(unsupported("channel select")),
+        }
+    }
+}
+
+pub fn symbol_name(name: string) -> string {
+    "Goml" + hash::sha256(bytes::Bytes::from_string(name))
+}
+
+pub fn lower(file: anf::File) -> Result[ir::Module, ir::Error] {
+    anf::verify(file).map_err(|message| unsupported(message))?;
+    let m = ir::ModuleBuilder::new();
+    let symbols = HashMap::new();
+    let tags = HashMap::new();
+    for f in file.functions {
+        let params = Vec::new();
+        for (_, ty) in f.params {
+            params.push(ty);
+        }
+        let symbol = symbol_name(f.name);
+        let sig = signature(params, f.ret_ty)?;
+        symbols.insert(
+            f.name,
+            if f.root {
+                m.declare(symbol, sig)?
+            } else {
+                m.declare_internal(symbol, sig)?
+            },
+        );
+    }
+    for f in file.functions {
+        let target = symbols.get(f.name).ok_or(unsupported("missing function " + f.name))?;
+        let front = ir::Frontend::for_function(target)?;
+        let scope = Scope { locals: Vec::new(), joins: Vec::new() };
+        let params = front.builder().parameters(front.entry())?;
+        for i in 0..f.params.len() {
+            let (name, ty) = f.params[i];
+            let var = front.declare_var(native_type(ty)?)?;
+            front.def_var(var, params[i])?;
+            scope.locals.push((name, var));
+        }
+        let l = Lowerer {
+            local: local_aggregates(f),
+            tags,
+            module: m,
+            symbols,
+            front,
+            return_type: f.ret_ty,
+            joins: Vec::new(),
+            work: Vec::from_array([Work { scope, block: front.entry(), body: f.body }]),
+        };
+        while !l.work.is_empty() {
+            l.lower_block(l.work.remove(l.work.len() - 1)).map_err(
+                |e| ir::error(e.kind, f.name + ": " + e.message),
+            )?;
+        }
+        m.define(target, front.finish()?)?;
+    }
+    m.finish()
+}
