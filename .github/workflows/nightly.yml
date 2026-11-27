@@ -64,3 +64,43 @@ jobs:
             _artifact/performance.json
             _artifact/benchmarks.txt
             _artifact/goir-fuzz-*/
+  ecosystem:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        workload: [bootstrap, '1/4', '2/4', '3/4', '4/4']
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: gomlang/workflows
+          ref: 426feb38c67cf26df9f2039fa6a99d321e8c042f
+          path: _artifact/infrastructure
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: gomlang/goml
+          ref: 719f4d7e1b3a1f067934108bea92e1c70920566f
+          path: _artifact/goml-source
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.26'
+          cache: false
+      - name: Install the compiler matching the ANF schema
+        run: |
+          python3 _artifact/infrastructure/ci/ecosystem.py install --prefix "$RUNNER_TEMP/goml"
+          echo "$RUNNER_TEMP/goml/bin" >> "$GITHUB_PATH"
+      - name: Bootstrap the compiler and execute ecosystem tests
+        env:
+          WORKLOAD: ${{ matrix.workload }}
+        run: |
+          if [ "$WORKLOAD" = bootstrap ]; then
+            python3 integration/anf/bootstrap.py _artifact/goml-source
+          else
+            python3 integration/anf/qa.py _artifact/goml-source --shard "$WORKLOAD"
+          fi
