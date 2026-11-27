@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Build a staged GoML compiler with a native ANF link, then compile a linked workload."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import shlex
+import shutil
+import subprocess
+
+adapter = Path(__file__).resolve().parent
+goir = adapter.parents[1]
+
+
+def run(argv, cwd, env=None, **kwargs):
+    return subprocess.run(argv, cwd=cwd, env=env, check=True, text=True, **kwargs)
+
+
+def copy_source(src, dest):
+    # Compiler .core artifacts are prepared anew against the matching installed toolchain.
+    shutil.copytree(src, dest, dirs_exist_ok=True, ignore=shutil.ignore_patterns(
+        "_artifact", "_bootstrap", ".git", "goml.lock",
+    ))
+
+
+def prepare_driver(source, stage):
+    module = stage / "gomlc"
+    copy_source(source / "gomlc", module)
+    package = module / "goir_native"
+    package.mkdir(exist_ok=True)
+    for file in adapter.glob("*.goml"):
+        body = file.read_text().replace("package goir_anf;", "package goir_native;")
+        (package / file.name).write_text(body.replace("use gomlc::", "use module::"))
+    with (module / "goml.toml").open("a") as manifest:
+        manifest.write('\n[dependencies]\n"ecosystem::goir" = { path = ' + json.dumps(str(goir)) + ' }\n')
+    driver = module / "cmd/gomlc/package_driver.goml"
+    source_text = driver.read_text()
+    entry = "    let generated = match go_backend::lower_with_source_names(anf_value) {"
+    if source_text.count(entry) != 1:
+        raise RuntimeError("the staged link hook expects GoML v0.1.62")
+    driver.write_text(source_text.replace("package main;", "package main;\n\nuse module::goir_native;\nuse std::env;", 1).replace(entry, '''
+    if let Ok(directory) = env::var_structured("GOML_NATIVE_ANF_OUTPUT") {
+        if let Err(message) = goir_native::emit_executable(anf_value, directory) {
+            fail("error[native-anf]: " + message)
+        }
+        return
+    }
+''' + entry))
+    compiler_target = stage / "toolchain"
+    run(["goml", "build", "--jobs", "2", "--target-dir", str(compiler_target)], module)
+    prefix = stage / "prefix"
+    (prefix / "bin").mkdir(parents=True, exist_ok=True)
+    dest = prefix / "bin/gomlc"
+    shutil.copy2(compiler_target / "bin/cmd/gomlc/gomlc", dest)
+    library = prefix / "lib"
+    if not library.exists():
+        library.symlink_to(source / "lib", target_is_directory=True)
+    return dest
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("compiler_source", type=Path, help="matching v0.1.62 GoML checkout")
+    parser.add_argument("--project", type=Path, help="module to compile, defaulting to gomlc itself")
+    parser.add_argument("--entry", default="gomlc::cmd::gomlc", help="project command package")
+    parser.add_argument("--output", type=Path, default=goir / "_artifact/anf-bootstrap")
+    args = parser.parse_args()
+    source = args.compiler_source.resolve()
+    project = (args.project or (source / "gomlc")).resolve()
+    stage = args.output.resolve()
+    stage.mkdir(parents=True, exist_ok=True)
+    compiler = prepare_driver(source, stage)
+    # The matching goml driver owns package discovery, dependencies, world and linker arguments.
+    target = stage / "workload"
+    build = ["goml", "build", "--jobs", "2", "--target-dir", str(target)]
+    run(build, project)
+    plan = run([*build, "--dry-run"], project, stdout=subprocess.PIPE).stdout
+    for line in plan.splitlines():
+        argv = shlex.split(line)
+        if len(argv) < 2 or argv[:2] != ["gomlc", "link"]:
+            continue
+        if "--entry" not in argv or argv[argv.index("--entry") + 1] != args.entry:
+            continue
+        # The staged compiler constructs its world from its own matching source tree.
+        if "--world" in argv:
+            at = argv.index("--world")
+            del argv[at:at + 2]
+        directory = stage / "native-package"
+        env = dict(os.environ, GOML_NATIVE_ANF_OUTPUT=str(directory))
+        run([str(compiler), *argv[1:]], project, env=env)
+        run(["go", "build", "-o", str(stage / "native-program"), "."], directory,
+            env=dict(os.environ, GOWORK="off"))
+        return
+    raise RuntimeError("link plan contains no entry " + args.entry)
+
+
+if __name__ == "__main__":
+    main()

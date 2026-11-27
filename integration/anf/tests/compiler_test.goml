@@ -76,12 +76,25 @@ fn lower_real_generic_enum_to_native_brtable_and_payload_fields() -> () {
         }
     }
     testing::assert(found);
+    native_oracle(
+        m,
+        "",
+        "package generated\nimport \"testing\"\nfunc TestEnum(t *testing.T) { for _,n := range []int64{-7,0,5,99} { var want int64; if n>=0 {want=n+5}; if got:="
+            + sum
+            + "(n); got!=want {t.Fatalf(\"%d != %d\", got,want)} } }\n",
+    );
+}
+
+fn native_oracle(m: ir::Module, runtime: string, oracle: string) -> () {
     let native = testing::expect_ok(amd64::emit_module("generated", m), "emit ABI0");
     let root = path::join(
         "_artifact",
         "anf-native-" + hash::sha256(testing::expect_ok(rand::bytes(16), "temp id")),
     );
     testing::assert_ok(fs::create_dir_all(root));
+    testing::assert_ok(
+        fs::write_file_structured(path::join(root, "runtime.go"), "package generated\n" + runtime),
+    );
     testing::assert_ok(
         fs::write_file_structured(path::join(root, "go.mod"), "module anf-native\n\ngo 1.26.0\n"),
     );
@@ -91,14 +104,7 @@ fn lower_real_generic_enum_to_native_brtable_and_payload_fields() -> () {
     testing::assert_ok(
         fs::write_file_structured(path::join(root, "native.go"), native.declarations),
     );
-    testing::assert_ok(
-        fs::write_file_structured(
-            path::join(root, "native_test.go"),
-            "package generated\nimport \"testing\"\nfunc TestEnum(t *testing.T) { for _,n := range []int64{-7,0,5,99} { var want int64; if n>=0 {want=n+5}; if got:="
-                + sum
-                + "(n); got!=want {t.Fatalf(\"%d != %d\", got,want)} } }\n",
-        ),
-    );
+    testing::assert_ok(fs::write_file_structured(path::join(root, "native_test.go"), oracle));
     let run = testing::expect_ok(
         process::Command::new("go").args(Vec::from_array(["test", "."])).current_dir(root).env(
             "GOWORK",
@@ -112,4 +118,47 @@ fn lower_real_generic_enum_to_native_brtable_and_payload_fields() -> () {
                 + testing::expect_ok(run.stderr().to_string_utf8(), "stderr"),
         );
     }
+}
+
+#[test]
+fn captured_environment_survives_return_and_concurrent_go_collection() -> () {
+    let source = "fn make(x:i64) -> (i64) -> i64 { |y| x+y }\nfn use_it(x:i64,y:i64) -> i64 { let f=make(x); f(y) }\nfn main() -> () { let _ = use_it(2,3); }";
+    let f = compiler::compile_source("capture.goml", source);
+    let native = match adapter::lower_with_runtime(f.anf_value) {
+        Ok(v) => v,
+        Err(e) => {
+            testing::fail(e.message);
+            return
+        },
+    };
+    let name = adapter::symbol_name("use_it");
+    native_oracle(
+        native.module,
+        native.runtime,
+        "package generated\nimport (\"testing\"; \"runtime\")\nfunc TestClosure(t *testing.T){ stop:=make(chan bool); done:=make(chan bool); go func(){ defer close(done); for { select {case <-stop:return; default: runtime.GC()} } }(); defer func(){close(stop);<-done}(); for x:=int64(-10000);x<10000;x++{if got:="
+            + name
+            + "(x,x+2);got!=2*x+2{t.Fatalf(\"%d %d\",x,got)}} }\n",
+    );
+}
+
+#[test]
+fn monomorphic_vectors_slices_and_utf8_headers_execute_together() -> () {
+    let f = compiler::compile_source(
+        "slice.goml",
+        "fn sample(x:i64) -> i64 { let v=Vec::new(); v.push(x); v.push(x+2); let s=v.slice(0,2); s[1] + \"goir\".byte_len().to_i64() }\nfn main() -> () { let _=sample(4); }\n",
+    );
+    let native = match adapter::lower_with_runtime(f.anf_value) {
+        Ok(n) => n,
+        Err(e) => {
+            testing::fail(e.message);
+            return
+        },
+    };
+    native_oracle(
+        native.module,
+        native.runtime,
+        "package generated\nimport \"testing\"\nfunc TestSlices(t *testing.T){ for n:=int64(-100);n<100;n++{ if got:="
+            + adapter::symbol_name("sample")
+            + "(n);got!=n+6{t.Fatalf(\"%d %d\",n,got)} } }\n",
+    );
 }

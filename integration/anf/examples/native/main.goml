@@ -1,13 +1,10 @@
 package main;
 
 use ecosystem::goir_anf as adapter;
-use ecosystem::goir::amd64;
-use ecosystem::goir::opt;
 use gomlc::cmd::gomlc as compiler;
 use std::env;
 use std::bytes;
 use std::fs;
-use std::path;
 use std::io;
 use std::process;
 
@@ -22,20 +19,7 @@ fn run() -> Result[(), string] {
         Diagnostics(message) => return Err(message),
         Compiled(result) => result,
     };
-    let module = adapter::lower(compilation.anf_value).map_err(|e| e.message)?;
-    let optimized = opt::optimize_module(module, opt::OptLevel::O2).map_err(|e| e.message)?;
-    let native = amd64::emit_module("main", optimized).map_err(|e| e.message)?;
-    fs::create_dir_all(args[2]).map_err(|e| e.debug())?;
-    fs::write_file_structured(
-        path::join(args[2], "native.go"),
-        native.declarations + "\nfunc main() { " + adapter::symbol_name("main") + "() }\n",
-    ).map_err(|e| e.debug())?;
-    fs::write_file_structured(path::join(args[2], "native_amd64.s"), native.assembly).map_err(
-        |e| e.debug(),
-    )?;
-    fs::write_file_structured(path::join(args[2], "go.mod"), "module goml-native\n\ngo 1.26.0\n").map_err(
-        |e| e.debug(),
-    )
+    adapter::emit_executable(compilation.anf_value, args[2])
 }
 
 fn main() -> () {

@@ -1,0 +1,193 @@
+package goir_anf;
+
+use ecosystem::goir as ir;
+use ecosystem::goir::abi;
+use gomlc::anf;
+use gomlc::ast;
+use gomlc::repr;
+use std::bytes;
+use std::crypto::hash;
+
+impl Lowerer {
+    fn runtime_call(self: Lowerer, sig: ir::Signature, values: Vec[ir::Value], code: string) -> Result[
+        Vec[ir::Value],
+        ir::Error,
+    ] {
+        let params = Vec::new();
+        let input = sig.parameter_types();
+        for n in 0..input.len() {
+            params.push(f"a{n} " + abi::go_type(input[n]));
+        }
+        let out = sig.result_types();
+        let result = if out.is_empty() {
+            ""
+        } else {
+            abi::go_type(out[0])
+        };
+        let body = "(" + params.join(",") + ") " + result + " { " + code + " }";
+        let key = "GomlHost" + hash::sha256(bytes::Bytes::from_string(body));
+        let target = match self.runtime.host.get(key) {
+            Some(target) => target,
+            None => {
+                let target = self.module.import(key, sig)?;
+                self.runtime.host.insert(key, target);
+                self.runtime.declarations.push("func " + key + body);
+                target
+            },
+        };
+        self.front.builder().call(target, values)
+    }
+
+    fn string_literal(self: Lowerer, text: string) -> Result[ir::Value, ir::Error] {
+        let parts = Vec::new();
+        for i in 0..text.byte_len() {
+            parts.push(text.byte_get(i).to_string());
+        }
+        Ok(
+            self.runtime_call(
+                ir::Signature::new(Vec::new(), Vec::from_array([ir::Type::GcRef]))?,
+                Vec::new(),
+                "s:=string([]byte{" + parts.join(",") + "}); return (*byte)(unsafe.Pointer(&s))",
+            )?[0],
+        )
+    }
+
+    fn compare_or_binary(
+        self: Lowerer,
+        op: ast::BinaryOp,
+        ty: repr::Type,
+        a: ir::Value,
+        b: ir::Value,
+    ) -> Result[ir::Value, ir::Error] {
+        if let String = ty {
+            let operator = match op {
+                Eq => "==",
+                NotEq => "!=",
+                Less => "<",
+                LessEq => "<=",
+                Greater => ">",
+                GreaterEq => ">=",
+                Add => "+",
+                _ => return Err(unsupported("string operator")),
+            };
+            let expr = "(*(*string)(unsafe.Pointer(a0))) " + operator
+                + " (*(*string)(unsafe.Pointer(a1)))";
+            let mut result = ir::Type::Bool;
+            let code = if operator == "+" {
+                result = ir::Type::GcRef;
+                "s:=" + expr + "; return (*byte)(unsafe.Pointer(&s))"
+            } else {
+                "return " + expr
+            };
+            return Ok(
+                self.runtime_call(
+                    ir::Signature::new(
+                        Vec::from_array([ir::Type::GcRef, ir::Type::GcRef]),
+                        Vec::from_array([result]),
+                    )?,
+                    Vec::from_array([a, b]),
+                    code,
+                )?[0],
+            )
+        }
+        binary(self.front.builder(), op, ty, a, b)
+    }
+
+    fn intrinsic(
+        self: Lowerer,
+        key: string,
+        callable: anf::Imm,
+        args: Vec[anf::Imm],
+        values: Vec[ir::Value],
+    ) -> Result[Vec[ir::Value], ir::Error] {
+        let (params, ret) = match anf::imm_type(callable) {
+            Func { params, ret_ty } => (params, ret_ty),
+            _ => return Err(unsupported(key)),
+        };
+        let sig = signature(params, ret)?;
+        let b = self.front.builder();
+        let single: Option[ir::Value] = if key == "core.string_len" || key == "vec.len"
+            || key == "slice.len"
+            || key == "mut_slice.len" {
+            Some(b.load(ir::Type::I64, values[0], 8, 8, ir::MemExtend::Exact, heap_flags())?)
+        } else if key == "vec.capacity" || key == "go_slice.capacity" {
+            Some(b.load(ir::Type::I64, values[0], 16, 8, ir::MemExtend::Exact, heap_flags())?)
+        } else if key == "ref.new" {
+            Some(self.heap_record(Vec::from_array([(native_type(params[0])?, values[0])]))?)
+        } else if key == "ref.get" {
+            let t = native_type(ret)?;
+            Some(b.load(t, values[0], 0, t.memory_bytes(), ir::MemExtend::Exact, heap_flags())?)
+        } else {
+            None
+        };
+        if let Some(v) = single {
+            return Ok(Vec::from_array([v]))
+        }
+        if key == "ref.set" {
+            let t = native_type(params[1])?;
+            if t == ir::Type::GcRef {
+                b.store_gc_ref(values[0], 0, values[1])?;
+            } else {
+                b.store(values[1], values[0], 0, t.memory_bytes(), heap_flags())?;
+            }
+            return Ok(Vec::new())
+        }
+        let s = "(*(*string)(unsafe.Pointer(a0)))";
+        let other = "(*(*string)(unsafe.Pointer(a1)))";
+        let mut code = match key {
+            "core.string_get" => "return int32(" + s + "[a1])",
+            "core.string_byte_get" => "return int8(" + s + "[a1])",
+            "core.string_byte_slice" => "s:=" + s + "[a1:a2]; return (*byte)(unsafe.Pointer(&s))",
+            "core.string_concat" => "s:=" + s + "+" + other + "; return (*byte)(unsafe.Pointer(&s))",
+            "core.string_print" => "fmt.Print(" + s + ")",
+            "core.string_println" => "fmt.Println(" + s + ")",
+            "core.char_to_string" => "s:=string(rune(a0));return (*byte)(unsafe.Pointer(&s))",
+            "ref.ptr_eq" => "return a0==a1",
+            _ => "",
+        };
+        if code == "" {
+            let container = if params.is_empty() || key == "vec.with_capacity" {
+                ret
+            } else {
+                params[0]
+            };
+            let elem = match container {
+                VecType { elem } | Slice { elem } | MutSlice { elem } => elem,
+                _ => return Err(unsupported("runtime operation " + key)),
+            };
+            let elem = abi::go_type(native_type(elem)?);
+            let slice = "[]" + elem;
+            let p = "(*(" + "*" + slice + ")(unsafe.Pointer(a0)))";
+            code = match key {
+                "vec.new" => "s:=make(" + slice + ",0);return (*byte)(unsafe.Pointer(&s))",
+                "vec.with_capacity" => "s:=make(" + slice
+                    + ",0,a0);return (*byte)(unsafe.Pointer(&s))",
+                "vec.push" => p + "=append(" + p + ",a1)",
+                "vec.get" | "mut_slice.get" | "slice.get" => "return " + p + "[a1]",
+                "vec.set" | "mut_slice.set" => p + "[a1]=a2",
+                "vec.truncate" => "if a1<0 {panic(\"negative vector length\")}; if a1<int64(len("
+                    + p
+                    + ")) { clear("
+                    + p
+                    + "[a1:]); "
+                    + p
+                    + "="
+                    + p
+                    + "[:a1] }",
+                "slice.new" | "slice.sub" | "mut_slice.new" | "mut_slice.sub" => "s:=" + p
+                    + "[a1:a2:a2];return (*byte)(unsafe.Pointer(&s))",
+                "mut_slice.as_slice" => "return a0",
+                "mut_slice.copy_from" => "src:=*(*" + slice
+                    + ")(unsafe.Pointer(a2));if a1<0 || a1>int64(len("
+                    + p
+                    + ")) || int64(len(src))>int64(len("
+                    + p
+                    + "))-a1{return false};copy("
+                    + p
+                    + "[a1:],src);return true",
+                _ => return Err(unsupported("runtime operation " + key)),
+            };
+        }
+        self.runtime_call(sig, values, code)
+    }
+}

@@ -1,0 +1,31 @@
+package goir_anf;
+
+use gomlc::anf;
+use ecosystem::goir::amd64;
+use ecosystem::goir::opt;
+use std::fs;
+use std::path;
+
+/// Emit a standalone Go assembly package from a linked production ANF module.
+pub fn emit_executable(file: anf::File, directory: string) -> Result[(), string] {
+    let program = lower_with_runtime(file).map_err(|error| error.message)?;
+    let optimized = opt::optimize_module(program.module, opt::OptLevel::O2).map_err(
+        |error| error.message,
+    )?;
+    let native = amd64::emit_module("main", optimized).map_err(|error| error.message)?;
+    fs::create_dir_all(directory).map_err(|error| error.debug())?;
+    fs::write_file_structured(
+        path::join(directory, "native.go"),
+        native.declarations + "\nfunc main() { " + symbol_name("main") + "() }\n",
+    ).map_err(|error| error.debug())?;
+    fs::write_file_structured(
+        path::join(directory, "runtime.go"),
+        "package main\n" + program.runtime,
+    ).map_err(|error| error.debug())?;
+    fs::write_file_structured(path::join(directory, "native_amd64.s"), native.assembly).map_err(
+        |error| error.debug(),
+    )?;
+    fs::write_file_structured(path::join(directory, "go.mod"), "module goml-native\n\ngo 1.26.0\n").map_err(
+        |error| error.debug(),
+    )
+}

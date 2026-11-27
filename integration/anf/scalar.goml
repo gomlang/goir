@@ -30,8 +30,8 @@ fn native_type(t: repr::Type) -> Result[ir::Type, ir::Error] {
             Float64 => ir::Type::F64,
             Named { .. } | Array { .. } | Tuple { .. } | ClosureEnvironment { .. } | String | Slice {
                 ..,
-            } | MutSlice { .. } | VecType { .. } | RefType { .. } | GoPointer { .. } => ir::Type::Ptr,
-            Func { params, ret_ty } => ir::Type::FuncPtr(signature(params, ret_ty)?),
+            } | MutSlice { .. } | VecType { .. } | RefType { .. } | GoPointer { .. } => ir::Type::GcRef,
+            Func { .. } => ir::Type::GcRef,
             _ => return Err(unsupported(repr::diagnostic_type_text(t))),
         },
     )

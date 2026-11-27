@@ -9,6 +9,11 @@ use ecosystem::goir as ir;
 // another frame. Each allocation site executes at most once per invocation.
 
 fn local_aggregates(f: anf::Function) -> bool {
+    for (_, t) in f.params {
+        if let Ok(ir::Type::GcRef) = native_type(t) {
+            return false
+        }
+    }
     match f.ret_ty {
         Unit | Bool | Int | Int8 | Int16 | Int32 | Int64 | Uint | Uint8 | Uint16 | Uint32 | Uint64 | Char | Float32 | Float64 => (),
         _ => return false,
@@ -21,6 +26,9 @@ fn local_aggregates(f: anf::Function) -> bool {
                 JoinRec(_) => return false,
                 Join(j) => pending.push(j.body),
                 Let(b) => match b.value {
+                    Imm(anf::Imm::Prim { value: repr::Primitive::String { .. }, .. }) | Imm(anf::Imm::Callable {
+                        ..,
+                    }) => return false,
                     Call { .. } | Go { .. } | DynCall { .. } | ToDyn { .. } | PackClosure { .. } => return false,
                     _ => (),
                 },
@@ -48,6 +56,10 @@ fn local_aggregates(f: anf::Function) -> bool {
 
 impl Lowerer {
     fn tag_object(self: Lowerer, index: isize) -> Result[ir::Value, ir::Error] {
+        if !self.local {
+            let v = self.front.builder().iconst(index.to_i64())?;
+            return self.heap_record(Vec::from_array([(ir::Type::I64, v)]))
+        }
         let id = match self.tags.get(index) {
             Some(id) => id,
             None => {
@@ -74,7 +86,14 @@ impl Lowerer {
             }
         }
         if !self.local {
-            return Err(unsupported("escaping aggregate requires managed allocation"))
+            let values = Vec::new();
+            if let Some(i) = tag {
+                values.push((ir::Type::I64, b.iconst(i.to_i64())?));
+            }
+            for field in fields {
+                values.push((native_type(anf::imm_type(field))?, self.immediate(scope, field)?));
+            }
+            return self.heap_record(values)
         }
         let base = if tag.is_some() {
             1
@@ -119,14 +138,18 @@ impl Lowerer {
         if index < 0 || index > 0x0fffffff {
             return Err(unsupported("field offset"))
         }
-        let t = native_type(ty)?;
+        let t = self.storage(ty)?;
         self.front.builder().load(
             t,
             self.immediate(scope, obj)?,
             (index * 8).to_i32(),
             t.memory_bytes(),
             ir::MemExtend::Exact,
-            ir::MemFlags::standard(),
+            if self.local {
+                ir::MemFlags::standard()
+            } else {
+                heap_flags()
+            },
         )
     }
 
@@ -178,7 +201,11 @@ impl Lowerer {
                 0,
                 8,
                 ir::MemExtend::Exact,
-                ir::MemFlags::standard(),
+                if self.local {
+                    ir::MemFlags::standard()
+                } else {
+                    heap_flags()
+                },
             )?;
             return self.front.br_table(tag, default, list)
         }
@@ -191,13 +218,16 @@ impl Lowerer {
                         0,
                         8,
                         ir::MemExtend::Exact,
-                        ir::MemFlags::standard(),
+                        if self.local {
+                            ir::MemFlags::standard()
+                        } else {
+                            heap_flags()
+                        },
                     )?;
                     b.icmp(ir::IntCC::Equal, t, b.iconst(index.to_i64())?)?
                 },
                 Prim { value: repr::Primitive::Unit, .. } => b.bconst(true)?,
-                _ => binary(
-                    b,
+                _ => self.compare_or_binary(
                     ast::BinaryOp::Eq,
                     anf::imm_type(input),
                     source,

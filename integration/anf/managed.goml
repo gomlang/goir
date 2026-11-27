@@ -1,0 +1,177 @@
+package goir_anf;
+
+use gomlc::anf;
+use gomlc::repr;
+use ecosystem::goir as ir;
+use std::bytes;
+use std::crypto::hash;
+
+pub struct NativeModule {
+    pub module: ir::Module,
+    pub runtime: string,
+}
+
+struct Runtime {
+    host: HashMap[string, ir::FuncRef],
+    allocators: HashMap[string, ir::FuncRef],
+    declarations: Vec[string],
+    thunks: HashMap[string, ir::FuncRef],
+}
+
+fn heap_flags() -> ir::MemFlags {
+    ir::MemFlags { region: ir::AliasRegion::Heap, notrap: true, aligned: true }
+}
+
+fn call_signature(t: repr::Type) -> Result[ir::Signature, ir::Error] {
+    if let Func { params, ret_ty } = t {
+        let original = signature(params, ret_ty)?;
+        let inputs = Vec::from_array([ir::Type::GcRef]);
+        inputs.extend(original.parameter_types());
+        return ir::Signature::new(inputs, original.result_types())
+    }
+    Err(unsupported("expected a function signature"))
+}
+
+impl Lowerer {
+    fn storage(self: Lowerer, t: repr::Type) -> Result[ir::Type, ir::Error] {
+        let ty = native_type(t)?;
+        if self.local && ty == ir::Type::GcRef {
+            Ok(ir::Type::Ptr)
+        } else {
+            Ok(ty)
+        }
+    }
+
+    fn allocate(self: Lowerer, fields: Vec[ir::Type]) -> Result[ir::Value, ir::Error] {
+        let names = Vec::new();
+        let bitmap = Vec::new();
+        for i in 0..fields.len() {
+            let reference = fields[i] == ir::Type::GcRef;
+            let ty = if reference {
+                "*byte"
+            } else {
+                "uint64"
+            };
+            names.push(f"F{i} {ty}");
+            bitmap.push(
+                if reference {
+                    "1"
+                } else {
+                    "0"
+                },
+            );
+        }
+        let key = bitmap.join("");
+        let target = match self.runtime.allocators.get(key) {
+            Some(target) => target,
+            None => {
+                let symbol = "GomlAlloc" + hash::sha256(bytes::Bytes::from_string(key));
+                let target = self.module.import(
+                    symbol,
+                    ir::Signature::new(Vec::new(), Vec::from_array([ir::Type::GcRef]))?,
+                )?;
+                self.runtime.allocators.insert(key, target);
+                self.runtime.declarations.push(
+                    "func " + symbol + "() *byte { return (*byte)(unsafe.Pointer(new(struct { "
+                        + names.join("; ")
+                        + " }))) }",
+                );
+                target
+            },
+        };
+        Ok(self.front.builder().call(target, Vec::new())?[0])
+    }
+
+    fn heap_record(self: Lowerer, fields: Vec[(ir::Type, ir::Value)]) -> Result[
+        ir::Value,
+        ir::Error,
+    ] {
+        let b = self.front.builder();
+        let types = Vec::new();
+        for (t, _) in fields {
+            types.push(t);
+        }
+        let obj = self.allocate(types)?;
+        for i in 0..fields.len() {
+            let (t, v) = fields[i];
+            let offset = (i * 8).to_i32();
+            if t == ir::Type::GcRef {
+                b.store_gc_ref(obj, offset, v)?;
+            } else {
+                b.store(v, obj, offset, t.memory_bytes(), heap_flags())?;
+            }
+        }
+        Ok(obj)
+    }
+
+    fn closure(self: Lowerer, target: ir::FuncRef, env: ir::Value) -> Result[ir::Value, ir::Error] {
+        let b = self.front.builder();
+        self.heap_record(
+            Vec::from_array(
+                [
+                    (ir::Type::FuncPtr(target.signature()), b.function_addr(target)?),
+                    (ir::Type::GcRef, env),
+                ],
+            ),
+        )
+    }
+
+    fn named_closure(self: Lowerer, target: ir::FuncRef) -> Result[ir::Value, ir::Error] {
+        let wrapper = match self.runtime.thunks.get(target.name()) {
+            Some(f) => f,
+            None => {
+                let inputs = Vec::from_array([ir::Type::GcRef]);
+                inputs.extend(target.signature().parameter_types());
+                let func = self.module.declare_internal(
+                    "GomlApply" + hash::sha256(bytes::Bytes::from_string(target.name())),
+                    ir::Signature::new(inputs, target.signature().result_types())?,
+                )?;
+                let b = ir::Builder::for_function(func)?;
+                let params = b.parameters(b.entry())?;
+                let args = Vec::new();
+                for n in 1..params.len() {
+                    args.push(params[n]);
+                }
+                b.ret(b.call(target, args)?)?;
+                self.module.define(func, b.finish()?)?;
+                self.runtime.thunks.insert(target.name(), func);
+                func
+            },
+        };
+        self.closure(
+            wrapper,
+            self.front.builder().ins(ir::Operation::Constant(ir::Datum::GcRef(0)))?,
+        )
+    }
+
+    fn invoke(self: Lowerer, scope: Scope, func: anf::Imm, args: Vec[anf::Imm]) -> Result[
+        Vec[ir::Value],
+        ir::Error,
+    ] {
+        let b = self.front.builder();
+        let values = self.arguments(scope, args)?;
+        match func {
+            Callable { callable: repr::Callable::Runtime(key), .. } | Callable {
+                callable: repr::Callable::Intrinsic(key),
+                ..,
+            } => return self.intrinsic(key, func, args, values),
+            Var { name, .. } => if lookup(scope.locals, name).is_err() {
+                if let Some(target) = self.symbols.get(name) {
+                    return b.call(target, values)
+                }
+            },
+            Callable { callable: repr::Callable::Function(name), .. } => return b.call(
+                self.symbols.get(name).ok_or(unsupported("unknown function " + name))?,
+                values,
+            ),
+            _ => (),
+        }
+        let sig = call_signature(anf::imm_type(func))?;
+        let object = self.immediate(scope, func)?;
+        let code = b.load(ir::Type::FuncPtr(sig), object, 0, 8, ir::MemExtend::Exact, heap_flags())?;
+        let env = b.load(ir::Type::GcRef, object, 8, 8, ir::MemExtend::Exact, heap_flags())?;
+        let parameters = Vec::from_array([env]);
+        parameters.extend(values);
+        b.call_indirect(sig, code, parameters)
+    }
+}

@@ -45,6 +45,7 @@ struct Join {
 }
 
 struct Lowerer {
+    runtime: Runtime,
     local: bool,
     tags: HashMap[isize, ir::DataId],
     module: ir::ModuleBuilder,
@@ -62,13 +63,14 @@ impl Lowerer {
             Var { name, .. } => match lookup(scope.locals, name) {
                 Ok(var) => self.front.use_var(var),
                 Err(error) => match self.symbols.get(name) {
-                    Some(target) => b.function_addr(target),
+                    Some(target) => self.named_closure(target),
                     None => Err(error),
                 },
             },
+            Prim { value: repr::Primitive::String { value }, .. } => self.string_literal(value),
             Prim { value, ty } => primitive(b, value, ty),
             Tag { index, .. } => self.tag_object(index),
-            Callable { callable: repr::Callable::Function(name), .. } => b.function_addr(
+            Callable { callable: repr::Callable::Function(name), .. } => self.named_closure(
                 self.symbols.get(name).ok_or(unsupported("unknown function " + name))?,
             ),
             _ => Err(unsupported("callable requires runtime binding")),
@@ -90,8 +92,7 @@ impl Lowerer {
         let b = self.front.builder();
         match v {
             Imm(i) => self.immediate(scope, i),
-            Binary { op, lhs, rhs, .. } => binary(
-                b,
+            Binary { op, lhs, rhs, .. } => self.compare_or_binary(
                 op,
                 anf::imm_type(lhs),
                 self.immediate(scope, lhs)?,
@@ -142,23 +143,19 @@ impl Lowerer {
                 b.bconst(false)
             },
             Call { func, args, .. } => {
-                let args = self.arguments(scope, args)?;
-                let results = match func {
-                    Callable { callable: repr::Callable::Function(name), .. } => b.call(
-                        self.symbols.get(name).ok_or(unsupported("unknown function " + name))?,
-                        args,
-                    )?,
-                    _ => match native_type(anf::imm_type(func))? {
-                        FuncPtr(sig) => b.call_indirect(sig, self.immediate(scope, func)?, args)?,
-                        _ => return Err(unsupported("call target")),
-                    },
-                };
+                let results = self.invoke(scope, func, args)?;
                 if results.is_empty() {
                     b.bconst(false)
                 } else {
                     Ok(results[0])
                 }
             },
+            PackClosure { environment, apply, .. } => self.closure(
+                self.symbols.get(apply).ok_or(
+                    unsupported("unknown closure apply function " + apply),
+                )?,
+                self.immediate(scope, environment)?,
+            ),
             Constr { constructor, args, .. } => self.record(scope, constructor.tag, args),
             Tuple { items, .. } | Array { items, .. } => self.record(scope, None, items),
             ConstrGet { expr, constructor, field_index, ty } => self.load_field(
@@ -188,7 +185,7 @@ impl Lowerer {
             let inner = copy_scope(scope);
             let params = Vec::new();
             for (name, ty) in j.params {
-                let var = self.front.declare_var(native_type(ty)?)?;
+                let var = self.front.declare_var(self.storage(ty)?)?;
                 params.push(var);
                 inner.locals.push((name, var));
             }
@@ -210,7 +207,7 @@ impl Lowerer {
             match bind {
                 Let(binding) => {
                     let value = self.value(scope, binding.value)?;
-                    let var = self.front.declare_var(native_type(binding.ty)?)?;
+                    let var = self.front.declare_var(self.storage(binding.ty)?)?;
                     self.front.def_var(var, value)?;
                     scope.locals.push((binding.name, var));
                 },
@@ -265,10 +262,20 @@ pub fn symbol_name(name: string) -> string {
 }
 
 pub fn lower(file: anf::File) -> Result[ir::Module, ir::Error] {
+    Ok(lower_with_runtime(file)?.module)
+}
+
+pub fn lower_with_runtime(file: anf::File) -> Result[NativeModule, ir::Error] {
     anf::verify(file).map_err(|message| unsupported(message))?;
-    let m = ir::ModuleBuilder::new();
+    let m = ir::ModuleBuilder::with_function_limit(65536)?;
     let symbols = HashMap::new();
     let tags = HashMap::new();
+    let runtime = Runtime {
+        host: HashMap::new(),
+        allocators: HashMap::new(),
+        declarations: Vec::new(),
+        thunks: HashMap::new(),
+    };
     for f in file.functions {
         let params = Vec::new();
         for (_, ty) in f.params {
@@ -297,6 +304,7 @@ pub fn lower(file: anf::File) -> Result[ir::Module, ir::Error] {
             scope.locals.push((name, var));
         }
         let l = Lowerer {
+            runtime,
             local: local_aggregates(f),
             tags,
             module: m,
@@ -313,5 +321,16 @@ pub fn lower(file: anf::File) -> Result[ir::Module, ir::Error] {
         }
         m.define(target, front.finish()?)?;
     }
-    m.finish()
+    Ok(
+        NativeModule {
+            module: m.finish()?,
+            runtime: if runtime.declarations.is_empty() {
+                ""
+            } else {
+                "import (\"unsafe\"; \"fmt\")\nvar _ unsafe.Pointer\nvar _=fmt.Print\n"
+                    + runtime.declarations.join("\n")
+                    + "\n"
+            },
+        },
+    )
 }
