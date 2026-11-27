@@ -82,7 +82,7 @@ fn reader_rejects_malformed_input_and_bounded_resource_exhaustion() -> () {
             "function X() -> (i64) {\nblock0():\nv0: bool = iconst 1\nreturn v0\n}",
             "function X() -> (i64) {\nblock0():\nv0: i64 = iconst 1\nv0: i64 = iconst 2\nreturn v0\n}",
             "function X() -> () {\nblock0():\njump block256()\n}",
-            "function X() -> () {\nblock0():\nv4096: i64 = iconst 1\nreturn\n}",
+            "function X() -> () {\nblock0():\nv262144: i64 = iconst 1\nreturn\n}",
             "function X() -> () {\nblock0():\nv0: i64 = unknown\nreturn\n}",
             "function X() -> () {\nblock0():\ncall Missing()\nreturn\n}",
         ],
@@ -125,4 +125,23 @@ fn reducer_preserves_failure_and_removes_ir_with_bounded_attempts() -> () {
     );
     testing::assert_err(filetest::reduce(function, 0, contains_xor));
     testing::assert_err(filetest::reduce(function, 4, |_| Result::Ok(false)));
+}
+
+#[test]
+fn reader_accepts_large_sparse_value_ids_and_many_blocks() -> () {
+    let lines = Vec::from_array(
+        ["function Large() -> (i64) {", "block0():", "v262143: i64 = iconst 17"],
+    );
+    for index in 1..301 {
+        lines.push(f"jump block{index}()");
+        lines.push(f"block{index}():");
+    }
+    lines.push("return v262143");
+    lines.push("}");
+    let function = testing::expect_ok(reader::read(lines.join("\n")), "large text function");
+    testing::assert_eq(function.block_count(), 301);
+    testing::assert(
+        testing::expect_ok(ir::interpret(function, Vec::new(), 1000), "execute")
+            == Vec::from_array([ir::Datum::I64(17)]),
+    );
 }

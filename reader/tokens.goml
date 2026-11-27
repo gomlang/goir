@@ -127,7 +127,7 @@ fn index_name(token: string, prefix: string, line: isize, limit: isize) -> Resul
 }
 
 fn value_id(cursor: Cursor) -> Result[isize, ir::Error] {
-    index_name(cursor.next()?, "v", cursor.line, 4096)
+    index_name(cursor.next()?, "v", cursor.line, ir::Limits::standard().max_values)
 }
 
 fn typed_values(cursor: Cursor, end: string) -> Result[Vec[(isize, ir::Type)], ir::Error] {

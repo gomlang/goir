@@ -217,6 +217,9 @@ fn resolve(values: Vec[Option[ir::Value]], index: isize, line: isize) -> Result[
     ir::Value,
     ir::Error,
 ] {
+    if index >= values.len() {
+        return Result::Err(syntax(line, f"undefined v{index}"))
+    }
     values[index].ok_or(syntax(line, f"undefined v{index}"))
 }
 
@@ -305,6 +308,10 @@ fn bind(
     }
     for index in 0..actual.len() {
         let (slot, ty) = definitions[index];
+        while values.len() <= slot {
+            values.push(Option::None);
+            types.push(Option::None);
+        }
         if values[slot].is_some() {
             return Result::Err(syntax(line, f"duplicate v{slot}"))
         }
@@ -318,7 +325,7 @@ fn edge(cursor: Cursor, blocks: Vec[ir::Block], values: Vec[Option[ir::Value]]) 
     ir::Edge,
     ir::Error,
 ] {
-    let target = index_name(cursor.next()?, "block", cursor.line, 256)?;
+    let target = index_name(cursor.next()?, "block", cursor.line, ir::Limits::standard().max_blocks)?;
     if target >= blocks.len() {
         return Result::Err(syntax(cursor.line, "undefined block"))
     }
@@ -392,7 +399,12 @@ pub fn read_with_references(source: string, references: Vec[ir::FuncRef]) -> Res
     }
     while position < lines.len() && lines[position].peek() != "}" {
         let cursor = lines[position];
-        let index = index_name(cursor.next()?, "block", cursor.line, 256)?;
+        let index = index_name(
+            cursor.next()?,
+            "block",
+            cursor.line,
+            ir::Limits::standard().max_blocks,
+        )?;
         if index != parsed.len() {
             return Result::Err(syntax(cursor.line, "blocks must have consecutive indices"))
         }
@@ -408,7 +420,7 @@ pub fn read_with_references(source: string, references: Vec[ir::FuncRef]) -> Res
                 break
             }
             instructions += 1;
-            if instructions > 4096 {
+            if instructions > ir::Limits::standard().max_values {
                 return Result::Err(
                     ir::error(ir::ErrorKind::LimitExceeded, "IR instruction limit exceeded"),
                 )
@@ -429,10 +441,6 @@ pub fn read_with_references(source: string, references: Vec[ir::FuncRef]) -> Res
     lines[position].end()?;
     let values = Vec::new();
     let declared_types = Vec::new();
-    for _ in 0..4096 {
-        values.push(Option::None);
-        declared_types.push(Option::None);
-    }
     let blocks = Vec::new();
     let cursors = Vec::new();
     for index in 0..parsed.len() {
@@ -486,7 +494,7 @@ pub fn read_with_references(source: string, references: Vec[ir::FuncRef]) -> Res
                             ),
                         )
                     }
-                    if values[operand].is_none() {
+                    if operand >= values.len() || values[operand].is_none() {
                         ready = false;
                     }
                 }
