@@ -4,6 +4,8 @@ impl Type {
     pub fn name(self: Type) -> string {
         match self {
             I64 => "i64",
+            I8 => "i8",
+            I16 => "i16",
             I32 => "i32",
             F64 => "f64",
             Bool => "bool",
@@ -79,6 +81,8 @@ fn edge_text(edge: Edge) -> string {
 fn operation_text(operation: Operation) -> string {
     match operation {
         Constant(Datum::I64(value)) => f"iconst {value}",
+        Constant(Datum::I8(value)) => f"i8const {value}",
+        Constant(Datum::I16(value)) => f"i16const {value}",
         Constant(Datum::I32(value)) => f"i32const {value}",
         Constant(Datum::F64(value)) => f"fconst_bits {float64_to_bits(value)}",
         Constant(Datum::Bool(value)) => f"bconst {value}",
@@ -211,6 +215,9 @@ impl FloatCC {
 impl IntConversion {
     pub fn name(self: IntConversion) -> string {
         match self {
+            SignExtendTo(ty) => "sextend_to " + ty.name(),
+            ZeroExtendTo(ty) => "uextend_to " + ty.name(),
+            TruncateTo(ty) => "ireduce_to " + ty.name(),
             SignExtend => "sextend",
             FloatToSintSat(ty) => "float_to_sint_sat " + ty.name(),
             FloatToUintSat(ty) => "float_to_uint_sat " + ty.name(),

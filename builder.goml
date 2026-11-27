@@ -162,6 +162,14 @@ impl Builder {
         self.ins(Operation::Constant(Datum::I64(value)))
     }
 
+    pub fn i8const(self: Builder, value: i8) -> Result[Value, Error] {
+        self.ins(Operation::Constant(Datum::I8(value)))
+    }
+
+    pub fn i16const(self: Builder, value: i16) -> Result[Value, Error] {
+        self.ins(Operation::Constant(Datum::I16(value)))
+    }
+
     pub fn i32const(self: Builder, value: i32) -> Result[Value, Error] {
         self.ins(Operation::Constant(Datum::I32(value)))
     }
@@ -188,6 +196,23 @@ impl Builder {
 
     pub fn bitcast(self: Builder, value: Value) -> Result[Value, Error] {
         self.convert(IntConversion::Bitcast, value)
+    }
+
+    pub fn convert_to(self: Builder, conversion: IntConversion, value: Value, target: Type) -> Result[
+        Value,
+        Error,
+    ] {
+        self.convert(
+            match conversion {
+                SignExtend => IntConversion::SignExtendTo(target),
+                ZeroExtend => IntConversion::ZeroExtendTo(target),
+                Truncate => IntConversion::TruncateTo(target),
+                _ => return Result::Err(
+                    error(ErrorKind::InvalidArgument, "expected integer width conversion"),
+                ),
+            },
+            value,
+        )
     }
 
     pub fn convert(self: Builder, conversion: IntConversion, value: Value) -> Result[Value, Error] {

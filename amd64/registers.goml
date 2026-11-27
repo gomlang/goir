@@ -94,9 +94,12 @@ fn allocated_instruction(
         ),
         BinaryStack { op, dst, slot, .. } => {
             let offset = locals + slot.index() * 8;
-            lines.push(
-                "    " + typed_binary_opcode(op, function.register_type(dst)?) + f" {offset}(SP), "
-                    + place_at(operands[1].location, base),
+            emit_binary(
+                lines,
+                op,
+                function.register_type(dst)?,
+                f"{offset}(SP)",
+                place_at(operands[1].location, base),
             );
         },
         FloatBinaryStack { op, slot, .. } => {

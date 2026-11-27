@@ -245,6 +245,8 @@ pub fn manifest(case: Case) -> string {
         lines.push(
             match value {
                 I64(value) => f"arg=i64:{value}",
+                I8(value) => f"arg=i8:{value}",
+                I16(value) => f"arg=i16:{value}",
                 I32(value) => f"arg=i32:{value}",
                 F64(value) => f"arg=f64bits:{float64_to_bits(value)}",
                 Bool(value) => f"arg=bool:{value}",

@@ -24,6 +24,8 @@ fn slots(types: Vec[Type], offset: Ref[isize]) -> Vec[Slot] {
     for ty in types {
         let size = match ty {
             I64 | F64 => 8,
+            I16 => 2,
+            I8 => 1,
             I32 => 4,
             Bool => 1,
         };
@@ -52,6 +54,8 @@ pub fn amd64_abi0_signature(signature: Signature) -> Result[Plan, Error] {
 pub fn go_type(ty: Type) -> string {
     match ty {
         I64 => "int64",
+        I8 => "int8",
+        I16 => "int16",
         I32 => "int32",
         F64 => "float64",
         Bool => "bool",

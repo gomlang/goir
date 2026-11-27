@@ -25,7 +25,7 @@ fn check_terminator(function: Function, term: Terminator) -> Result[(), Error] {
         Jump(edge) => check_edge(function, edge),
         BrTable { index, default, targets } => {
             let ty = function.value_type(index)?;
-            if ty != Type::I32 && ty != Type::I64 {
+            if ty.integer_width() == 0 {
                 return Result::Err(
                     error(ErrorKind::TypeMismatch, "br_table requires an integer index"),
                 )

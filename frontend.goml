@@ -236,7 +236,7 @@ impl Frontend {
     ] {
         self.require_open()?;
         let ty = self.engine.function.value_type(index)?;
-        if ty != Type::I32 && ty != Type::I64 {
+        if ty.integer_width() == 0 {
             return Result::Err(error(ErrorKind::TypeMismatch, "br_table requires an integer index"))
         }
         let edges = Vec::new();

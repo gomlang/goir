@@ -174,6 +174,8 @@ fn typed_rotation() -> ir::Function {
 fn typed_literal(value: ir::Datum) -> string {
     match value {
         F64(_) => "math.Float64frombits(" + value.bits().to_u64().to_string() + ")",
+        I8(integer) => "int8(" + integer.to_string() + ")",
+        I16(integer) => "int16(" + integer.to_string() + ")",
         I32(integer) => "int32(" + integer.to_string() + ")",
         I64(integer) => integer.to_string(),
         Bool(boolean) => if boolean {

@@ -59,6 +59,20 @@ pub fn parse_datum(text: string) -> Result[ir::Datum, ir::Error] {
             ),
         )
     }
+    if let Some(value) = prefix(text, "i8:") {
+        return Result::Ok(
+            ir::Datum::I8(
+                num::parse_int_bits(value, 10, 8).map_err(|_| invalid("invalid i8 argument"))?.to_i8(),
+            ),
+        )
+    }
+    if let Some(value) = prefix(text, "i16:") {
+        return Result::Ok(
+            ir::Datum::I16(
+                num::parse_int_bits(value, 10, 16).map_err(|_| invalid("invalid i16 argument"))?.to_i16(),
+            ),
+        )
+    }
     if let Some(value) = prefix(text, "i32:") {
         return Result::Ok(
             ir::Datum::I32(
@@ -92,6 +106,8 @@ pub fn parse_datum(text: string) -> Result[ir::Datum, ir::Error] {
 pub fn datum_text(value: ir::Datum) -> string {
     match value {
         I64(value) => f"i64:{value}",
+        I8(value) => f"i8:{value}",
+        I16(value) => f"i16:{value}",
         I32(value) => f"i32:{value}",
         F64(value) => f"f64bits:{float64_to_bits(value)}",
         Bool(value) => f"bool:{value}",

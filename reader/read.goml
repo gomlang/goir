@@ -101,6 +101,20 @@ fn instruction(cursor: Cursor, references: Vec[ir::FuncRef]) -> Result[ParsedIns
                 )?,
             ),
         ),
+        "i8const" => ParsedOperation::Constant(
+            ir::Datum::I8(
+                num::parse_int_bits(cursor.next()?, 10, 8).map_err(
+                    |_| syntax(cursor.line, "invalid i8 constant"),
+                )?.to_i8(),
+            ),
+        ),
+        "i16const" => ParsedOperation::Constant(
+            ir::Datum::I16(
+                num::parse_int_bits(cursor.next()?, 10, 16).map_err(
+                    |_| syntax(cursor.line, "invalid i16 constant"),
+                )?.to_i16(),
+            ),
+        ),
         "i32const" => ParsedOperation::Constant(
             ir::Datum::I32(
                 num::parse_int_bits(cursor.next()?, 10, 32).map_err(
@@ -162,14 +176,17 @@ fn instruction(cursor: Cursor, references: Vec[ir::FuncRef]) -> Result[ParsedIns
             },
             value_id(cursor)?,
         ),
-        "float_to_sint_sat" | "float_to_uint_sat" | "float_to_sint_trap" | "float_to_uint_trap" => {
+        "float_to_sint_sat" | "float_to_uint_sat" | "float_to_sint_trap" | "float_to_uint_trap" | "sextend_to" | "uextend_to" | "ireduce_to" => {
             let ty = type_name(cursor)?;
             ParsedOperation::Convert(
                 match name {
                     "float_to_sint_sat" => ir::IntConversion::FloatToSintSat(ty),
                     "float_to_uint_sat" => ir::IntConversion::FloatToUintSat(ty),
                     "float_to_sint_trap" => ir::IntConversion::FloatToSintTrap(ty),
-                    _ => ir::IntConversion::FloatToUintTrap(ty),
+                    "float_to_uint_trap" => ir::IntConversion::FloatToUintTrap(ty),
+                    "sextend_to" => ir::IntConversion::SignExtendTo(ty),
+                    "uextend_to" => ir::IntConversion::ZeroExtendTo(ty),
+                    _ => ir::IntConversion::TruncateTo(ty),
                 },
                 value_id(cursor)?,
             )

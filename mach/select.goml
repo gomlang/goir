@@ -33,6 +33,9 @@ fn match_binary(
     if op.is_checked_shift() {
         return BinarySelection::CheckedShift
     }
+    if ty == ir::Type::I8 || ty == ir::Type::I16 {
+        return BinarySelection::Registers
+    }
     let mut input = left;
     let mut constant = integer_constant(constants[right.slot]);
     if constant == Option::None && commutative(op) {

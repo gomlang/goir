@@ -86,6 +86,8 @@ fn native_stack() -> ir::Function {
 fn literal(value: ir::Datum) -> string {
     match value {
         I64(integer) => integer.to_string(),
+        I8(integer) => f"int8({integer})",
+        I16(integer) => f"int16({integer})",
         I32(integer) => f"int32({integer})",
         F64(value) => f"math.Float64frombits({float64_to_bits(value)})",
         Bool(boolean) => if boolean {

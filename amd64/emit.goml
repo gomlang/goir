@@ -344,6 +344,37 @@ pub fn emit_stack_module(name: string, module: ir::Module) -> Result[Package, ir
     emit_stack_package(name, module.functions())
 }
 
+fn small_integer(ty: ir::Type) -> bool {
+    ty == ir::Type::I8 || ty == ir::Type::I16
+}
+
+fn integer_move(ty: ir::Type, signed: bool) -> string {
+    match ty {
+        I8 => if signed {
+            "MOVBQSX"
+        } else {
+            "MOVBQZX"
+        },
+        I16 => if signed {
+            "MOVWQSX"
+        } else {
+            "MOVWQZX"
+        },
+        I32 => if signed {
+            "MOVLQSX"
+        } else {
+            "MOVL"
+        },
+        _ => "MOVQ",
+    }
+}
+
+fn normalize_small(lines: Vec[string], ty: ir::Type, register: string) -> () {
+    if small_integer(ty) {
+        lines.push("    " + integer_move(ty, true) + " " + register + ", " + register);
+    }
+}
+
 fn typed_binary_opcode(op: ir::BinaryOp, ty: ir::Type) -> string {
     if ty != ir::Type::I32 {
         return binary_opcode(op)
@@ -422,14 +453,17 @@ fn emit_conversion(
             dst,
             serial,
         ),
+        SignExtendTo(_) => integer_move(ty, true),
+        ZeroExtendTo(_) => integer_move(ty, false),
+        TruncateTo(target) => integer_move(target, target != ir::Type::I32),
         SintToFloat => if ty == ir::Type::I32 {
             "CVTSL2SD"
         } else {
             "CVTSQ2SD"
         },
         UintToFloat => {
-            if ty == ir::Type::I32 {
-                lines.push("    MOVL " + src + ", AX");
+            if ty != ir::Type::I64 {
+                lines.push("    " + integer_move(ty, false) + " " + src + ", AX");
                 lines.push("    CVTSQ2SD AX, " + dst);
             } else {
                 let label = serial.get();
@@ -512,6 +546,8 @@ fn emit_float_binary(
 fn abi_load_opcode(ty: ir::Type) -> string {
     match ty {
         I64 | F64 => "MOVQ",
+        I8 => "MOVBQSX",
+        I16 => "MOVWQSX",
         I32 => "MOVL",
         Bool => "MOVBQZX",
     }
@@ -520,6 +556,8 @@ fn abi_load_opcode(ty: ir::Type) -> string {
 fn abi_store_opcode(ty: ir::Type) -> string {
     match ty {
         I64 | F64 => "MOVQ",
+        I8 => "MOVB",
+        I16 => "MOVW",
         I32 => "MOVL",
         Bool => "MOVB",
     }
@@ -576,6 +614,10 @@ fn emit_division(lines: Vec[string], op: ir::BinaryOp, ty: ir::Type, serial: Ref
     } else {
         "Q"
     };
+    if small_integer(ty) && (op == ir::BinaryOp::DivU || op == ir::BinaryOp::RemU) {
+        lines.push("    " + integer_move(ty, false) + " AX, AX");
+        lines.push("    " + integer_move(ty, false) + " CX, CX");
+    }
     if op == ir::BinaryOp::DivS || op == ir::BinaryOp::RemS {
         lines.push("    CMP" + width + " CX, $-1");
         lines.push(f"    JNE divide_normal{label}");
@@ -595,6 +637,15 @@ fn emit_division(lines: Vec[string], op: ir::BinaryOp, ty: ir::Type, serial: Ref
     }
     lines.push("    " + typed_binary_opcode(op, ty) + " CX");
     lines.push(f"divide_done{label}:");
+    normalize_small(
+        lines,
+        ty,
+        if op == ir::BinaryOp::RemS || op == ir::BinaryOp::RemU {
+            "DX"
+        } else {
+            "AX"
+        },
+    );
 }
 
 fn emit_checked_shift(
@@ -607,11 +658,7 @@ fn emit_checked_shift(
 ) -> () {
     let label = serial.get();
     serial.set(label + 1);
-    let width = if ty == ir::Type::I32 {
-        32
-    } else {
-        64
-    };
+    let width = ty.integer_width();
     let suffix = if ty == ir::Type::I32 {
         "L"
     } else {
@@ -628,14 +675,28 @@ fn emit_checked_shift(
     }
     lines.push(f"    JMP shift_done{label}");
     lines.push(f"shift_normal{label}:");
+    if small_integer(ty) && op == ir::BinaryOp::ShrUChecked {
+        lines.push("    " + integer_move(ty, false) + " " + destination + ", " + destination);
+    }
     lines.push("    " + typed_binary_opcode(op, ty) + " CX, " + destination);
     lines.push(f"    JMP shift_done{label}");
     lines.push(f"shift_panic{label}:");
     lines.push("    CALL ·goirPanicNegativeShift_" + name + "(SB)");
     lines.push(f"shift_done{label}:");
+    normalize_small(lines, ty, destination);
 }
 
 fn emit_unary(lines: Vec[string], op: ir::UnaryOp, ty: ir::Type, serial: Ref[isize]) -> () {
+    if small_integer(ty) {
+        if op == ir::UnaryOp::Bswap {
+            if ty == ir::Type::I16 {
+                lines.push("    ROLW $8, AX");
+            }
+            normalize_small(lines, ty, "AX");
+            return
+        }
+        lines.push("    " + integer_move(ty, false) + " AX, AX");
+    }
     if ty == ir::Type::I32 {
         lines.push("    MOVL AX, AX");
     }
@@ -676,11 +737,7 @@ fn emit_unary(lines: Vec[string], op: ir::UnaryOp, ty: ir::Type, serial: Ref[isi
     } else {
         let label = serial.get();
         serial.set(label + 1);
-        let width = if ty == ir::Type::I32 {
-            32
-        } else {
-            64
-        };
+        let width = ty.integer_width();
         lines.push("    MOVQ AX, CX");
         lines.push(f"    MOVQ ${width}, AX");
         lines.push("    TESTQ CX, CX");
@@ -702,8 +759,37 @@ fn emit_binary(
     source: string,
     destination: string,
 ) -> () {
+    if small_integer(ty) {
+        match op {
+            Rotl | Rotr => {
+                let mnemonic = if op == ir::BinaryOp::Rotl {
+                    "ROL"
+                } else {
+                    "ROR"
+                };
+                let suffix = if ty == ir::Type::I8 {
+                    "B"
+                } else {
+                    "W"
+                };
+                lines.push("    " + mnemonic + suffix + " " + source + ", " + destination);
+                normalize_small(lines, ty, destination);
+                return
+            },
+            Shl | ShrS | ShrU => {
+                lines.push("    ANDQ $" + (ty.integer_width() - 1).to_string() + ", CX");
+                if op == ir::BinaryOp::ShrU {
+                    lines.push(
+                        "    " + integer_move(ty, false) + " " + destination + ", " + destination,
+                    );
+                }
+            },
+            _ => (),
+        }
+    }
     if op.is_minmax() {
         lines.push("    " + compare_width(ty) + " " + destination + ", " + source);
     }
     lines.push("    " + typed_binary_opcode(op, ty) + " " + source + ", " + destination);
+    normalize_small(lines, ty, destination);
 }

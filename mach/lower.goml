@@ -28,6 +28,8 @@ fn lower_edge(owner: Ref[()], edge: ir::Edge, blocks: Vec[ir::BlockData], source
 fn integer_constant(operation: Option[ir::Operation]) -> Option[i64] {
     match operation {
         Some(ir::Operation::Constant(ir::Datum::I64(value))) => Option::Some(value),
+        Some(ir::Operation::Constant(ir::Datum::I8(value))) => Option::Some(value.to_i64()),
+        Some(ir::Operation::Constant(ir::Datum::I16(value))) => Option::Some(value.to_i64()),
         Some(ir::Operation::Constant(ir::Datum::I32(value))) => Option::Some(value.to_i64()),
         _ => Option::None,
     }
