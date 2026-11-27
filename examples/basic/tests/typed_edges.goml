@@ -57,6 +57,48 @@ fn typed_narrow_immediates() -> ir::Function {
     testing::expect_ok(builder.finish(), "narrow immediates")
 }
 
+fn saturating_float_cases() -> TypedCases {
+    let outputs = Vec::from_array([ir::Type::I32, ir::Type::I32, ir::Type::I64, ir::Type::I64]);
+    let b = testing::expect_ok(
+        ir::Builder::new("Saturate", Vec::from_array([ir::Type::F64]), outputs),
+        "builder",
+    );
+    let x = testing::expect_ok(b.parameters(b.entry()), "parameter")[0];
+    let values = Vec::new();
+    for ty in Vec::from_array([ir::Type::I32, ir::Type::I64]) {
+        for op in Vec::from_array(
+            [ir::IntConversion::FloatToSintSat(ty), ir::IntConversion::FloatToUintSat(ty)],
+        ) {
+            values.push(testing::expect_ok(b.convert(op, x), "convert"));
+        }
+    }
+    testing::assert_ok(b.ret(values));
+    let cases = Vec::new();
+    for value in Vec::from_array(
+        [
+            float64_from_bits(0x7ff0000000000001),
+            float64_from_bits(0xfff0000000000000),
+            float64_from_bits(0x7ff0000000000000),
+            -2147483649.0,
+            -2147483648.9,
+            -1.0,
+            -0.9,
+            0.0,
+            1.99,
+            2147483648.0,
+            4294967295.0,
+            4294967296.0,
+            -9223372036854775808.0,
+            9223372036854775808.0,
+            18446744073709549568.0,
+            18446744073709551616.0,
+        ],
+    ) {
+        cases.push(Vec::from_array([ir::Datum::F64(value)]));
+    }
+    TypedCases { function: testing::expect_ok(b.finish(), "finish"), cases }
+}
+
 fn integer_to_float() -> ir::Function {
     let outputs = Vec::from_array([ir::Type::F64, ir::Type::F64, ir::Type::F64, ir::Type::F64]);
     let builder = testing::expect_ok(
@@ -167,6 +209,7 @@ fn typed_edge_corpus() -> Vec[TypedCases] {
         [
             TypedCases { function: typed_narrow_immediates(), cases },
             TypedCases { function: integer_to_float(), cases },
+            saturating_float_cases(),
             TypedCases { function: typed_stack_loop(), cases: memory },
         ],
     )

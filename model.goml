@@ -89,6 +89,10 @@ pub enum IntConversion {
     Bitcast,
     SintToFloat,
     UintToFloat,
+    FloatToSintSat(Type),
+    FloatToUintSat(Type),
+    FloatToSintTrap(Type),
+    FloatToUintTrap(Type),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -538,6 +542,15 @@ fn operation_types(function: Function, operation: Operation) -> Result[Vec[Type]
                     require_integer_pair(function, value, value)?,
                     Type::F64,
                 ),
+                FloatToSintSat(ty) | FloatToUintSat(ty) | FloatToSintTrap(ty) | FloatToUintTrap(ty) => {
+                    if ty != Type::I32 && ty != Type::I64 {
+                        return Result::Err(
+                            error(ErrorKind::TypeMismatch, "expected integer conversion target"),
+                        )
+                    } else {
+                        (Type::F64, ty)
+                    }
+                },
                 Bitcast => match function.value_type(value)? {
                     I64 => (Type::I64, Type::F64),
                     F64 => (Type::F64, Type::I64),
@@ -592,6 +605,12 @@ impl Operation {
             }
         }
         match self {
+            Convert(IntConversion::FloatToSintTrap(_), _) | Convert(IntConversion::FloatToUintTrap(_), _) => Effects {
+                reads_memory: false,
+                writes_memory: false,
+                may_trap: true,
+                call: false,
+            },
             StackLoad(_) => Effects {
                 reads_memory: true,
                 writes_memory: false,

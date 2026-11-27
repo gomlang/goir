@@ -1,0 +1,52 @@
+package tests;
+
+use ecosystem::goir as ir;
+use ecosystem::goir::opt;
+use ecosystem::goir::reader;
+use std::testing;
+
+#[test]
+fn trapping_float_conversions_remain_observable_after_dce() -> () {
+    for (op, value, valid) in Vec::from_array(
+        [
+            (ir::IntConversion::FloatToSintTrap(ir::Type::I32), -2147483648.9, true),
+            (ir::IntConversion::FloatToSintTrap(ir::Type::I32), -2147483649.0, false),
+            (ir::IntConversion::FloatToUintTrap(ir::Type::I64), -0.75, true),
+            (ir::IntConversion::FloatToUintTrap(ir::Type::I32), 4294967296.0, false),
+            (ir::IntConversion::FloatToSintTrap(ir::Type::I64), 9223372036854775808.0, false),
+            (
+                ir::IntConversion::FloatToUintTrap(ir::Type::I64),
+                float64_from_bits(0x7ff8000000000042),
+                false,
+            ),
+        ],
+    ) {
+        let b = testing::expect_ok(
+            ir::Builder::new("TestConvert", Vec::new(), Vec::new()),
+            "builder",
+        );
+        let _ = testing::expect_ok(
+            b.convert(op, testing::expect_ok(b.fconst(value), "constant")),
+            "convert",
+        );
+        testing::assert_ok(b.ret(Vec::new()));
+        let text = testing::expect_ok(
+            ir::display(testing::expect_ok(b.finish(), "function")),
+            "display",
+        );
+        let function = testing::expect_ok(reader::read(text), "reader");
+        for variant in Vec::from_array(
+            [function, testing::expect_ok(opt::simplify(function), "opt")],
+        ) {
+            let result = ir::interpret(variant, Vec::new(), 100);
+            if valid {
+                testing::assert_ok(result);
+            } else {
+                testing::assert_eq(
+                    testing::expect_err(result, "out of range").kind,
+                    ir::ErrorKind::ArithmeticTrap,
+                );
+            }
+        }
+    }
+}

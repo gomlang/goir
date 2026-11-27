@@ -290,6 +290,20 @@ impl Instruction {
 
     pub fn clobbers(self: Instruction) -> Vec[Clobber] {
         match self {
+            Convert { op: ir::IntConversion::FloatToSintSat(_), .. } | Convert {
+                op: ir::IntConversion::FloatToUintSat(_),
+                ..,
+            } | Convert { op: ir::IntConversion::FloatToSintTrap(_), .. } | Convert {
+                op: ir::IntConversion::FloatToUintTrap(_),
+                ..,
+            } => Vec::from_array(
+                [
+                    Clobber::Flags,
+                    Clobber::Fixed(FixedReg::CX),
+                    Clobber::Fixed(FixedReg::X0),
+                    Clobber::Fixed(FixedReg::X1),
+                ],
+            ),
             Convert { op: ir::IntConversion::UintToFloat, .. } => Vec::from_array(
                 [Clobber::Flags, Clobber::Fixed(FixedReg::AX), Clobber::Fixed(FixedReg::CX)],
             ),

@@ -386,6 +386,42 @@ fn emit_conversion(
     serial: Ref[isize],
 ) -> () {
     let opcode = match op {
+        FloatToSintSat(target) => return float_to_integer(
+            lines,
+            target,
+            true,
+            false,
+            src,
+            dst,
+            serial,
+        ),
+        FloatToUintSat(target) => return float_to_integer(
+            lines,
+            target,
+            false,
+            false,
+            src,
+            dst,
+            serial,
+        ),
+        FloatToSintTrap(target) => return float_to_integer(
+            lines,
+            target,
+            true,
+            true,
+            src,
+            dst,
+            serial,
+        ),
+        FloatToUintTrap(target) => return float_to_integer(
+            lines,
+            target,
+            false,
+            true,
+            src,
+            dst,
+            serial,
+        ),
         SintToFloat => if ty == ir::Type::I32 {
             "CVTSL2SD"
         } else {

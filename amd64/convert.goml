@@ -1,0 +1,104 @@
+package amd64;
+
+use ecosystem::goir as ir;
+
+fn float_limit(lines: Vec[string], value: f64) -> () {
+    let bits = float64_to_bits(value).to_i64();
+    lines.push(f"    MOVQ ${bits}, CX");
+    lines.push("    MOVQ CX, X1");
+}
+
+fn float_to_integer(
+    lines: Vec[string],
+    ty: ir::Type,
+    signed: bool,
+    trapping: bool,
+    src: string,
+    dst: string,
+    serial: Ref[isize],
+) -> () {
+    let label = serial.get();
+    serial.set(label + 1);
+    let wide = ty == ir::Type::I64;
+    let upper = if signed {
+        if wide {
+            9223372036854775808.0
+        } else {
+            2147483648.0
+        }
+    } else if wide {
+        18446744073709551616.0
+    } else {
+        4294967296.0
+    };
+    lines.push("    MOVQ " + src + ", X0");
+    float_limit(lines, upper);
+    lines.push("    UCOMISD X1, X0");
+    lines.push(f"    JPS cvt_nan{label}");
+    lines.push(f"    JCC cvt_high{label}");
+    if signed && wide {
+        float_limit(lines, -9223372036854775808.0);
+        lines.push("    UCOMISD X1, X0");
+        lines.push(f"    JCS cvt_low{label}");
+    } else {
+        float_limit(
+            lines,
+            if signed {
+                -2147483649.0
+            } else {
+                -1.0
+            },
+        );
+        lines.push("    UCOMISD X1, X0");
+        lines.push(f"    JLS cvt_low{label}");
+    }
+    if !signed && wide {
+        float_limit(lines, 9223372036854775808.0);
+        lines.push("    UCOMISD X1, X0");
+        lines.push(f"    JCS cvt_small{label}");
+        lines.push("    SUBSD X1, X0");
+        lines.push("    CVTTSD2SQ X0, " + dst);
+        lines.push("    BTSQ $63, " + dst);
+        lines.push(f"    JMP cvt_done{label}");
+        lines.push(f"cvt_small{label}:");
+    }
+    lines.push("    CVTTSD2SQ X0, " + dst);
+    lines.push(f"    JMP cvt_done{label}");
+    lines.push(f"cvt_high{label}:");
+    if !trapping {
+        let max: i64 = if signed {
+            if wide {
+                9223372036854775807
+            } else {
+                2147483647
+            }
+        } else if wide {
+            -1
+        } else {
+            4294967295
+        };
+        lines.push(f"    MOVQ ${max}, " + dst);
+        lines.push(f"    JMP cvt_done{label}");
+    }
+    lines.push(f"cvt_low{label}:");
+    if !trapping {
+        let min: i64 = if !signed {
+            0
+        } else if wide {
+            -9223372036854775808
+        } else {
+            -2147483648
+        };
+        lines.push(f"    MOVQ ${min}, " + dst);
+        lines.push(f"    JMP cvt_done{label}");
+    }
+    lines.push(f"cvt_nan{label}:");
+    lines.push(
+        if trapping {
+            "    UD2"
+        } else {
+            "    MOVQ $0, " + dst
+        },
+    );
+    lines.push(f"cvt_done{label}:");
+}

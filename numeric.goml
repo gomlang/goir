@@ -221,6 +221,68 @@ fn signed_float(number: i64) -> f64 {
     }
 }
 
+fn float_integer(value: f64, ty: Type, signed: bool, trapping: bool) -> Result[Datum, Error] {
+    if ty != Type::I32 && ty != Type::I64 {
+        return Result::Err(error(ErrorKind::TypeMismatch, "expected integer conversion target"))
+    }
+    let bits = float64_to_bits(value);
+    let negative = bits >> 63 != 0;
+    let exponent = ((bits >> 52) & 2047).to_isize() - 1023;
+    let width = if ty == Type::I32 {
+        32
+    } else {
+        64
+    };
+    let mask: u64 = if width == 32 {
+        0xffffffff
+    } else {
+        0xffffffffffffffff
+    };
+    let max = if signed {
+        mask >> 1
+    } else {
+        mask
+    };
+    let hidden: u64 = 1 << 52;
+    let significand = (bits & (hidden - 1)) | hidden;
+    let magnitude = if exponent < 0 || exponent >= 64 {
+        0
+    } else if exponent < 52 {
+        significand >> (52 - exponent)
+    } else {
+        significand << (exponent - 52)
+    };
+    let min_magnitude = if signed {
+        max + 1
+    } else {
+        0
+    };
+    let limit = if negative {
+        min_magnitude
+    } else {
+        max
+    };
+    let out = if exponent >= 64 || magnitude > limit {
+        if trapping {
+            return Result::Err(
+                error(ErrorKind::ArithmeticTrap, "invalid float to integer conversion"),
+            )
+        }
+        if value != value {
+            0
+        } else if negative {
+            ~min_magnitude + 1
+        } else {
+            max
+        }
+    } else if negative {
+        ~magnitude + 1
+    } else {
+        magnitude
+    };
+    Result::Ok(datum_from_bits(ty, out.to_i64()))
+}
+
 pub fn evaluate_conversion(conversion: IntConversion, value: Datum) -> Result[Datum, Error] {
     Result::Ok(
         match (conversion, value) {
@@ -229,6 +291,30 @@ pub fn evaluate_conversion(conversion: IntConversion, value: Datum) -> Result[Da
             (SignExtend, Datum::I32(number)) => Datum::I64(number.to_i64()),
             (ZeroExtend, Datum::I32(number)) => Datum::I64(number.to_u32().to_i64()),
             (Truncate, Datum::I64(number)) => Datum::I32(number.to_i32()),
+            (FloatToSintSat(ty), Datum::F64(number)) => return float_integer(
+                number,
+                ty,
+                true,
+                false,
+            ),
+            (FloatToUintSat(ty), Datum::F64(number)) => return float_integer(
+                number,
+                ty,
+                false,
+                false,
+            ),
+            (FloatToSintTrap(ty), Datum::F64(number)) => return float_integer(
+                number,
+                ty,
+                true,
+                true,
+            ),
+            (FloatToUintTrap(ty), Datum::F64(number)) => return float_integer(
+                number,
+                ty,
+                false,
+                true,
+            ),
             (SintToFloat, Datum::I32(number)) => Datum::F64(signed_float(number.to_i64())),
             (SintToFloat, Datum::I64(number)) => Datum::F64(signed_float(number)),
             (UintToFloat, Datum::I32(number)) => Datum::F64(

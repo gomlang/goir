@@ -212,6 +212,10 @@ impl IntConversion {
     pub fn name(self: IntConversion) -> string {
         match self {
             SignExtend => "sextend",
+            FloatToSintSat(ty) => "float_to_sint_sat " + ty.name(),
+            FloatToUintSat(ty) => "float_to_uint_sat " + ty.name(),
+            FloatToSintTrap(ty) => "float_to_sint_trap " + ty.name(),
+            FloatToUintTrap(ty) => "float_to_uint_trap " + ty.name(),
             SintToFloat => "sint_to_float",
             UintToFloat => "uint_to_float",
             Bitcast => "bitcast",
