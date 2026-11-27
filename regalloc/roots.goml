@@ -22,53 +22,130 @@ fn managed_call(instruction: mach::Instruction) -> bool {
 fn slot_liveness(
     allocation: Allocation,
     block: mach::Block,
-    incoming: Vec[Vec[bool]],
+    incoming: Vec[HashMap[isize, bool]],
     budget: Ref[isize],
     points: Option[Vec[Vec[isize]]],
-) -> Result[Vec[bool], ir::Error] {
-    let function = allocation.function().source();
-    let count = incoming[block.index].len();
-    let live = Vec::new();
-    for _ in 0..count {
-        live.push(false);
-    }
+) -> Result[HashMap[isize, bool], ir::Error] {
+    let live = HashMap::new();
     for edge in block.terminator.successors() {
-        for i in 0..count {
+        for (slot, _) in incoming[edge.target].entries() {
             spend(budget)?;
-            if incoming[edge.target][i] {
-                live[i] = true;
-            }
+            live.insert(slot, true);
         }
     }
     let mut i = block.instructions.len();
     while i > 0 {
         i -= 1;
         spend(budget)?;
-        let instruction = block.instructions[i];
-        if managed_call(instruction) {
+        let op = block.instructions[i];
+        if managed_call(op) {
             if let Some(out) = points {
-                for j in 0..count {
+                for (slot, _) in live.entries() {
                     spend(budget)?;
-                    if live[j] {
-                        out[i].push(allocation.stack_slots() + j);
-                    }
+                    out[i].push(allocation.stack_slots() + slot);
                 }
             }
         }
-        match instruction {
+        match op {
             StackLoad { slot, .. } | StackStore { slot, .. } => {
-                let desc = function.stack_descriptor(slot)?;
-                if desc.kind.is_managed() {
-                    live[desc.offset / 8] = match instruction {
-                        StackLoad { .. } => true,
-                        _ => false,
-                    };
+                let d = allocation.function().source().stack_descriptor(slot)?;
+                if d.kind.is_managed() {
+                    let word = d.offset / 8;
+                    match op {
+                        StackLoad { .. } => {
+                            live.insert(word, true);
+                        },
+                        _ => live.remove(word),
+                    }
                 }
             },
             _ => (),
         }
     }
     Ok(live)
+}
+
+fn managed_slot_inputs(allocation: Allocation, blocks: Vec[mach::Block], budget: Ref[isize]) -> Result[
+    Vec[HashMap[isize, bool]],
+    ir::Error,
+] {
+    let incoming = Vec::new();
+    let preds = Vec::new();
+    let pending = Vec::new();
+    let queued = Vec::new();
+    for b in blocks {
+        incoming.push(HashMap::new());
+        preds.push(Vec::new());
+        pending.push(b.index);
+        queued.push(true);
+    }
+    for b in blocks {
+        for edge in b.terminator.successors() {
+            preds[edge.target].push(b.index);
+        }
+    }
+    while !pending.is_empty() {
+        let i = pending.remove(pending.len() - 1);
+        queued[i] = false;
+        let next = slot_liveness(allocation, blocks[i], incoming, budget, None)?;
+        // The backward live-in sets only grow. Equal cardinality implies equality.
+        if next.len() > incoming[i].len() {
+            incoming[i] = next;
+            for parent in preds[i] {
+                if !queued[parent] {
+                    queued[parent] = true;
+                    pending.push(parent);
+                }
+            }
+        }
+    }
+    Ok(incoming)
+}
+
+fn register_safepoints(
+    allocation: Allocation,
+    block: mach::Block,
+    position: isize,
+    constants: Vec[Option[i64]],
+    budget: Ref[isize],
+) -> Result[Vec[Vec[mach::Reg]], ir::Error] {
+    let rows = Vec::new();
+    let calls = Vec::new();
+    for i in 0..block.instructions.len() {
+        rows.push(Vec::new());
+        match block.instructions[i] {
+            CheckedShift { .. } | Binary { .. } => (),
+            op => if managed_call(op) {
+                calls.push(i);
+            },
+        }
+    }
+    if calls.is_empty() {
+        return Ok(rows)
+    }
+    for interval in allocation.live.local_ranges[block.index] {
+        spend(budget)?;
+        if !allocation.function().register_type(interval.reg)?.is_managed()
+            || constants[interval.reg.index()] == Option::Some(0) {
+            continue
+        }
+        let mut lo = 0;
+        let mut hi = calls.len();
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if position + 2 * calls[mid] < interval.start {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        while lo < calls.len() && position + 2 * calls[lo] < interval.end {
+            spend(budget)?;
+            rows[calls[lo]].push(interval.reg);
+            lo += 1;
+        }
+    }
+    Ok(rows)
 }
 
 fn collect_roots(
@@ -79,86 +156,62 @@ fn collect_roots(
     output: Vec[SafepointRoots],
 ) -> Result[(), ir::Error] {
     let blocks = allocation.function().blocks();
-    let words = (allocation.function().source().local_bytes() + 7) / 8;
-    if words * blocks.len() > 1048576 {
-        return Err(checker_error("managed local liveness matrix too large"))
-    }
-    let slot_incoming = Vec::new();
-    for _ in blocks {
-        let row = Vec::new();
-        for _ in 0..words {
-            row.push(false);
+    let function = allocation.function().source();
+    let mut has_slots = false;
+    for slot in function.stack_slots() {
+        if function.stack_descriptor(slot)?.kind.is_managed() {
+            has_slots = true;
+            break
         }
-        slot_incoming.push(row);
     }
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for rev in 0..blocks.len() {
-            let i = blocks.len() - rev - 1;
-            let next = slot_liveness(allocation, blocks[i], slot_incoming, budget, Option::None)?;
-            if next != slot_incoming[i] {
-                slot_incoming[i] = next;
-                changed = true;
-            }
-        }
+    let slots = if has_slots {
+        managed_slot_inputs(allocation, blocks, budget)?
+    } else {
+        Vec::new()
+    };
+    let seen = Vec::new();
+    for _ in 0..allocation.stack_slots() {
+        seen.push(-1);
     }
     let mut position = 0;
     for block in blocks {
+        position += 1;
+        let live = register_safepoints(allocation, block, position, constants, budget)?;
         let rows = Vec::new();
         for _ in block.instructions {
             rows.push(Vec::new());
         }
-        let _ = slot_liveness(allocation, block, slot_incoming, budget, Option::Some(rows))?;
-        let state = checker_copy_state(
-            incoming[block.index].ok_or(checker_error("missing entry state"))?,
-            budget,
-        )?;
-        position += 1;
+        if has_slots {
+            let _ = slot_liveness(allocation, block, slots, budget, Some(rows))?;
+        }
+        let state = incoming[block.index].ok_or(checker_error("missing entry state"))?;
         for i in 0..block.instructions.len() {
             let plan = allocation.plan[block.index].instructions[i];
+            checker_edits(allocation, state, plan.before, constants, budget)?;
             if managed_call(plan.instruction) {
-                let snapshot = checker_copy_state(state, budget)?;
-                checker_edits(allocation, snapshot, plan.before, constants, budget)?;
                 let roots = rows[i];
-                let unwind_only = match plan.instruction {
-                    CheckedShift { .. } | Binary { .. } => true,
-                    _ => false,
-                };
-                if !unwind_only {
-                    for interval in allocation.live.local_ranges[block.index] {
+                for reg in live[i] {
+                    let mut found = false;
+                    for lane in checker_lanes(state, reg) {
                         spend(budget)?;
-                        if interval.start > position || interval.end <= position
-                            || !allocation.function().register_type(interval.reg)?.is_managed()
-                            || constants[interval.reg.index()] == Option::Some(0) {
-                            continue
-                        }
-                        let mut found = false;
-                        for slot in 0..allocation.stack_slots() {
-                            let lane = allocation.register_count() + slot;
-                            if checker_contains(
-                                checker_cell(snapshot, lane),
-                                interval.reg.index(),
-                                budget,
-                            )? {
-                                found = true;
-                                if !roots.contains(slot) {
-                                    roots.push(slot);
-                                }
+                        let slot = lane - allocation.register_count();
+                        if slot >= 0 && slot < allocation.stack_slots() {
+                            found = true;
+                            if seen[slot] != position {
+                                seen[slot] = position;
+                                roots.push(slot);
                             }
                         }
-                        if !found {
-                            return Err(
-                                checker_error(
-                                    "live managed reference has no proven stack home at call",
-                                ),
-                            )
-                        }
+                    }
+                    if !found {
+                        return Err(
+                            checker_error("live managed reference has no proven stack home at call"),
+                        )
                     }
                 }
                 output.push(SafepointRoots { block: block.index, instruction: i, words: roots });
             }
-            checker_instruction(allocation, state, plan, constants, budget)?;
+            checker_instruction_body(allocation, state, plan, constants, budget)?;
             position += 2;
         }
         position += 1;
@@ -168,6 +221,6 @@ fn collect_roots(
 
 pub fn safepoint_roots(allocation: Allocation) -> Result[Vec[SafepointRoots], ir::Error] {
     let output = Vec::new();
-    check_plan(allocation, Ref::new(10000000), Option::Some(output))?;
+    check_plan(allocation, Ref::new(allocation.replay_budget()), Some(output))?;
     Ok(output)
 }

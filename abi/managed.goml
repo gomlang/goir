@@ -36,6 +36,10 @@ pub fn allocated_maps(
         }
         maps.points.push(row);
     }
+    let rows = HashMap::new();
+    if entry.is_empty() {
+        rows.insert("", 0);
+    }
     for point in regalloc::safepoint_roots(allocation)? {
         let offsets = Vec::new();
         for word in point.words {
@@ -45,8 +49,21 @@ pub fn allocated_maps(
                 offsets.push(locals / 8 + word - allocation.stack_slots());
             }
         }
-        let index = maps.locals.add(offsets)?;
-        let _ = maps.args.add(Vec::new())?;
+        offsets.sort_by(|a, b| a - b);
+        let key_parts = Vec::new();
+        for offset in offsets {
+            key_parts.push(offset.to_string());
+        }
+        let key = key_parts.join(",");
+        let index = match rows.get(key) {
+            Some(index) => index,
+            None => {
+                let index = maps.locals.add(offsets)?;
+                let _ = maps.args.add(Vec::new())?;
+                rows.insert(key, index);
+                index
+            },
+        };
         maps.points[point.block][point.instruction] = index;
     }
     Ok(maps)
