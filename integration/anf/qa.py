@@ -170,6 +170,15 @@ def run_package(project, compiler, stage, package, link, inputs, expected, args)
         exe = bindir / "runner"
         checked(["go", "build", "-o", exe, "."], directory, env=dict(os.environ, GOWORK="off"))
         (directory / "lib").symlink_to(compiler.parents[1] / "lib", target_is_directory=True)
+        environment = dict(os.environ, TZ="UTC", GOML_TEST_SEED=str(args.seed), GOML_TEST_SHARD="")
+        if "GOML_TEST_GOML" not in environment:
+            tool = shutil.which("goml")
+            if not tool:
+                raise ValueError("cannot locate goml for compiler subprocess tests")
+            environment["GOML_TEST_GOML"] = tool
+        environment.setdefault("GOML_TEST_GOMLC", str(compiler))
+        environment.setdefault("GOML_TEST_COMPILER_WORLD",
+                               str(compiler.parents[1] / "lib/compiler/compiler-world-v2.gaf"))
         passed = 0
         failed = []
         ignored = 0
@@ -179,8 +188,7 @@ def run_package(project, compiler, stage, package, link, inputs, expected, args)
                 continue
             print("run", test["id"], flush=True)
             try:
-                checked([exe, test["id"]], project, timeout=args.timeout,
-                        env=dict(os.environ, TZ="UTC", GOML_TEST_SEED=str(args.seed), GOML_TEST_SHARD=""))
+                checked([exe, test["id"]], project, timeout=args.timeout, env=environment)
                 passed += 1
             except (subprocess.SubprocessError, OSError) as error:
                 failed.append(test["id"])
