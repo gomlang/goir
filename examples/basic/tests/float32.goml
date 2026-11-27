@@ -119,3 +119,57 @@ fn float32_corpus() -> TypedCases {
     }
     TypedCases { function: testing::expect_ok(b.finish(), "single"), cases: inputs }
 }
+
+fn narrow_float_cases() -> TypedCases {
+    let b = testing::expect_ok(
+        ir::Builder::new(
+            "NarrowFloats",
+            Vec::from_array([ir::Type::F32, ir::Type::I8, ir::Type::I16]),
+            Vec::from_array(
+                [
+                    ir::Type::F32,
+                    ir::Type::F32,
+                    ir::Type::F32,
+                    ir::Type::F32,
+                    ir::Type::I8,
+                    ir::Type::I8,
+                    ir::Type::I16,
+                    ir::Type::I16,
+                ],
+            ),
+        ),
+        "narrow builder",
+    );
+    let p = testing::expect_ok(b.parameters(b.entry()), "inputs");
+    let out = Vec::new();
+    for idx in 1..3 {
+        for op in Vec::from_array(
+            [ir::IntConversion::SintToFloat32, ir::IntConversion::UintToFloat32],
+        ) {
+            out.push(testing::expect_ok(b.convert(op, p[idx]), "int to single"));
+        }
+    }
+    for ty in Vec::from_array([ir::Type::I8, ir::Type::I16]) {
+        for op in Vec::from_array(
+            [ir::IntConversion::FloatToSintSat(ty), ir::IntConversion::FloatToUintSat(ty)],
+        ) {
+            out.push(testing::expect_ok(b.convert(op, p[0]), "single to int"));
+        }
+    }
+    testing::assert_ok(b.ret(out));
+    let cases = Vec::new();
+    for x in Vec::from_array([-32769.0, -128.75, -1.0, 0.0, 127.75, 255.75, 32767.75, 65536.0]) {
+        for v in Vec::from_array([-32768, -128, -1, 0, 127, 255, 32767]) {
+            cases.push(
+                Vec::from_array(
+                    [
+                        ir::Datum::F32(x.to_f32()),
+                        ir::Datum::I8(v.to_i8()),
+                        ir::Datum::I16(v.to_i16()),
+                    ],
+                ),
+            );
+        }
+    }
+    TypedCases { function: testing::expect_ok(b.finish(), "narrow conversions"), cases }
+}

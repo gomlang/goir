@@ -257,6 +257,7 @@ fn typed_corpus() -> Vec[TypedCases] {
     corpus.push(TypedCases { function: typed_rotation(), cases });
     corpus.push(float_unary_corpus());
     corpus.push(float32_corpus());
+    corpus.push(narrow_float_cases());
     corpus.extend(typed_edge_corpus());
     corpus.extend(memory_optimizer_corpus());
     corpus
@@ -379,6 +380,14 @@ fn native_i32_f64_stack_slots_and_float_edges_match_interpreter() -> () {
             if item.function.name() == "IntegerToFloat" {
                 lines.push(
                     "if r0 != float64(tc.p0) || r1 != float64(uint32(tc.p0)) || r2 != float64(tc.p1) || r3 != float64(uint64(tc.p1)) { t.Fatal(index, r0, r1, r2, r3) }",
+                );
+            }
+            if item.function.name() == "NarrowFloats" {
+                lines.push(
+                    "if r0 != float32(tc.p1) || r1 != float32(uint8(tc.p1)) || r2 != float32(tc.p2) || r3 != float32(uint16(tc.p2)) { t.Fatal(index,r0,r1,r2,r3) }",
+                );
+                lines.push(
+                    "x := math.Trunc(float64(tc.p0)); if r4 != int8(max(-128,min(127,x))) || uint8(r5) != uint8(max(0,min(255,x))) || r6 != int16(max(-32768,min(32767,x))) || uint16(r7) != uint16(max(0,min(65535,x))) { t.Fatal(index,r4,r5,r6,r7) }",
                 );
             }
             if item.function.name() == "SinglePrecision" {
