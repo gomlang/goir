@@ -1,0 +1,58 @@
+package regalloc;
+
+use ecosystem::goir as ir;
+use module::mach;
+use std::testing;
+
+#[test]
+fn managed_private_slot_is_root_only_on_paths_that_read_its_old_value() -> () {
+    let builder = testing::expect_ok(
+        ir::Builder::new(
+            "ConditionalRoots",
+            Vec::from_array([ir::Type::GcRef, ir::Type::Bool]),
+            Vec::from_array([ir::Type::GcRef]),
+        ),
+        "builder",
+    );
+    let params = testing::expect_ok(builder.parameters(builder.entry()), "inputs");
+    let keep = testing::expect_ok(builder.append_block(Vec::new()), "keep");
+    let replace = testing::expect_ok(builder.append_block(Vec::new()), "replace");
+    let slot = testing::expect_ok(builder.stack_slot(ir::Type::GcRef), "managed local");
+    testing::assert_ok(builder.stack_store(slot, params[0]));
+    testing::assert_ok(builder.safepoint());
+    testing::assert_ok(
+        builder.branch(
+            params[1],
+            ir::Edge { target: keep, arguments: Vec::new() },
+            ir::Edge { target: replace, arguments: Vec::new() },
+        ),
+    );
+    testing::assert_ok(builder.switch_to(keep));
+    testing::assert_ok(builder.safepoint());
+    testing::assert_ok(
+        builder.ret(Vec::from_array([testing::expect_ok(builder.stack_load(slot), "kept value")])),
+    );
+    testing::assert_ok(builder.switch_to(replace));
+    testing::assert_ok(builder.safepoint());
+    testing::assert_ok(
+        builder.stack_store(
+            slot,
+            testing::expect_ok(builder.ins(ir::Operation::Constant(ir::Datum::GcRef(0))), "null"),
+        ),
+    );
+    testing::assert_ok(
+        builder.ret(Vec::from_array([testing::expect_ok(builder.stack_load(slot), "new value")])),
+    );
+    let function = testing::expect_ok(builder.finish(), "function");
+    let allocation = testing::expect_ok(
+        allocate(testing::expect_ok(mach::lower(function), "machine")),
+        "allocation",
+    );
+    let word = allocation.stack_slots()
+        + testing::expect_ok(function.stack_descriptor(slot), "descriptor").offset / 8;
+    let roots = testing::expect_ok(safepoint_roots(allocation), "safepoints");
+    testing::assert_eq(roots.len(), 3);
+    for point in roots {
+        testing::assert_eq(point.words.contains(word), point.block != replace.index());
+    }
+}
