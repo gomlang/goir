@@ -103,14 +103,10 @@ fn instruction(cursor: Cursor, references: Vec[ir::FuncRef], data: HashMap[strin
     ParsedInstruction,
     ir::Error,
 ] {
-    let definitions = if cursor.peek() == "call_indirect" || cursor.peek() == "call"
-        || cursor.peek() == "memory_copy"
-        || cursor.peek() == "memory_fill"
-        || cursor.peek() == "store"
-        || cursor.peek() == "stack_store" {
-        Vec::new()
-    } else {
+    let definitions = if cursor.peek().starts_with("v") {
         typed_values(cursor, "=")?
+    } else {
+        Vec::new()
     };
     let name = cursor.next()?;
     let operation = match name {

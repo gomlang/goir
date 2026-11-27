@@ -23,3 +23,15 @@ fn version_one_snapshots_roundtrip_and_detect_corruption() -> () {
     testing::assert_err(reader::restore(binary));
     testing::assert_err(reader::read_module("goir 2\nmodule {\n}\n"));
 }
+
+#[test]
+fn version_one_snapshots_preserve_managed_effects_without_results() -> () {
+    let text = "module {\ndeclare Write(gcref, gcref) -> ()\nfunction Write(gcref, gcref) -> () {\nblock0(v0: gcref, v1: gcref):\n    store_gc_ref v1, v0, 8\n    safepoint\n    return\n}\n}\n";
+    let module = testing::expect_ok(reader::read_module(text), "parse managed effects");
+    let snapshot = testing::expect_ok(reader::snapshot(module), "managed snapshot");
+    let restored = testing::expect_ok(reader::restore(snapshot), "restore managed effects");
+    testing::assert_eq(
+        testing::expect_ok(reader::display_module(restored), "managed text"),
+        testing::expect_ok(reader::display_module(module), "original text"),
+    );
+}
