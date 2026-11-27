@@ -37,7 +37,17 @@ fn checked(err: ffi::Error) -> Result[(), ir::Error] {
 }
 
 pub fn compile(f: ir::Function, isa: target::TargetIsa) -> Result[Image, ir::Error] {
-    let compiled = native::compile(f, isa)?;
+    publish(native::compile(f, isa)?, isa)
+}
+
+pub fn compile_module(module: ir::Module, entry: ir::FuncRef, isa: target::TargetIsa, frames: isize) -> Result[
+    Image,
+    ir::Error,
+] {
+    publish(native::compile_module(module, entry, isa, frames)?, isa)
+}
+
+fn publish(compiled: native::ExecutableFunction, isa: target::TargetIsa) -> Result[Image, ir::Error] {
     let (image, err) = create_image(
         isa.architecture.name(),
         isa.operating_system.name(),
@@ -66,6 +76,9 @@ impl Image {
         }
         let (status, err) = execute(self.image, ffi::slice_shared(work));
         checked(err)?;
+        if status == 6 {
+            return Err(ir::error(ir::ErrorKind::LimitExceeded, "native recursion limit exceeded"))
+        }
         if status != 0 {
             let trap = match status {
                 1 => ir::TrapCode::Unreachable,

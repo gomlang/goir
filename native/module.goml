@@ -1,0 +1,224 @@
+package native;
+
+use ecosystem::goir as ir;
+use module::mach;
+use module::target;
+
+impl Encoder {
+    fn frame_step(self: Encoder, stride: isize, forward: bool) -> () {
+        self.constant(1, (stride * 8).to_i64());
+        if self.arm {
+            self.word(
+                if forward {
+                    0x8b010129
+                } else {
+                    0xcb010129
+                },
+            );
+        } else {
+            self.code.text.extend(
+                Vec::from_array(
+                    [
+                        0x49,
+                        if forward {
+                            0x01
+                        } else {
+                            0x29
+                        },
+                        0xc8,
+                    ],
+                ),
+            );
+        }
+    }
+
+    fn continuation(self: Encoder) -> isize {
+        if !self.arm {
+            self.code.text.extend(Vec::from_array([0x48, 0x8d, 0x15]));
+        }
+        let at = self.code.text.len();
+        self.word(
+            if self.arm {
+                0x10000002
+            } else {
+                0
+            },
+        );
+        at
+    }
+
+    fn bind_continuation(self: Encoder, at: isize) -> Result[(), ir::Error] {
+        let delta = self.code.text.len() - at;
+        if self.arm && delta >= 1048576 {
+            return Err(invalid("continuation out of ADR range"))
+        }
+        patch(
+            self.code.text,
+            at,
+            if self.arm {
+                0x10000002 | ((delta.to_u64() & 3) << 29) | ((delta.to_u64() >> 2) << 5)
+            } else {
+                (delta - 4).to_u64()
+            },
+            4,
+        );
+        Ok(())
+    }
+
+    fn jump_symbol(self: Encoder, name: string) -> () {
+        if !self.arm {
+            self.code.text.push(0xe9);
+        }
+        self.code.relocations.push(
+            Relocation {
+                offset: self.code.text.len(),
+                symbol: name,
+                kind: if self.arm {
+                    RelocationKind::Call26
+                } else {
+                    RelocationKind::Pc32
+                },
+                addend: if self.arm {
+                    0
+                } else {
+                    -4
+                },
+            },
+        );
+        self.word(
+            if self.arm {
+                0x14000000
+            } else {
+                0
+            },
+        );
+    }
+
+    fn direct_call(
+        self: Encoder,
+        name: string,
+        args: Vec[ir::Value],
+        results: Vec[ir::Value],
+        stride: isize,
+    ) -> Result[(), ir::Error] {
+        self.slot(0, stride - 1, false);
+        // Depth zero returns before any write to the next frame.
+        if self.arm {
+            self.word(0xb5000060);
+        } else {
+            self.code.text.extend(Vec::from_array([0x48, 0x85, 0xc0, 0x75, 0x0b]));
+        }
+        self.return_status(6);
+        if self.arm {
+            self.word(0xd1000400);
+        } else {
+            self.code.text.extend(Vec::from_array([0x48, 0xff, 0xc8]));
+        }
+        self.slot(0, 2 * stride - 1, true);
+        for i in 0..args.len() {
+            self.slot(0, args[i].index(), false);
+            self.slot(0, stride + i, true);
+        }
+        let resume = self.continuation();
+        self.slot(2, 2 * stride - 2, true);
+        self.frame_step(stride, true);
+        self.jump_symbol(name);
+        self.bind_continuation(resume)?;
+        self.frame_step(stride, false);
+        for i in 0..results.len() {
+            self.slot(0, stride + i, false);
+            self.slot(0, results[i].index(), true);
+        }
+        Ok(())
+    }
+}
+
+/// Link direct calls in a single mapping. Native stack use is constant even for
+/// recursive SSA calls: a bounded sequence of workspace frames holds continuations.
+pub fn compile_module(module: ir::Module, entry: ir::FuncRef, isa: target::TargetIsa, frames: isize) -> Result[
+    ExecutableFunction,
+    ir::Error,
+] {
+    ir::verify_module(module)?;
+    let entry_body = module.function(entry)?.ok_or(invalid("imported module entry"))?;
+    if frames < 1 || frames > 1024 {
+        return Err(invalid("native recursion limit must be in 1..1024"))
+    }
+    let mut stride = 2;
+    for f in module.functions() {
+        let mut arity = f.result_types().len();
+        for block in f.blocks() {
+            if block.parameters.len() > arity {
+                arity = block.parameters.len();
+            }
+        }
+        let size = f.value_count() + arity + (f.local_bytes() + 7) / 8 + 2;
+        if size > stride {
+            stride = size;
+        }
+    }
+    if frames * stride > 1048576 {
+        return Err(ir::error(ir::ErrorKind::LimitExceeded, "native module workspace too large"))
+    }
+    let arm = isa.architecture == mach::Architecture::Arm64;
+    let e = Encoder {
+        arm,
+        code: Code {
+            architecture: isa.architecture,
+            symbol: entry.name(),
+            text: Vec::new(),
+            relocations: Vec::new(),
+            lines: Vec::new(),
+            frame_bytes: 0,
+        },
+        labels: Vec::new(),
+        patches: Vec::new(),
+    };
+    e.enter(isa);
+    e.constant(0, (frames - 1).to_i64());
+    e.slot(0, stride - 1, true);
+    let finish = e.continuation();
+    e.slot(2, stride - 2, true);
+    e.jump_symbol(entry.name());
+    e.bind_continuation(finish)?;
+    e.return_status(0);
+    let addresses = HashMap::new();
+    for f in module.functions() {
+        let body = compile_body(f, isa, stride)?.code;
+        let start = e.code.text.len();
+        if start > 16777216 - body.text.len() {
+            return Err(ir::error(ir::ErrorKind::LimitExceeded, "linked native text too large"))
+        }
+        addresses.set(f.name(), start);
+        e.code.text.extend(body.text);
+        for r in body.relocations {
+            e.code.relocations.push(Relocation { offset: r.offset + start, ..r });
+        }
+        for row in body.lines {
+            e.code.lines.push(Line { offset: row.offset + start, ..row });
+        }
+    }
+    for r in e.code.relocations {
+        let dest = addresses.get(r.symbol).ok_or(invalid("unresolved native call: " + r.symbol))?;
+        let delta = dest - r.offset + r.addend.to_isize();
+        patch(
+            e.code.text,
+            r.offset,
+            if arm {
+                0x14000000 | ((delta / 4).to_u64() & 0x03ffffff)
+            } else {
+                delta.to_u64()
+            },
+            4,
+        );
+    }
+    e.code.relocations.clear();
+    Ok(
+        ExecutableFunction {
+            code: e.code,
+            workspace_words: stride * frames,
+            parameters: entry_body.parameter_types().len(),
+            results: entry_body.result_types().len(),
+        },
+    )
+}

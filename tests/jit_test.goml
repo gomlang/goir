@@ -9,10 +9,9 @@ use std::testing;
 #[go_ffi("github.com/gomlang/goir/jit/host","Platform")]
 extern fn host_platform() -> (string, string);
 
-#[test]
-fn jit_compiled_branch_matches_interpreter() -> () {
+fn host_isa() -> target::TargetIsa {
     let (os, arch) = host_platform();
-    let isa = target::TargetIsa::for_platform(
+    target::TargetIsa::for_platform(
         match os {
             "windows" => target::OperatingSystem::Windows,
             "darwin" => target::OperatingSystem::MacOS,
@@ -23,7 +22,12 @@ fn jit_compiled_branch_matches_interpreter() -> () {
         } else {
             target::Architecture::Amd64
         },
-    );
+    )
+}
+
+#[test]
+fn jit_compiled_branch_matches_interpreter() -> () {
+    let isa = host_isa();
     let f = testing::expect_ok(
         reader::read(
             "function Choose(i64, i64) -> (i64) {\nblock0(v0: i64, v1: i64):\nv2: bool = icmp slt v0, v1\nbrif v2, block1(v0), block1(v1)\nblock1(v3: i64):\nv4: i64 = imul v3, v3\nreturn v4\n}\n",
@@ -54,19 +58,7 @@ fn jit_compiled_branch_matches_interpreter() -> () {
 
 #[test]
 fn explicit_jit_traps_return_to_caller() -> () {
-    let (os, arch) = host_platform();
-    let isa = target::TargetIsa::for_platform(
-        match os {
-            "windows" => target::OperatingSystem::Windows,
-            "darwin" => target::OperatingSystem::MacOS,
-            _ => target::OperatingSystem::Linux,
-        },
-        if arch == "arm64" {
-            target::Architecture::Arm64
-        } else {
-            target::Architecture::Amd64
-        },
-    );
+    let isa = host_isa();
     let f = testing::expect_ok(
         reader::read("function Stop() -> () {\nblock0():\ntrap bounds_out_of_range\n}\n"),
         "parse",
@@ -75,5 +67,29 @@ fn explicit_jit_traps_return_to_caller() -> () {
     let error = testing::expect_err(image.run(Vec::new()), "trap");
     testing::assert_eq(error.kind, ir::ErrorKind::ArithmeticTrap);
     testing::assert_eq(error.message, ir::TrapCode::BoundsOutOfRange.name());
+    testing::assert_ok(image.close());
+}
+
+#[test]
+fn jit_links_recursive_calls_and_bounds_workspace_frames() -> () {
+    let source = "module {\ndeclare Sum(i64) -> (i64)\nfunction Sum(i64) -> (i64) {\nblock0(v0: i64):\nv1: i64 = iconst 0\nv2: bool = icmp eq v0, v1\nbrif v2, block1(), block2()\nblock1():\nreturn v0\nblock2():\nv3: i64 = iconst 1\nv4: i64 = isub v0, v3\nv5: i64 = call Sum(v4)\nv6: i64 = iadd v0, v5\nreturn v6\n}\n}";
+    let module = testing::expect_ok(reader::read_module(source), "recursive input");
+    let entry = module.references()[0];
+    let image = testing::expect_ok(jit::compile_module(module, entry, host_isa(), 32), "link");
+    for n in 0..32 {
+        let args = Vec::from_array([ir::Datum::I64(n.to_i64())]);
+        let reference = testing::expect_ok(
+            ir::interpret_module(module, entry, args, 1000),
+            "interpret",
+        )[0].bits();
+        testing::assert_eq(
+            testing::expect_ok(image.run(Vec::from_array([n.to_u64()])), "execute")[0],
+            reference.to_u64(),
+        );
+    }
+    testing::assert_eq(
+        testing::expect_err(image.run(Vec::from_array([32])), "depth").kind,
+        ir::ErrorKind::LimitExceeded,
+    );
     testing::assert_ok(image.close());
 }

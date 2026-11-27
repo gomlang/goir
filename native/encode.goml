@@ -16,6 +16,26 @@ fn unsupported(operation: string) -> ir::Error {
 }
 
 impl Encoder {
+    fn enter(self: Encoder, isa: target::TargetIsa) -> () {
+        if self.arm {
+            self.word(0xaa0003e9);
+        } else {
+            self.code.text.extend(
+                Vec::from_array(
+                    [
+                        0x49,
+                        0x89,
+                        if isa.operating_system == target::OperatingSystem::Windows {
+                            0xc8
+                        } else {
+                            0xf8
+                        },
+                    ],
+                ),
+            );
+        }
+    }
+
     fn word(self: Encoder, word: u32) -> () {
         put(self.code.text, word.to_u64(), 4)
     }
@@ -277,7 +297,17 @@ pub struct ExecutableFunction {
 /// Inputs occupy the first parameter words; return overwrites the first result words.
 /// The caller supplies workspace_words private words for each invocation.
 pub fn compile(f: ir::Function, isa: target::TargetIsa) -> Result[ExecutableFunction, ir::Error] {
+    compile_body(f, isa, 0)
+}
+
+fn compile_body(f: ir::Function, isa: target::TargetIsa, stride: isize) -> Result[
+    ExecutableFunction,
+    ir::Error,
+] {
     ir::verify(f)?;
+    if f.has_managed_references() {
+        return Err(unsupported("managed reference in native word ABI"))
+    }
     let arm = isa.architecture == mach::Architecture::Arm64;
     let blocks = f.blocks();
     let mut copies = f.result_types().len();
@@ -302,22 +332,8 @@ pub fn compile(f: ir::Function, isa: target::TargetIsa) -> Result[ExecutableFunc
         labels: Vec::new(),
         patches: Vec::new(),
     };
-    if arm {
-        e.word(0xaa0003e9);
-    } else {
-        e.code.text.extend(
-            Vec::from_array(
-                [
-                    0x49,
-                    0x89,
-                    if isa.operating_system == target::OperatingSystem::Windows {
-                        0xc8
-                    } else {
-                        0xf8
-                    },
-                ],
-            ),
-        );
+    if stride == 0 {
+        e.enter(isa);
     }
     if locals < workspace_words {
         e.constant(0, 0);
@@ -336,6 +352,13 @@ pub fn compile(f: ir::Function, isa: target::TargetIsa) -> Result[ExecutableFunc
         for inst in b.instructions {
             e.mark(f, inst.location)?;
             match inst.operation {
+                Call(callee, args) => {
+                    if stride == 0 {
+                        return Err(unsupported("direct call outside a linked module"))
+                    }
+                    e.direct_call(callee.name(), args, inst.results, stride)?;
+                    continue
+                },
                 Constant(d) => e.constant(0, d.bits()),
                 Binary(op, left, right) => {
                     e.slot(0, left.index(), false);
@@ -384,7 +407,16 @@ pub fn compile(f: ir::Function, isa: target::TargetIsa) -> Result[ExecutableFunc
                     e.slot(0, tmp + i, false);
                     e.slot(0, i, true);
                 }
-                e.return_status(0);
+                if stride == 0 {
+                    e.return_status(0);
+                } else {
+                    e.slot(2, stride - 2, false);
+                    if arm {
+                        e.word(0xd61f0040);
+                    } else {
+                        e.code.text.extend(Vec::from_array([0xff, 0xe2]));
+                    }
+                }
             },
             Trap(code) => e.return_status(
                 match code {
