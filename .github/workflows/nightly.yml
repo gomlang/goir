@@ -28,6 +28,11 @@ jobs:
         run: |
           python3 _artifact/infrastructure/ci/ecosystem.py install --prefix "$RUNNER_TEMP/goml"
           echo "$RUNNER_TEMP/goml/bin" >> "$GITHUB_PATH"
+      - name: Execute ARM64 JIT and Go runtime conformance
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-user
+          qa/arm64-jit.sh
       - name: Restore performance baseline
         uses: actions/cache/restore@v5
         with:
