@@ -605,8 +605,8 @@ pub fn read_with_references(source: string, references: Vec[ir::FuncRef]) -> Res
     ir::Function,
     ir::Error,
 ] {
-    if references.len() > 65536 {
-        return Err(ir::error(ir::ErrorKind::LimitExceeded, "IR reference limit exceeded"))
+    if source.len() > 1048576 || references.len() > 1024 {
+        return Err(ir::error(ir::ErrorKind::LimitExceeded, "IR reader input limit exceeded"))
     }
     read_with_symbols(source, reference_index(references), HashMap::new())
 }
@@ -616,11 +616,6 @@ fn read_with_symbols(
     references: HashMap[string, Option[ir::FuncRef]],
     data: HashMap[string, ir::DataId],
 ) -> Result[ir::Function, ir::Error] {
-    if source.len() > 4194304 {
-        return Result::Err(
-            ir::error(ir::ErrorKind::LimitExceeded, "IR reader input limit exceeded"),
-        )
-    }
     let lines = Vec::new();
     let mut line = 0;
     for text in source.split("\n") {
