@@ -152,7 +152,12 @@ pub fn execute(request: Request, source: string) -> Result[Output, ir::Error] {
         request.algorithm,
     )?;
     artifacts.push(Artifact { name: "generated.go", contents: output.declarations });
-    artifacts.push(Artifact { name: "generated_amd64.s", contents: output.assembly });
+    artifacts.push(
+        Artifact {
+            name: "generated_" + request.target.architecture.name() + ".s",
+            contents: output.assembly,
+        },
+    );
     artifacts.push(Artifact { name: "module.goir", contents: reader::display_module(module)? });
     let imports = Vec::new();
     for target in module.references() {
@@ -167,8 +172,9 @@ pub fn execute(request: Request, source: string) -> Result[Output, ir::Error] {
     artifacts.push(
         Artifact {
             name: "target.txt",
-            contents: "target=" + request.target.operating_system.name()
-                + "-amd64-go1.26-abi0\ncpu_features="
+            contents: "target=" + request.target.operating_system.name() + "-"
+                + request.target.architecture.name()
+                + "-go1.26-abi0\ncpu_features="
                 + features.join(",")
                 + "\nalgorithm="
                 + request.algorithm.debug()

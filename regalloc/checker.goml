@@ -312,7 +312,7 @@ fn checker_shape(
             if !checker_same_instruction(instruction.instruction, expected) {
                 return Result::Err(checker_error("allocated instruction differs from machine IR"))
             }
-            let operands = expected.operands();
+            let operands = allocation.function().operands(expected);
             if operands.len() != instruction.operands.len() {
                 return Result::Err(checker_error("allocated operand count differs from machine IR"))
             }
@@ -395,7 +395,7 @@ fn checker_instruction(
             }
         }
         if position == mach::OperandPosition::Late {
-            for clobber in instruction.instruction.clobbers() {
+            for clobber in allocation.function().clobbers(instruction.instruction) {
                 spend(budget)?;
                 match clobber {
                     Register(index) => {

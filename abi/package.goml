@@ -1,9 +1,39 @@
-package amd64;
+package abi;
 
 use ecosystem::goir as ir;
-use ecosystem::goir::abi;
 
-fn emit_data(module: ir::Module, output: Package) -> Result[Package, ir::Error] {
+pub struct Package {
+    pub assembly: string,
+    pub declarations: string,
+}
+
+pub fn outgoing_bytes(function: ir::Function) -> Result[isize, ir::Error] {
+    let mut size = 0;
+    for block in function.blocks() {
+        for instruction in block.instructions {
+            if let ir::Operation::MemoryCopy(_, _, n) = instruction.operation {
+                if function.small_length(n).is_none() && size < 24 {
+                    size = 24;
+                }
+            }
+            let signature = match instruction.operation {
+                Call(target, _) => Option::Some(target.signature()),
+                CallIndirect(sig, _, _) => Option::Some(sig),
+                _ => Option::None,
+            };
+            if let Some(sig) = signature {
+                let plan = abi0_64_signature(sig)?;
+                let bytes = (plan.argument_bytes + 7) / 8 * 8;
+                if bytes > size {
+                    size = bytes;
+                }
+            }
+        }
+    }
+    Result::Ok(size)
+}
+
+pub fn emit_data(module: ir::Module, output: Package) -> Result[Package, ir::Error] {
     let objects = module.data_section();
     if objects.is_empty() {
         return Result::Ok(output)
@@ -11,7 +41,7 @@ fn emit_data(module: ir::Module, output: Package) -> Result[Package, ir::Error] 
     let lines = Vec::from_array([output.assembly, "#include \"textflag.h\""]);
     for object in objects {
         let name = object.id.name();
-        abi::validate_identifier(name)?;
+        validate_identifier(name)?;
         let data = object.initial_bytes();
         let mut offset = 0;
         while offset < data.len() {

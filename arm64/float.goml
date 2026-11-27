@@ -1,0 +1,216 @@
+package arm64;
+
+use ecosystem::goir as ir;
+
+fn canonical_nan(lines: Vec[string], ty: ir::Type, dst: string, label: isize) -> () {
+    let suffix = precision(ty);
+    lines.push(f"    FCMP{suffix} {dst}, {dst}");
+    lines.push(f"    BVC nan_done{label}");
+    let bits: i64 = if ty == ir::Type::F32 {
+        0x7fc00000
+    } else {
+        0x7ff8000000000000
+    };
+    lines.push(f"    MOVD ${bits}, R14");
+    lines.push(f"    FMOVD R14, {dst}");
+    lines.push(f"nan_done{label}:");
+}
+
+fn float_binary(
+    lines: Vec[string],
+    op: ir::FloatOp,
+    ty: ir::Type,
+    a: string,
+    b: string,
+    dst: string,
+    label: isize,
+) -> () {
+    let opcode = match op {
+        Add => "FADD",
+        Sub => "FSUB",
+        Mul => "FMUL",
+        Div => "FDIV",
+        Fmin => "FMIN",
+        Fmax => "FMAX",
+    };
+    lines.push("    " + opcode + precision(ty) + f" {b}, {a}, {dst}");
+    if op == ir::FloatOp::Fmin || op == ir::FloatOp::Fmax {
+        canonical_nan(lines, ty, dst, label);
+    }
+}
+
+fn float_unary(
+    lines: Vec[string],
+    op: ir::FloatUnaryOp,
+    ty: ir::Type,
+    a: string,
+    dst: string,
+    label: isize,
+) -> () {
+    let opcode = match op {
+        Neg => "FNEG",
+        Abs => "FABS",
+        Sqrt => "FSQRT",
+        Ceil => "FRINTP",
+        Floor => "FRINTM",
+        Trunc => "FRINTZ",
+        Nearest => "FRINTN",
+    };
+    let suffix = precision(ty);
+    match op {
+        Ceil | Floor | Trunc | Nearest => {
+            move_bits(lines, a, dst);
+            lines.push(f"    FCMP{suffix} {dst}, {dst}");
+            lines.push(f"    BVS round_done{label}");
+            lines.push(f"    {opcode}{suffix} {dst}, {dst}");
+            lines.push(f"round_done{label}:");
+        },
+        _ => {
+            lines.push(f"    {opcode}{suffix} {a}, {dst}");
+            if op == ir::FloatUnaryOp::Sqrt {
+                canonical_nan(lines, ty, dst, label);
+            }
+        },
+    }
+}
+
+fn float_integer(
+    lines: Vec[string],
+    ty: ir::Type,
+    target: ir::Type,
+    signed: bool,
+    trapping: bool,
+    src: string,
+    dst: string,
+    label: isize,
+) -> () {
+    if ty == ir::Type::F32 {
+        lines.push(f"    FCVTSD {src}, F12");
+    } else {
+        move_bits(lines, src, "F12");
+    }
+    let width = target.integer_width();
+    let exponent = if signed {
+        width - 1
+    } else {
+        width
+    };
+    let upper = float64_from_bits((1023 + exponent).to_u64() << 52);
+    let low = if signed {
+        if width == 64 {
+            -upper
+        } else {
+            -upper - 1.0
+        }
+    } else {
+        -1.0
+    };
+    let limits = Vec::from_array(
+        [
+            (upper, "GE", "high"),
+            (
+                low,
+                if signed && width == 64 {
+                    "LT"
+                } else {
+                    "LE"
+                },
+                "low",
+            ),
+        ],
+    );
+    for (value, cc, side) in limits {
+        lines.push(f"    MOVD ${float64_to_bits(value).to_i64()}, R14");
+        lines.push("    FMOVD R14, F13");
+        lines.push("    FCMPD F13, F12");
+        if side == "high" {
+            lines.push(f"    BVS cvt_nan{label}");
+        }
+        lines.push(f"    B{cc} cvt_{side}{label}");
+    }
+    let opcode = if signed {
+        "FCVTZSD"
+    } else {
+        "FCVTZUD"
+    };
+    lines.push(f"    {opcode} F12, {dst}");
+    lines.push(f"    B cvt_done{label}");
+    let ones: u64 = 0xffffffffffffffff;
+    let mask = ones >> (64 - width).to_isize();
+    let maximum = if signed {
+        (mask >> 1).to_i64()
+    } else {
+        mask.to_i64()
+    };
+    let minimum = if signed {
+        ~maximum
+    } else {
+        0
+    };
+    lines.push(f"cvt_high{label}:");
+    if !trapping {
+        lines.push(f"    MOVD ${maximum}, {dst}");
+        lines.push(f"    B cvt_done{label}");
+    }
+    lines.push(f"cvt_low{label}:");
+    if !trapping {
+        lines.push(f"    MOVD ${minimum}, {dst}");
+        lines.push(f"    B cvt_done{label}");
+    }
+    lines.push(f"cvt_nan{label}:");
+    lines.push(
+        if trapping {
+            "    UNDEF"
+        } else {
+            f"    MOVD ZR, {dst}"
+        },
+    );
+    lines.push(f"cvt_done{label}:");
+    normalize(lines, target, dst);
+}
+
+fn convert(
+    lines: Vec[string],
+    op: ir::IntConversion,
+    ty: ir::Type,
+    target: ir::Type,
+    src: string,
+    dst: string,
+    label: isize,
+) -> () {
+    match op {
+        FloatPromote => lines.push(f"    FCVTSD {src}, {dst}"),
+        FloatDemote => lines.push(f"    FCVTDS {src}, {dst}"),
+        Bitcast => {
+            move_bits(lines, src, dst);
+            if !target.is_float() {
+                normalize(lines, target, dst);
+            }
+        },
+        SintToFloat | SintToFloat32 | UintToFloat | UintToFloat32 => {
+            let signed = op == ir::IntConversion::SintToFloat
+                || op == ir::IntConversion::SintToFloat32;
+            let source = extend(lines, ty, src, "R12", signed);
+            let opcode = if signed {
+                "SCVTF"
+            } else {
+                "UCVTF"
+            };
+            lines.push("    " + opcode + precision(target) + f" {source}, {dst}");
+        },
+        FloatToSintSat(t) => float_integer(lines, ty, t, true, false, src, dst, label),
+        FloatToUintSat(t) => float_integer(lines, ty, t, false, false, src, dst, label),
+        FloatToSintTrap(t) => float_integer(lines, ty, t, true, true, src, dst, label),
+        FloatToUintTrap(t) => float_integer(lines, ty, t, false, true, src, dst, label),
+        _ => {
+            let signed = op != ir::IntConversion::ZeroExtend
+                && match op {
+                    ZeroExtendTo(_) => false,
+                    _ => true,
+                };
+            let source = extend(lines, ty, src, "R12", signed);
+            move_bits(lines, source, dst);
+            normalize(lines, target, dst);
+        },
+    }
+}

@@ -90,6 +90,19 @@ impl Reconstruction {
         rewritten_operation(self.source, self.engine.function.identity, values, operation)
     }
 
+    pub fn map_terminator(
+        self: Reconstruction,
+        term: Terminator,
+        blocks: Vec[Option[Block]],
+        values: Vec[Option[Value]],
+    ) -> Result[Terminator, Error] {
+        self.engine.require_open()?;
+        if blocks.len() != self.source.block_count() || values.len() != self.source.value_count() {
+            return Err(error(ErrorKind::InvalidArgument, "reconstruction mapping has wrong size"))
+        }
+        rewritten_terminator(self.source, blocks, values, term)
+    }
+
     pub fn finish(self: Reconstruction, blocks: Vec[BlockData]) -> Result[VerifiedFunction, Error] {
         self.engine.require_open()?;
         let function = self.engine.function;

@@ -1,0 +1,116 @@
+package tests;
+
+use ecosystem::goir as ir;
+use ecosystem::goir::amd64;
+use ecosystem::goir::regalloc;
+use std::crypto::hash;
+use std::crypto::rand;
+use std::fs;
+use std::env;
+use std::path;
+use std::process;
+use std::testing;
+use std::time;
+use std::utf8;
+use utf8::BytesUtf8;
+
+#[test]
+fn arm64_go_abi0_cross_links_and_matches_typed_interpreter() -> () {
+    let dir = path::join(
+        "_artifact",
+        "arm64-" + hash::sha256(testing::expect_ok(rand::bytes(16), "unique directory")),
+    );
+    testing::assert_ok(fs::create_dir_all(dir));
+    testing::assert_ok(
+        fs::write_file_structured(path::join(dir, "go.mod"), "module armtest\n\ngo 1.26.0\n"),
+    );
+    let target = amd64::Target {
+        architecture: amd64::Architecture::Arm64,
+        cpu_features: Vec::new(),
+        ..amd64::Target::standard(),
+    };
+    let builder = ir::ModuleBuilder::new();
+    let cases = typed_corpus();
+    let lines = Vec::from_array(
+        [
+            "package generated",
+            "import (\"testing\"; \"math\"; z \"armtest/z\"; s \"armtest/s\"; f \"armtest/f\")",
+        ],
+    );
+    for item in cases {
+        let reference = testing::expect_ok(
+            builder.declare(item.function.name(), item.function.signature()),
+            "declare",
+        );
+        testing::assert_ok(builder.define(reference, item.function));
+        typed_go_test(lines, item, item.function, Vec::from_array(["z.", "s.", "f."]));
+    }
+    let module = testing::expect_ok(builder.finish(), "module");
+    for (name, registers, algorithm) in Vec::from_array(
+        [
+            ("z", 0, regalloc::Algorithm::Global),
+            ("s", 1, regalloc::Algorithm::LinearScan),
+            ("f", 7, regalloc::Algorithm::Global),
+        ],
+    ) {
+        let pkg = testing::expect_ok(
+            amd64::emit_module_for_target_with_algorithm(
+                "generated",
+                module,
+                target,
+                regalloc::Options::uniform(registers),
+                algorithm,
+            ),
+            "arm64 package",
+        );
+        let dest = path::join(dir, name);
+        testing::assert_ok(fs::create_dir_all(dest));
+        testing::assert_ok(
+            fs::write_file_structured(path::join(dest, "generated.go"), pkg.declarations),
+        );
+        testing::assert_ok(
+            fs::write_file_structured(path::join(dest, "generated_arm64.s"), pkg.assembly),
+        );
+    }
+    testing::assert_ok(
+        fs::write_file_structured(path::join(dir, "oracle_test.go"), lines.join("\n") + "\n"),
+    );
+    let host = run_go(dir, Vec::from_array(["env", "GOHOSTOS", "GOHOSTARCH"])).trim();
+    let qemu = env::var_structured("GOIR_QEMU_AARCH64").unwrap_or(
+        process::look_path_structured("qemu-aarch64").unwrap_or(""),
+    );
+    for os in Vec::from_array(["linux", "darwin", "windows"]) {
+        let exe = "test-" + os + ".exe";
+        let built = testing::expect_ok(
+            process::Command::new("go").args(Vec::from_array(["test", "-c", "-o", exe, "."])).current_dir(
+                dir,
+            ).env("CGO_ENABLED", "0").env("GOWORK", "off").env("GOTOOLCHAIN", "local").env(
+                "GOARCH",
+                "arm64",
+            ).env("GOOS", os).output_timeout_structured(time::Duration::from_seconds(120)),
+            "cross-compile",
+        );
+        if built.status().code().unwrap_or(-1) != 0 {
+            testing::fail(testing::expect_ok(built.stderr().to_string_utf8(), "compiler output"));
+        }
+        let program = path::join(dir, exe);
+        let command = if host == os + "\narm64" {
+            process::Command::new(program)
+        } else if os == "linux" && qemu != "" {
+            process::Command::new(qemu).args(Vec::from_array([program]))
+        } else {
+            continue
+        };
+        let result = testing::expect_ok(
+            command.output_timeout_structured(time::Duration::from_seconds(60)),
+            "execute",
+        );
+        if result.status().code().unwrap_or(-1) != 0 {
+            testing::fail(
+                dir + "\n" + testing::expect_ok(result.stdout().to_string_utf8(), "stdout")
+                    + testing::expect_ok(result.stderr().to_string_utf8(), "stderr"),
+            );
+        }
+    }
+    testing::assert_ok(fs::remove_dir_all(dir));
+}

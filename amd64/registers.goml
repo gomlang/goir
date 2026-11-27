@@ -440,7 +440,7 @@ fn emit_allocated_lines(allocation: regalloc::Allocation, header: bool, lines: V
     let function = allocation.function().source();
     let declaration = scalar_declaration(function)?;
     let plan = abi::amd64_abi0(function)?;
-    let base = outgoing_bytes(function)?;
+    let base = abi::outgoing_bytes(function)?;
     let stack_slots = base / 8 + allocation.stack_slots() + ((function.local_bytes() + 7) / 8);
     let locals = base + allocation.stack_slots() * 8;
     let frame_bytes = stack_slots * 8;
@@ -481,7 +481,7 @@ fn emit_allocated_lines(allocation: regalloc::Allocation, header: bool, lines: V
             let instruction = block.instructions[pos];
             let start = lines.len();
             allocated_instruction(lines, instruction, base, locals, allocation.function(), serial)?;
-            annotate(lines, start, function, blocks[index].locations[pos])?;
+            abi::annotate(lines, start, function, blocks[index].locations[pos])?;
         }
         let start = lines.len();
         emit_edits(lines, block.terminal_edits, base)?;
@@ -543,7 +543,7 @@ fn emit_allocated_lines(allocation: regalloc::Allocation, header: bool, lines: V
                 emit_allocated_edge(lines, block.edges[0], base, index + 1)?;
             },
         }
-        annotate(lines, start, function, blocks[index].terminator_location)?;
+        abi::annotate(lines, start, function, blocks[index].terminator_location)?;
     }
     append_fill_routine(lines, function);
     Result::Ok(

@@ -167,7 +167,7 @@ impl CompilerContext {
             shared.graph(),
         )?;
         let phase = Instant::now();
-        let compiled = emit_allocated_lines(profiled.allocation, true, self.lines)?;
+        let compiled = emit_selected(profiled.allocation, self.lines)?;
         let emission_ns = phase.elapsed().as_nanoseconds();
         self.completed.set(self.completed.get() + 1);
         Result::Ok(

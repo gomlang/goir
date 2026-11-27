@@ -1,0 +1,297 @@
+package opt;
+
+use ecosystem::goir as ir;
+use ecosystem::goir::analysis;
+
+struct AddressRecurrence {
+    header: isize,
+    preheader: isize,
+    latch: isize,
+    base: ir::Value,
+    initial: ir::Value,
+    stride: ir::Value,
+    increment: i64,
+    address: ir::Value,
+}
+
+fn defining_op(blocks: Vec[ir::BlockData], data: analysis::Analysis, value: ir::Value) -> Result[
+    Option[ir::Operation],
+    ir::Error,
+] {
+    let d = data.definition(value)?;
+    if d.position < 0 {
+        return Ok(None)
+    }
+    Ok(Some(blocks[d.block].instructions[d.position].operation))
+}
+
+fn scaled_parameter(op: Option[ir::Operation], parameter: ir::Value) -> Option[ir::Value] {
+    if let Some(ir::Operation::Binary(ir::BinaryOp::Mul, a, b)) = op {
+        if a == parameter {
+            return Some(b)
+        }
+        if b == parameter {
+            return Some(a)
+        }
+    }
+    None
+}
+
+fn step_value(
+    blocks: Vec[ir::BlockData],
+    data: analysis::Analysis,
+    next: ir::Value,
+    parameter: ir::Value,
+) -> Result[Option[i64], ir::Error] {
+    if let Some(ir::Operation::Binary(op, a, b)) = defining_op(blocks, data, next)? {
+        let mut constant = b;
+        if a != parameter {
+            if op != ir::BinaryOp::Add || b != parameter {
+                return Ok(None)
+            }
+            constant = a;
+        }
+        if let Some(ir::Operation::Constant(ir::Datum::I64(k))) = defining_op(
+            blocks,
+            data,
+            constant,
+        )? {
+            if op == ir::BinaryOp::Add {
+                return Ok(Some(k))
+            }
+            if op == ir::BinaryOp::Sub {
+                return Ok(Some(0 - k))
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn find_address(checked: ir::VerifiedFunction, budget: Ref[isize]) -> Result[
+    Option[AddressRecurrence],
+    ir::Error,
+] {
+    // Pointer addition wraps at word width. Loads and stores stay at their original sites.
+    let f = checked.function();
+    let blocks = f.blocks();
+    let data = analysis::analyze_verified(checked, budget)?;
+    let graph = data.graph();
+    for lp in graph.loops() {
+        spend(budget)?;
+        let preds = graph.predecessors(lp.header)?;
+        if lp.latches.len() != 1 || preds.len() != 2 || lp.header == 0 {
+            continue
+        }
+        let latch = lp.latches[0];
+        let pre = if preds[0] == latch {
+            preds[1]
+        } else {
+            preds[0]
+        };
+        let entry = match terminator(blocks[pre])? {
+            Jump(edge) => edge,
+            _ => continue,
+        };
+        let back = match terminator(blocks[latch])? {
+            Jump(edge) => edge,
+            _ => continue,
+        };
+        if entry.target.index() != lp.header || back.target.index() != lp.header {
+            continue
+        }
+        for pos in 0..blocks[lp.header].parameters.len() {
+            spend(budget)?;
+            let parameter = blocks[lp.header].parameters[pos];
+            if f.value_type(parameter)? != ir::Type::I64 {
+                continue
+            }
+            let step = match step_value(blocks, data, back.arguments[pos], parameter)? {
+                Some(k) => k,
+                None => continue,
+            };
+            for n in lp.blocks {
+                for ins in blocks[n].instructions {
+                    spend(budget)?;
+                    let (base, offset) = match ins.operation {
+                        PtrAdd(base, offset) => (base, offset),
+                        _ => continue,
+                    };
+                    let stride = match scaled_parameter(
+                        defining_op(blocks, data, offset)?,
+                        parameter,
+                    ) {
+                        Some(v) => v,
+                        None => continue,
+                    };
+                    let k = match defining_op(blocks, data, stride)? {
+                        Some(ir::Operation::Constant(ir::Datum::I64(k))) => k,
+                        _ => continue,
+                    };
+                    if graph.dominates(data.definition(base)?.block, pre)?
+                        && graph.dominates(data.definition(stride)?.block, pre)? {
+                        return Ok(
+                            Some(
+                                AddressRecurrence {
+                                    header: lp.header,
+                                    preheader: pre,
+                                    latch,
+                                    base,
+                                    initial: entry.arguments[pos],
+                                    stride,
+                                    increment: step * k,
+                                    address: ins.results[0],
+                                },
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn recurrence_instruction(
+    r: ir::Reconstruction,
+    b: ir::Block,
+    ty: ir::Type,
+    op: ir::Operation,
+    out: Vec[ir::Instruction],
+) -> Result[ir::Value, ir::Error] {
+    let result = r.reserve_value(b, ty)?;
+    out.push(ir::Instruction { location: None, results: Vec::from_array([result]), operation: op });
+    Ok(result)
+}
+
+fn rewrite_address(checked: ir::VerifiedFunction, recurrence: AddressRecurrence, budget: Ref[isize]) -> Result[
+    ir::VerifiedFunction,
+    ir::Error,
+] {
+    let f = checked.function();
+    let source = f.blocks();
+    let r = ir::Reconstruction::new(checked)?;
+    let blocks = Vec::from_array([r.entry()]);
+    let targets = Vec::from_array([Option::Some(r.entry())]);
+    let values = Vec::new();
+    for _ in 0..f.value_count() {
+        spend(budget)?;
+        values.push(Option::None);
+    }
+    for b in source {
+        let n = b.id.index();
+        if n != 0 {
+            let types = Vec::new();
+            for v in b.parameters {
+                spend(budget)?;
+                types.push(f.value_type(v)?);
+            }
+            let block = r.append_block(types)?;
+            blocks.push(block);
+            targets.push(Some(block));
+        }
+        let params = r.parameters(blocks[n])?;
+        for pos in 0..params.len() {
+            values[b.parameters[pos].index()] = Some(params[pos]);
+        }
+        for ins in b.instructions {
+            spend(budget)?;
+            for v in ins.results {
+                if v != recurrence.address {
+                    values[v.index()] = Some(r.reserve_value(blocks[n], f.value_type(v)?)?);
+                }
+            }
+        }
+    }
+    let phi = r.append_parameter(blocks[recurrence.header], ir::Type::Ptr)?;
+    values[recurrence.address.index()] = Some(phi);
+    let out = Vec::new();
+    for b in source {
+        let n = b.id.index();
+        let instructions = Vec::new();
+        for ins in b.instructions {
+            spend(budget)?;
+            if ins.results.len() == 1 && ins.results[0] == recurrence.address {
+                continue
+            }
+            instructions.push(
+                ir::Instruction {
+                    location: ins.location,
+                    results: mapped_values(values, ins.results, budget)?,
+                    operation: rebuilt_operation(r, ins.operation, values, budget)?,
+                },
+            );
+        }
+        let mut term = r.map_terminator(terminator(b)?, targets, values)?;
+        if n == recurrence.preheader || n == recurrence.latch {
+            let ptr = if n == recurrence.preheader {
+                let offset = recurrence_instruction(
+                    r,
+                    blocks[n],
+                    ir::Type::I64,
+                    ir::Operation::Binary(
+                        ir::BinaryOp::Mul,
+                        mapped_value(values, recurrence.initial)?,
+                        mapped_value(values, recurrence.stride)?,
+                    ),
+                    instructions,
+                )?;
+                recurrence_instruction(
+                    r,
+                    blocks[n],
+                    ir::Type::Ptr,
+                    ir::Operation::PtrAdd(mapped_value(values, recurrence.base)?, offset),
+                    instructions,
+                )?
+            } else {
+                let delta = recurrence_instruction(
+                    r,
+                    blocks[n],
+                    ir::Type::I64,
+                    ir::Operation::Constant(ir::Datum::I64(recurrence.increment)),
+                    instructions,
+                )?;
+                recurrence_instruction(
+                    r,
+                    blocks[n],
+                    ir::Type::Ptr,
+                    ir::Operation::PtrAdd(phi, delta),
+                    instructions,
+                )?
+            };
+            if let Jump(edge) = term {
+                edge.arguments.push(ptr);
+                term = ir::Terminator::Jump(edge);
+            }
+        }
+        out.push(
+            ir::BlockData {
+                terminator_location: b.terminator_location,
+                id: blocks[n],
+                parameters: r.parameters(blocks[n])?,
+                instructions,
+                terminator: Some(term),
+            },
+        );
+    }
+    r.finish(out)
+}
+
+fn reduce_addresses(checked: ir::VerifiedFunction, budget: Ref[isize]) -> Result[
+    ir::VerifiedFunction,
+    ir::Error,
+] {
+    let mut current = checked;
+    loop {
+        if let Some(recurrence) = find_address(current, budget)? {
+            let f = current.function();
+            if f.value_count() > f.limits().max_values - 4
+                || f.block_view(recurrence.header)?.parameters().len()
+                    >= f.limits().max_block_parameters {
+                return Ok(current)
+            }
+            current = rewrite_address(current, recurrence, budget)?;
+        } else {
+            return Ok(current)
+        }
+    }
+}

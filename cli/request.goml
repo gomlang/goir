@@ -37,7 +37,7 @@ pub struct Request {
 }
 
 pub fn help() -> string {
-    "goir check INPUT\ngoir dump INPUT --stage verify|optimize|lower|allocate|compile\ngoir snapshot INPUT --out DIR [--entry NAME] [--arg i64:42]\ngoir compile INPUT --out DIR [--package generated]\ngoir run INPUT [--entry NAME] [--arg i64:42] [--fuel 100000]\ngoir bench INPUT [--samples 15] [--out DIR]\ngoir fuzz SEED --out DIR\nCompilation options: --algorithm global|linear [--registers 0..7 | --integer-registers 0..7 --float-registers 0..7] --no-opt\nTarget options: --target {linux|darwin|windows}-amd64-go1.26-abi0 --cpu x86-64-v1|x86-64-v2|x86-64-v3|sse2|avx|avx2\nArguments: i64:N, i32:N, bool:true|false, f64:N, f64bits:U64\n"
+    "goir check INPUT\ngoir dump INPUT --stage verify|optimize|lower|allocate|compile\ngoir snapshot INPUT --out DIR [--entry NAME] [--arg i64:42]\ngoir compile INPUT --out DIR [--package generated]\ngoir run INPUT [--entry NAME] [--arg i64:42] [--fuel 100000]\ngoir bench INPUT [--samples 15] [--out DIR]\ngoir fuzz SEED --out DIR\nCompilation options: --algorithm global|linear [--registers 0..7 | --integer-registers 0..7 --float-registers 0..7] --no-opt\nTarget options: --target {linux|darwin|windows}-{amd64|arm64}-go1.26-abi0 --cpu x86-64-v1|x86-64-v2|x86-64-v3|sse2|avx|avx2|armv8-a\nArguments: i64:N, i32:N, bool:true|false, f64:N, f64bits:U64\n"
 }
 
 fn invalid(message: string) -> ir::Error {
@@ -269,10 +269,31 @@ pub fn parse(arguments: Vec[string]) -> Result[Request, ir::Error] {
                 };
             },
             "--target" => {
-                let os = match value {
-                    "linux-amd64-go1.26-abi0" => amd64::OperatingSystem::Linux,
-                    "darwin-amd64-go1.26-abi0" => amd64::OperatingSystem::MacOS,
-                    "windows-amd64-go1.26-abi0" => amd64::OperatingSystem::Windows,
+                let (os, arch) = match value {
+                    "linux-amd64-go1.26-abi0" => (
+                        amd64::OperatingSystem::Linux,
+                        amd64::Architecture::Amd64,
+                    ),
+                    "linux-arm64-go1.26-abi0" => (
+                        amd64::OperatingSystem::Linux,
+                        amd64::Architecture::Arm64,
+                    ),
+                    "darwin-amd64-go1.26-abi0" => (
+                        amd64::OperatingSystem::MacOS,
+                        amd64::Architecture::Amd64,
+                    ),
+                    "darwin-arm64-go1.26-abi0" => (
+                        amd64::OperatingSystem::MacOS,
+                        amd64::Architecture::Arm64,
+                    ),
+                    "windows-amd64-go1.26-abi0" => (
+                        amd64::OperatingSystem::Windows,
+                        amd64::Architecture::Amd64,
+                    ),
+                    "windows-arm64-go1.26-abi0" => (
+                        amd64::OperatingSystem::Windows,
+                        amd64::Architecture::Arm64,
+                    ),
                     _ => return Err(
                         ir::error(
                             ir::ErrorKind::Unsupported,
@@ -280,11 +301,16 @@ pub fn parse(arguments: Vec[string]) -> Result[Request, ir::Error] {
                         ),
                     ),
                 };
-                request.target = amd64::Target { operating_system: os, ..request.target };
+                request.target = amd64::Target {
+                    operating_system: os,
+                    architecture: arch,
+                    ..request.target,
+                };
             },
             "--cpu" => {
                 request.target = amd64::Target {
                     cpu_features: match value {
+                        "armv8-a" => Vec::new(),
                         "sse2" | "x86-64-v1" => amd64::CpuLevel::V1.features(),
                         "x86-64-v2" => amd64::CpuLevel::V2.features(),
                         "x86-64-v3" => amd64::CpuLevel::V3.features(),
@@ -312,6 +338,9 @@ pub fn parse(arguments: Vec[string]) -> Result[Request, ir::Error] {
         || request.command == Command::Snapshot)
         && request.output == "" {
         return Result::Err(invalid("compile and fuzz require --out DIR"))
+    }
+    if request.target.architecture == amd64::Architecture::Arm64 && !seen.contains("--cpu") {
+        request.target = amd64::Target { cpu_features: Vec::new(), ..request.target };
     }
     request.target.validate_options(request.options)?;
     Result::Ok(request)

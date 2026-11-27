@@ -1,0 +1,244 @@
+package arm64;
+
+use ecosystem::goir as ir;
+use module::regalloc;
+use module::mach;
+use module::abi;
+
+struct Frame {
+    spills: isize,
+    locals: isize,
+}
+
+fn value_reg(lines: Vec[string], operands: Vec[regalloc::Binding], index: isize, frame: Frame) -> string {
+    let val = operands[index];
+    let prefix = if val.operand.reg.class() == mach::RegClass::Float {
+        "F"
+    } else {
+        "R"
+    };
+    operand(lines, val.location, frame.spills, prefix + (10 + index).to_string())
+}
+
+fn emit_call(
+    lines: Vec[string],
+    inst: regalloc::AllocatedInstruction,
+    args: Vec[mach::Reg],
+    frame: Frame,
+) -> Result[(), ir::Error] {
+    let (sig, dest, results) = match inst.instruction {
+        Call { target, .. } => (target.signature(), "·" + target.name() + "(SB)", args.len()),
+        CallIndirect { signature, .. } => {
+            let ptr = operand(lines, inst.operands[args.len()].location, frame.spills, "R14");
+            (signature, "(" + ptr + ")", args.len() + 1)
+        },
+        _ => return Err(ir::error(ir::ErrorKind::InvalidState, "expected call")),
+    };
+    let layout = abi::abi0_64_signature(sig)?;
+    for i in 0..args.len() {
+        let slot = layout.parameters[i];
+        move_bits(lines, place(inst.operands[i].location, frame.spills), "R10");
+        lines.push("    " + abi_opcode(slot.ty) + f" R10, {8+slot.offset}(RSP)");
+    }
+    lines.push("    CALL " + dest);
+    for i in 0..layout.results.len() {
+        let slot = layout.results[i];
+        lines.push("    " + abi_opcode(slot.ty) + f" {8+slot.offset}(RSP), R10");
+        move_bits(lines, "R10", place(inst.operands[results + i].location, frame.spills));
+    }
+    Ok(())
+}
+
+fn emit_instruction(
+    lines: Vec[string],
+    inst: regalloc::AllocatedInstruction,
+    frame: Frame,
+    function: mach::Function,
+    label: isize,
+) -> Result[(), ir::Error] {
+    edits(lines, inst.before, frame.spills);
+    let list = inst.operands;
+    let count = list.len();
+    let dst = if count > 0 {
+        place(list[count - 1].location, frame.spills)
+    } else {
+        ""
+    };
+    let source = function.source();
+    match inst.instruction {
+        Immediate { value, .. } | FloatImmediate { bits: value, .. } => {
+            lines.push(f"    MOVD ${value}, R10");
+            move_bits(lines, "R10", dst);
+        },
+        Binary { dst: reg, op, .. } => arithmetic(
+            lines,
+            op,
+            function.register_type(reg)?,
+            value_reg(lines, list, 0, frame),
+            value_reg(lines, list, 1, frame),
+            dst,
+            label,
+            source.name(),
+        ),
+        Compare { cc, left, .. } => {
+            int_compare(
+                lines,
+                cc,
+                function.register_type(left)?,
+                value_reg(lines, list, 0, frame),
+                value_reg(lines, list, 1, frame),
+            );
+            lines.push("    CSET " + cc_name(cc) + ", " + dst);
+        },
+        Select { .. } | FloatSelect { .. } => {
+            let cond = value_reg(lines, list, 0, frame);
+            let a = value_reg(lines, list, 1, frame);
+            let b = value_reg(lines, list, 2, frame);
+            lines.push(f"    CMP $0, {cond}");
+            let opcode = if dst.starts_with("F") {
+                "FCSEL" + precision(function.register_type(list[1].operand.reg)?)
+            } else {
+                "CSEL"
+            };
+            lines.push(f"    {opcode} NE, {a}, {b}, {dst}");
+        },
+        FloatBinary { dst: reg, op, .. } => float_binary(
+            lines,
+            op,
+            function.register_type(reg)?,
+            value_reg(lines, list, 0, frame),
+            value_reg(lines, list, 1, frame),
+            dst,
+            label,
+        ),
+        FloatCompare { cc, left, .. } => {
+            let a = value_reg(lines, list, 0, frame);
+            let b = value_reg(lines, list, 1, frame);
+            lines.push("    FCMP" + precision(function.register_type(left)?) + f" {b}, {a}");
+            let cond = match cc {
+                Equal => "EQ",
+                NotEqual => "NE",
+                Less => "MI",
+                LessEqual => "LS",
+            };
+            lines.push(f"    CSET {cond}, {dst}");
+        },
+        FloatUnary { op, dst: reg, .. } => float_unary(
+            lines,
+            op,
+            function.register_type(reg)?,
+            value_reg(lines, list, 0, frame),
+            dst,
+            label,
+        ),
+        Unary { op, dst: reg, .. } => int_unary(
+            lines,
+            op,
+            function.register_type(reg)?,
+            value_reg(lines, list, 0, frame),
+            dst,
+        ),
+        Convert { op, dst: reg, value } => convert(
+            lines,
+            op,
+            function.register_type(value)?,
+            function.register_type(reg)?,
+            value_reg(lines, list, 0, frame),
+            dst,
+            label,
+        ),
+        StackLoad { slot, .. } => move_bits(
+            lines,
+            f"{frame.locals + source.stack_descriptor(slot)?.offset}(RSP)",
+            dst,
+        ),
+        StackStore { slot, .. } => {
+            let a = value_reg(lines, list, 0, frame);
+            move_bits(lines, a, f"{frame.locals + source.stack_descriptor(slot)?.offset}(RSP)");
+        },
+        StackAddress { slot, offset, .. } => lines.push(
+            f"    ADD ${frame.locals + source.stack_descriptor(slot)?.offset + offset.to_isize()}, RSP, {dst}",
+        ),
+        GlobalAddress { id, .. } => lines.push("    MOVD $·" + id.name() + "(SB), " + dst),
+        FunctionAddr { target, .. } => lines.push("    MOVD $·" + target.name() + "(SB), " + dst),
+        Load { dst: reg, offset, width, ext, .. } => {
+            let ptr = value_reg(lines, list, 0, frame);
+            let ty = function.register_type(reg)?;
+            let signed = ext == ir::MemExtend::Signed
+                || (ext == ir::MemExtend::Exact && ty.integer_width() != 0);
+            lines.push("    " + memory_opcode(width, signed) + f" {offset}({ptr}), R13");
+            if ty == ir::Type::Bool {
+                lines.push("    CMP $0, R13");
+                lines.push("    CSET NE, R13");
+            }
+            move_bits(lines, "R13", dst);
+        },
+        Store { offset, width, .. } => {
+            let ptr = value_reg(lines, list, 0, frame);
+            let value = value_reg(lines, list, 1, frame);
+            move_bits(lines, value, "R13");
+            lines.push("    " + memory_opcode(width, false) + f" R13, {offset}({ptr})");
+        },
+        Bulk { fill, .. } => {
+            for i in 0..3 {
+                move_bits(lines, place(list[i].location, frame.spills), f"R{10+i}");
+            }
+            lines.push(f"    CBZ R12, bulk_done{label}");
+            lines.push(f"    TBZ $63, R12, bulk_start{label}");
+            lines.push("    UNDEF");
+            lines.push(f"bulk_start{label}:");
+            if !fill {
+                lines.push("    CMP R11, R10");
+                lines.push(f"    BLS bulk_forward{label}");
+                lines.push("    ADD R12, R10, R10");
+                lines.push("    ADD R12, R11, R11");
+                lines.push(f"bulk_reverse{label}:");
+                lines.push("    MOVBU.W -1(R11), R13");
+                lines.push("    MOVB.W R13, -1(R10)");
+                lines.push("    SUBS $1, R12, R12");
+                lines.push(f"    BNE bulk_reverse{label}");
+                lines.push(f"    B bulk_done{label}");
+            }
+            lines.push(f"bulk_forward{label}:");
+            if fill {
+                lines.push("    MOVB.P R11, 1(R10)");
+            } else {
+                lines.push("    MOVBU.P 1(R11), R13");
+                lines.push("    MOVB.P R13, 1(R10)");
+            }
+            lines.push("    SUBS $1, R12, R12");
+            lines.push(f"    BNE bulk_forward{label}");
+            lines.push(f"bulk_done{label}:");
+        },
+        Call { arguments, .. } | CallIndirect { arguments, .. } => emit_call(
+            lines,
+            inst,
+            arguments,
+            frame,
+        )?,
+        _ => return Err(ir::error(ir::ErrorKind::InvalidState, "x86 instruction in arm64 lowering")),
+    }
+    edits(lines, inst.after, frame.spills);
+    Ok(())
+}
+
+fn memory_opcode(width: isize, signed: bool) -> string {
+    match width {
+        1 => if signed {
+            "MOVB"
+        } else {
+            "MOVBU"
+        },
+        2 => if signed {
+            "MOVH"
+        } else {
+            "MOVHU"
+        },
+        4 => if signed {
+            "MOVW"
+        } else {
+            "MOVWU"
+        },
+        _ => "MOVD",
+    }
+}

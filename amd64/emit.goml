@@ -261,7 +261,7 @@ fn emit_stack_function(function: ir::Function, header: bool) -> Result[Compiled,
             temporary_slots = block.parameters.len();
         }
     }
-    let base = outgoing_bytes(function)?;
+    let base = abi::outgoing_bytes(function)?;
     let stack_slots = base / 8 + function.value_count() + temporary_slots
         + ((function.local_bytes() + 7) / 8);
     let locals = base + (function.value_count() + temporary_slots) * 8;
@@ -295,7 +295,7 @@ fn emit_stack_function(function: ir::Function, header: bool) -> Result[Compiled,
         for value in block.instructions {
             let start = lines.len();
             instruction(lines, value, base, function, locals, serial)?;
-            annotate(lines, start, function, value.location)?;
+            abi::annotate(lines, start, function, value.location)?;
         }
         let term = block.terminator.ok_or(
             ir::error(ir::ErrorKind::ControlFlow, "missing terminator"),
@@ -339,7 +339,7 @@ fn emit_stack_function(function: ir::Function, header: bool) -> Result[Compiled,
                 transfer(lines, yes, blocks, base + function.value_count() * 8, base);
             },
         }
-        annotate(lines, start, function, block.terminator_location)?;
+        abi::annotate(lines, start, function, block.terminator_location)?;
     }
     append_fill_routine(lines, function);
     Result::Ok(
@@ -350,6 +350,21 @@ fn emit_stack_function(function: ir::Function, header: bool) -> Result[Compiled,
 pub struct Package {
     pub assembly: string,
     pub declarations: string,
+}
+
+fn target_package(output: abi::Package) -> Package {
+    Package { assembly: output.assembly, declarations: output.declarations }
+}
+
+fn emit_data(module: ir::Module, output: Package) -> Result[Package, ir::Error] {
+    Ok(
+        target_package(
+            abi::emit_data(
+                module,
+                abi::Package { assembly: output.assembly, declarations: output.declarations },
+            )?,
+        ),
+    )
 }
 
 pub fn emit_stack_package(name: string, functions: Vec[ir::Function]) -> Result[Package, ir::Error] {
@@ -374,32 +389,6 @@ pub fn emit_stack_package(name: string, functions: Vec[ir::Function]) -> Result[
         declarations.push(compiled.declaration);
     }
     Result::Ok(Package { assembly: assembly.join("\n"), declarations: declarations.join("\n") })
-}
-
-fn outgoing_bytes(function: ir::Function) -> Result[isize, ir::Error] {
-    let mut size = 0;
-    for block in function.blocks() {
-        for instruction in block.instructions {
-            if let ir::Operation::MemoryCopy(_, _, n) = instruction.operation {
-                if function.small_length(n).is_none() && size < 24 {
-                    size = 24;
-                }
-            }
-            let signature = match instruction.operation {
-                Call(target, _) => Option::Some(target.signature()),
-                CallIndirect(sig, _, _) => Option::Some(sig),
-                _ => Option::None,
-            };
-            if let Some(sig) = signature {
-                let plan = abi::amd64_abi0_signature(sig)?;
-                let bytes = (plan.argument_bytes + 7) / 8 * 8;
-                if bytes > size {
-                    size = bytes;
-                }
-            }
-        }
-    }
-    Result::Ok(size)
 }
 
 pub fn emit_stack_module(name: string, module: ir::Module) -> Result[Package, ir::Error] {
@@ -931,14 +920,3 @@ fn emit_binary(
     normalize_small(lines, ty, destination);
 }
 
-fn annotate(lines: Vec[string], start: isize, function: ir::Function, location: Option[ir::SourceLoc]) -> Result[(), ir::Error] {
-    if let Some(id) = location {
-        let point = function.source_point(id)?;
-        let file = point.file.replace("\\", "\\\\").replace("\"", "\\\"");
-        let directive = f"#line {point.line} " + "\"" + file + "\"\n";
-        for i in start..lines.len() {
-            if lines[i].starts_with("    ") { lines[i] = directive + lines[i]; }
-        }
-    }
-    Ok(())
-}

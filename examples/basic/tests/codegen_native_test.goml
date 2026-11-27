@@ -320,119 +320,14 @@ fn native_i32_f64_stack_slots_and_float_edges_match_interpreter() -> () {
                 testing::expect_ok(ir::display(item.function), "IR"),
             ),
         );
-        lines.push("func Test" + item.function.name() + "(t *testing.T) {");
-        let parameters = item.function.parameter_types();
-        let results = item.function.result_types();
-        lines.push("cases := []struct {");
-        for index in 0..parameters.len() {
-            lines.push(f"p{index} " + abi::go_type(parameters[index]));
-        }
-        for index in 0..results.len() {
-            lines.push(f"w{index} " + abi::go_type(results[index]));
-        }
-        lines.push("}{");
-        for arguments in item.cases {
-            let expected = testing::expect_ok(
-                ir::interpret(item.function, arguments, 100000),
-                "typed interpretation",
-            );
-            let after = testing::expect_ok(
-                ir::interpret(simplified, arguments, 100000),
-                "optimized typed interpretation",
-            );
-            for position in 0..expected.len() {
-                if expected[position] != after[position] {
-                    match (expected[position], after[position]) {
-                        (ir::Datum::F64(a), ir::Datum::F64(b)) => testing::assert(
-                            item.function.name() == "Floating" && position < 4 && a != a && b != b,
-                        ),
-                        _ => testing::fail("typed optimizer mismatch"),
-                    }
-                }
-            }
-            let fields = Vec::new();
-            for value in arguments {
-                fields.push(typed_literal(value));
-            }
-            for value in expected {
-                fields.push(typed_literal(value));
-            }
-            lines.push("{" + fields.join(",") + "},");
-        }
-        lines.push("}");
-        lines.push("for index,tc := range cases {");
-        let inputs = Vec::new();
-        for index in 0..parameters.len() {
-            inputs.push(f"tc.p{index}");
-        }
-        let names = Vec::new();
-        for index in 0..results.len() {
-            names.push(f"r{index}");
-        }
-        for prefix in Vec::from_array(
-            ["", "baseline.", "constrained.", "spilled.", "optimized.", "optstack."],
-        ) {
-            lines.push("{");
-            lines.push(
-                names.join(",") + " := " + prefix + item.function.name() + "(" + inputs.join(",")
-                    + ")",
-            );
-            if item.function.name() == "IntegerToFloat" {
-                lines.push(
-                    "if r0 != float64(tc.p0) || r1 != float64(uint32(tc.p0)) || r2 != float64(tc.p1) || r3 != float64(uint64(tc.p1)) { t.Fatal(index, r0, r1, r2, r3) }",
-                );
-            }
-            if item.function.name() == "NarrowFloats" {
-                lines.push(
-                    "if r0 != float32(tc.p1) || r1 != float32(uint8(tc.p1)) || r2 != float32(tc.p2) || r3 != float32(uint16(tc.p2)) { t.Fatal(index,r0,r1,r2,r3) }",
-                );
-                lines.push(
-                    "x := math.Trunc(float64(tc.p0)); if r4 != int8(max(-128,min(127,x))) || uint8(r5) != uint8(max(0,min(255,x))) || r6 != int16(max(-32768,min(32767,x))) || uint16(r7) != uint16(max(0,min(65535,x))) { t.Fatal(index,r4,r5,r6,r7) }",
-                );
-            }
-            if item.function.name() == "SinglePrecision" {
-                lines.push(
-                    "for i,w := range []float32{tc.p0+tc.p1,tc.p0-tc.p1,tc.p0*tc.p1,tc.p0/tc.p1,min(tc.p0,tc.p1),max(tc.p0,tc.p1),-tc.p0,float32(math.Abs(float64(tc.p0))),float32(math.Sqrt(float64(tc.p0))),float32(math.Floor(float64(tc.p0))),float32(math.Ceil(float64(tc.p0))),float32(math.Trunc(float64(tc.p0))),float32(math.RoundToEven(float64(tc.p0)))} { got := [...]float32{r0,r1,r2,r3,r4,r5,r6,r7,r8,r9,r10,r11,r12}[i]; if math.Float32bits(got) != math.Float32bits(w) && !(math.IsNaN(float64(got)) && math.IsNaN(float64(w))) { t.Fatal(index, i, got, w) } }",
-                );
-                lines.push(
-                    "if r14 != float32(tc.p2) || r15 != float32(uint64(tc.p2)) {t.Fatal(index, r14, r15)}",
-                );
-            }
-            if item.function.name() == "FloatUnary" {
-                lines.push(
-                    "for i,w := range []float64{-tc.p0,math.Abs(tc.p0),math.Sqrt(tc.p0),math.Floor(tc.p0),math.Ceil(tc.p0),math.Trunc(tc.p0),math.RoundToEven(tc.p0)} { got := [...]float64{r0,r1,r2,r3,r4,r5,r6}[i]; if math.Float64bits(got) != math.Float64bits(w) && !(math.IsNaN(got) && math.IsNaN(w)) { t.Fatalf(\"case %d op %d: %x want %x\", index,i,math.Float64bits(got),math.Float64bits(w)) } }",
-                );
-            }
-            if item.function.name() == "Floating" {
-                lines.push(
-                    "if math.IsNaN(tc.p0) || math.IsNaN(tc.p1) { if !math.IsNaN(r4) || !math.IsNaN(r5) { t.Fatal(index, r4, r5) } } else if math.Float64bits(r4) != math.Float64bits(math.Min(tc.p0, tc.p1)) || math.Float64bits(r5) != math.Float64bits(math.Max(tc.p0, tc.p1)) { t.Fatal(index, r4, r5) }",
-                );
-            }
-            for position in 0..results.len() {
-                let condition = if results[position] == ir::Type::F32 {
-                    if position < 4 {
-                        f"math.Float32bits(r{position}) != math.Float32bits(tc.w{position}) && !(math.IsNaN(float64(r{position})) && math.IsNaN(float64(tc.w{position})))"
-                    } else {
-                        f"math.Float32bits(r{position}) != math.Float32bits(tc.w{position})"
-                    }
-                } else if results[position] == ir::Type::F64 {
-                    if item.function.name() == "Floating" && position < 4 {
-                        f"math.Float64bits(r{position}) != math.Float64bits(tc.w{position}) && !(math.IsNaN(r{position}) && math.IsNaN(tc.w{position}))"
-                    } else {
-                        f"math.Float64bits(r{position}) != math.Float64bits(tc.w{position})"
-                    }
-                } else {
-                    f"r{position} != tc.w{position}"
-                };
-                lines.push(
-                    "if " + condition
-                        + f" {{ t.Fatalf(\"{prefix}case %d result{position}: %v != %v\",index,r{position},tc.w{position}) }}",
-                );
-            }
-            lines.push("}");
-        }
-        lines.push("}");
-        lines.push("}");
+        typed_go_test(
+            lines,
+            item,
+            simplified,
+            Vec::from_array(
+                ["", "baseline.", "constrained.", "spilled.", "optimized.", "optstack."],
+            ),
+        );
     }
     testing::assert_ok(
         fs::write_file_structured(
@@ -491,4 +386,122 @@ fn native_i32_f64_stack_slots_and_float_edges_match_interpreter() -> () {
     );
     testing::assert(output.contains("PASS"));
     testing::assert_ok(fs::remove_dir_all(directory));
+}
+
+fn typed_go_test(
+    lines: Vec[string],
+    item: TypedCases,
+    simplified: ir::Function,
+    prefixes: Vec[string],
+) -> () {
+    lines.push("func Test" + item.function.name() + "(t *testing.T) {");
+    let parameters = item.function.parameter_types();
+    let results = item.function.result_types();
+    lines.push("cases := []struct {");
+    for index in 0..parameters.len() {
+        lines.push(f"p{index} " + abi::go_type(parameters[index]));
+    }
+    for index in 0..results.len() {
+        lines.push(f"w{index} " + abi::go_type(results[index]));
+    }
+    lines.push("}{");
+    for arguments in item.cases {
+        let expected = testing::expect_ok(
+            ir::interpret(item.function, arguments, 100000),
+            "typed interpretation",
+        );
+        let after = testing::expect_ok(
+            ir::interpret(simplified, arguments, 100000),
+            "optimized typed interpretation",
+        );
+        for position in 0..expected.len() {
+            if expected[position] != after[position] {
+                match (expected[position], after[position]) {
+                    (ir::Datum::F64(a), ir::Datum::F64(b)) => testing::assert(
+                        item.function.name() == "Floating" && position < 4 && a != a && b != b,
+                    ),
+                    _ => testing::fail("typed optimizer mismatch"),
+                }
+            }
+        }
+        let fields = Vec::new();
+        for value in arguments {
+            fields.push(typed_literal(value));
+        }
+        for value in expected {
+            fields.push(typed_literal(value));
+        }
+        lines.push("{" + fields.join(",") + "},");
+    }
+    lines.push("}");
+    lines.push("for index,tc := range cases {");
+    let inputs = Vec::new();
+    for index in 0..parameters.len() {
+        inputs.push(f"tc.p{index}");
+    }
+    let names = Vec::new();
+    for index in 0..results.len() {
+        names.push(f"r{index}");
+    }
+    for prefix in prefixes {
+        lines.push("{");
+        lines.push(
+            names.join(",") + " := " + prefix + item.function.name() + "(" + inputs.join(",") + ")",
+        );
+        if item.function.name() == "IntegerToFloat" {
+            lines.push(
+                "if r0 != float64(tc.p0) || r1 != float64(uint32(tc.p0)) || r2 != float64(tc.p1) || r3 != float64(uint64(tc.p1)) { t.Fatal(index, r0, r1, r2, r3) }",
+            );
+        }
+        if item.function.name() == "NarrowFloats" {
+            lines.push(
+                "if r0 != float32(tc.p1) || r1 != float32(uint8(tc.p1)) || r2 != float32(tc.p2) || r3 != float32(uint16(tc.p2)) { t.Fatal(index,r0,r1,r2,r3) }",
+            );
+            lines.push(
+                "x := math.Trunc(float64(tc.p0)); if r4 != int8(max(-128,min(127,x))) || uint8(r5) != uint8(max(0,min(255,x))) || r6 != int16(max(-32768,min(32767,x))) || uint16(r7) != uint16(max(0,min(65535,x))) { t.Fatal(index,r4,r5,r6,r7) }",
+            );
+        }
+        if item.function.name() == "SinglePrecision" {
+            lines.push(
+                "for i,w := range []float32{tc.p0+tc.p1,tc.p0-tc.p1,tc.p0*tc.p1,tc.p0/tc.p1,min(tc.p0,tc.p1),max(tc.p0,tc.p1),-tc.p0,float32(math.Abs(float64(tc.p0))),float32(math.Sqrt(float64(tc.p0))),float32(math.Floor(float64(tc.p0))),float32(math.Ceil(float64(tc.p0))),float32(math.Trunc(float64(tc.p0))),float32(math.RoundToEven(float64(tc.p0)))} { got := [...]float32{r0,r1,r2,r3,r4,r5,r6,r7,r8,r9,r10,r11,r12}[i]; if math.Float32bits(got) != math.Float32bits(w) && !(math.IsNaN(float64(got)) && math.IsNaN(float64(w))) { t.Fatal(index, i, got, w) } }",
+            );
+            lines.push(
+                "if r14 != float32(tc.p2) || r15 != float32(uint64(tc.p2)) {t.Fatal(index, r14, r15)}",
+            );
+        }
+        if item.function.name() == "FloatUnary" {
+            lines.push(
+                "for i,w := range []float64{-tc.p0,math.Abs(tc.p0),math.Sqrt(tc.p0),math.Floor(tc.p0),math.Ceil(tc.p0),math.Trunc(tc.p0),math.RoundToEven(tc.p0)} { got := [...]float64{r0,r1,r2,r3,r4,r5,r6}[i]; if math.Float64bits(got) != math.Float64bits(w) && !(math.IsNaN(got) && math.IsNaN(w)) { t.Fatalf(\"case %d op %d: %x want %x\", index,i,math.Float64bits(got),math.Float64bits(w)) } }",
+            );
+        }
+        if item.function.name() == "Floating" {
+            lines.push(
+                "if math.IsNaN(tc.p0) || math.IsNaN(tc.p1) { if !math.IsNaN(r4) || !math.IsNaN(r5) { t.Fatal(index, r4, r5) } } else if math.Float64bits(r4) != math.Float64bits(math.Min(tc.p0, tc.p1)) || math.Float64bits(r5) != math.Float64bits(math.Max(tc.p0, tc.p1)) { t.Fatal(index, r4, r5) }",
+            );
+        }
+        for position in 0..results.len() {
+            let condition = if results[position] == ir::Type::F32 {
+                if position < 4 {
+                    f"math.Float32bits(r{position}) != math.Float32bits(tc.w{position}) && !(math.IsNaN(float64(r{position})) && math.IsNaN(float64(tc.w{position})))"
+                } else {
+                    f"math.Float32bits(r{position}) != math.Float32bits(tc.w{position})"
+                }
+            } else if results[position] == ir::Type::F64 {
+                if item.function.name() == "Floating" && position < 4 {
+                    f"math.Float64bits(r{position}) != math.Float64bits(tc.w{position}) && !(math.IsNaN(r{position}) && math.IsNaN(tc.w{position}))"
+                } else {
+                    f"math.Float64bits(r{position}) != math.Float64bits(tc.w{position})"
+                }
+            } else {
+                f"r{position} != tc.w{position}"
+            };
+            lines.push(
+                "if " + condition
+                    + f" {{ t.Fatalf(\"{prefix}case %d result{position}: %v != %v\",index,r{position},tc.w{position}) }}",
+            );
+        }
+        lines.push("}");
+    }
+    lines.push("}");
+    lines.push("}");
 }
