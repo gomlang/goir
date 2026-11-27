@@ -191,3 +191,23 @@ fn checker_intersects_symbols_at_control_flow_joins() -> () {
         ir::ErrorKind::InvalidState,
     );
 }
+
+#[test]
+fn sparse_checker_meets_shared_cells_without_mutating_predecessors() -> () {
+    let state = SymbolState { cells: HashMap::new(), locations: HashMap::new() };
+    let budget = Ref::new(100);
+    let lane = 1000000;
+    testing::assert_ok(checker_replace(state, lane, Vec::from_array([4, 7]), budget));
+    testing::assert_ok(checker_replace(state, lane + 1, Vec::from_array([4]), budget));
+    let branch = testing::expect_ok(checker_copy_state(state, budget), "branch state");
+    testing::assert_ok(checker_replace(branch, lane, Vec::from_array([7]), budget));
+    testing::assert_ok(checker_replace(branch, lane + 1, Vec::new(), budget));
+    let joined = testing::expect_ok(checker_copy_state(state, budget), "join state");
+    testing::assert(testing::expect_ok(checker_meet(joined, branch, budget), "join changed"));
+    testing::assert(!testing::expect_ok(checker_meet(joined, branch, budget), "stable join"));
+    testing::assert(checker_cell(joined, lane) == Vec::from_array([7]));
+    testing::assert(joined.cells.get(lane + 1).is_none());
+    testing::assert(joined.locations.get(4).is_none());
+    testing::assert(state.locations.get(4).unwrap_or(Vec::new()) == Vec::from_array([lane, lane + 1]));
+    testing::assert(checker_cell(state, lane) == Vec::from_array([4, 7]));
+}

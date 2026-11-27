@@ -113,7 +113,7 @@ fn checker_replace(state: SymbolState, lane: isize, values: Vec[isize], budget: 
 }
 
 fn checker_copy_state(input: SymbolState, budget: Ref[isize]) -> Result[SymbolState, ir::Error] {
-    // Cells are immutable after publication. Each transfer owns its reverse index and outer vector.
+    // Cells are immutable after publication. Each transfer owns its reverse index and lane map.
     let out = SymbolState { cells: HashMap::new(), locations: HashMap::new() };
     for (i, cell) in input.cells.entries() {
         spend(budget)?;
