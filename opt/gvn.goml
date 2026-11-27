@@ -47,7 +47,8 @@ fn expression_key(operation: ir::Operation) -> string {
         _ => operation,
     };
     match normalized {
-        MemoryCopy(_, _, _) | MemoryFill(_, _, _) | Load { .. } | Store { .. } => "effectful",
+        Load { ty, ptr, offset, width, ext, .. } => f"load:{ty.name()}:{ptr.index()}:{offset}:{width}:{ext.text()}",
+        MemoryCopy(_, _, _) | MemoryFill(_, _, _) | Store { .. } => "effectful",
         StackAddr(slot, offset) => f"stackaddr:{slot.index()}:{offset}",
         GlobalAddr(id) => f"global:{id.index()}",
         PtrAdd(a, b) => f"ptradd:{a.index()}:{b.index()}",
@@ -108,7 +109,8 @@ fn number_values_with_calls(
         for instruction in block.instructions {
             spend(budget)?;
             let operation = resolve_operation(instruction.operation, aliases, budget)?;
-            if !observable_operation(operation, summaries) && instruction.results.len() == 1 {
+            if (!observable_operation(operation, summaries) || immutable_load(operation))
+                && instruction.results.len() == 1 {
                 let result = instruction.results[0];
                 if aliases[result.index()].is_none() {
                     let key = expression_key(operation);

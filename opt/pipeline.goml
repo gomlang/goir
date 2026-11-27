@@ -79,7 +79,7 @@ fn run_pipeline_budget(
     let sequence = Vec::from_array(
         [Pass::Scalar, Pass::PromoteSlots, Pass::Scalar, Pass::Hoist, Pass::Scalar],
     );
-    let mut current = function;
+    let mut current = scalarize(function, budget)?;
     let mut previous = if profile {
         Option::Some(snapshot(current, budget)?)
     } else {

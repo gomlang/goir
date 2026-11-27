@@ -187,19 +187,20 @@ fn promote_slots(checked: ir::VerifiedFunction, budget: Ref[isize]) -> Result[
     if slots.is_empty() {
         return Result::Ok(checked)
     }
-    for slot in slots {
-        if function.stack_descriptor(slot)?.kind == ir::StackKind::Addressable {
-            return local_memory(checked, budget)
+    let source = function.blocks();
+    let mut addressable = false;
+    for block in source {
+        for ins in block.instructions {
+            if let ir::Operation::StackAddr(_,_) = ins.operation { addressable = true; }
         }
     }
-    let source = function.blocks();
     let live = slot_liveness(source, slots.len(), budget)?;
     if !promotion_fits(function, live, budget)? {
         return local_memory(checked, budget)
     }
     let graph = analysis::analyze_verified(checked, budget)?.graph();
     let reconstruction = ir::Reconstruction::new(checked)?;
-    reconstruction.remove_stack_slots()?;
+    if !addressable { reconstruction.remove_stack_slots()?; }
     let blocks = Vec::from_array([reconstruction.entry()]);
     for index in 1..source.len() {
         let types = Vec::new();

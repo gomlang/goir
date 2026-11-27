@@ -66,7 +66,8 @@ fn eliminate_with_calls(
                 spend(budget)?;
                 dependencies[result.index()] = operands;
             }
-            if observable_operation(instruction.operation, summaries) {
+            if observable_operation(instruction.operation, summaries)
+                && !removable(instruction.operation) {
                 roots.extend(operands);
             }
         }
@@ -119,7 +120,8 @@ fn eliminate_with_calls(
         let instructions = Vec::new();
         for instruction in block.instructions {
             spend(budget)?;
-            let mut needed = observable_operation(instruction.operation, summaries);
+            let mut needed = observable_operation(instruction.operation, summaries)
+                && !removable(instruction.operation);
             for result in instruction.results {
                 spend(budget)?;
                 needed = needed || live[result.index()];

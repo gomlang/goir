@@ -1,0 +1,191 @@
+package opt;
+
+use ecosystem::goir as ir;
+use ecosystem::goir::analysis;
+
+struct FieldAddress {
+    slot: isize,
+    offset: isize,
+}
+
+struct ScalarField {
+    address: FieldAddress,
+    ty: ir::Type,
+}
+
+fn scalarize(checked: ir::VerifiedFunction, budget: Ref[isize]) -> Result[
+    ir::VerifiedFunction,
+    ir::Error,
+] {
+    let f = checked.function();
+    let slots = f.stack_slots();
+    let eligible = Vec::new();
+    let mut found = false;
+    for slot in slots {
+        let aggregate = f.stack_descriptor(slot)?.kind == ir::StackKind::Addressable;
+        found = found || aggregate;
+        eligible.push(aggregate);
+    }
+    if !found {
+        return Ok(checked)
+    }
+    let blocks = f.blocks();
+    let graph = analysis::analyze_verified(checked, budget)?.graph();
+    let provenance: Vec[Option[FieldAddress]] = Vec::new();
+    let constants: Vec[Option[i64]] = Vec::new();
+    for _ in 0..f.value_count() {
+        provenance.push(None);
+        constants.push(None);
+    }
+    for index in graph.reverse_postorder() {
+        for ins in blocks[index].instructions {
+            spend(budget)?;
+            match ins.operation {
+                Constant(ir::Datum::I64(n)) => {
+                    constants[ins.results[0].index()] = Some(n);
+                },
+                StackAddr(slot, offset) => {
+                    provenance[ins.results[0].index()] = Some(
+                        FieldAddress { slot: slot.index(), offset: offset.to_isize() },
+                    );
+                },
+                PtrAdd(ptr, n) => if let Some(base) = provenance[ptr.index()] {
+                    match constants[n.index()] {
+                        Some(delta) => {
+                            let size = f.stack_descriptor(slots[base.slot])?.size;
+                            if delta >= -base.offset.to_i64()
+                                && delta <= (size - base.offset).to_i64() {
+                                provenance[ins.results[0].index()] = Some(
+                                    FieldAddress {
+                                        slot: base.slot,
+                                        offset: base.offset + delta.to_isize(),
+                                    },
+                                );
+                            } else {
+                                eligible[base.slot] = false;
+                            }
+                        },
+                        None => {
+                            eligible[base.slot] = false;
+                        },
+                    }
+                },
+                _ => (),
+            }
+        }
+    }
+    let fields: Vec[ScalarField] = Vec::new();
+    let bytes: HashMap[(isize, isize), isize] = HashMap::new();
+    let replacements: Vec[Vec[isize]] = Vec::new();
+    for block in blocks {
+        let row = Vec::new();
+        for ins in block.instructions {
+            spend(budget)?;
+            row.push(-1);
+            let position = row.len() - 1;
+            let access: Option[(ir::Value, i32, isize, ir::Type, ir::MemFlags)] = match ins.operation {
+                Load { ty, ptr, offset, width, ext: ir::MemExtend::Exact, flags } => Some(
+                    (ptr, offset, width, ty, flags),
+                ),
+                Store { ptr, value, offset, width, flags } => {
+                    if let Some(address) = provenance[value.index()] {
+                        eligible[address.slot] = false;
+                    }
+                    Some((ptr, offset, width, f.value_type(value)?, flags))
+                },
+                PtrAdd(_, _) | StackAddr(_, _) => None,
+                _ => {
+                    for operand in ir::operands(ins.operation) {
+                        if let Some(address) = provenance[operand.index()] {
+                            eligible[address.slot] = false;
+                        }
+                    }
+                    None
+                },
+            };
+            if let Some((ptr, offset, width, ty, flags)) = access {
+                if let Some(base) = provenance[ptr.index()] {
+                    let start = base.offset + offset.to_isize();
+                    let desc = f.stack_descriptor(slots[base.slot])?;
+                    if start < 0 || start > desc.size - width || width != ty.memory_bytes()
+                        || (flags.aligned && (desc.offset + start) % width != 0) {
+                        eligible[base.slot] = false;
+                        continue;
+                    }
+                    let field = bytes.get((base.slot, start)).unwrap_or(fields.len());
+                    if field == fields.len() {
+                        fields.push(
+                            ScalarField {
+                                address: FieldAddress { slot: base.slot, offset: start },
+                                ty,
+                            },
+                        );
+                    }
+                    if fields[field].address.offset != start || fields[field].ty != ty {
+                        eligible[base.slot] = false;
+                    }
+                    for i in 0..width {
+                        let key = (base.slot, start + i);
+                        if bytes.get(key).unwrap_or(field) != field {
+                            eligible[base.slot] = false;
+                        }
+                        bytes.set(key, field);
+                    }
+                    row[position] = field;
+                }
+            }
+        }
+        let term = terminator(block)?;
+        let escaping = match term {
+            Return(results) => results,
+            _ => Vec::new(),
+        };
+        for edge in ir::successors(term) {
+            escaping.extend(edge.arguments);
+        }
+        for value in escaping {
+            if let Some(addr) = provenance[value.index()] {
+                eligible[addr.slot] = false;
+            }
+        }
+        replacements.push(row);
+    }
+    let indices = Vec::new();
+    let types = Vec::new();
+    for field in fields {
+        indices.push(slots.len() + types.len());
+        if eligible[field.address.slot] {
+            types.push(field.ty);
+        }
+    }
+    if types.is_empty() {
+        return Ok(checked)
+    }
+    let extended = match checked.with_scalar_slots(types) {
+        Ok(f) => f,
+        Err(e) => if e.kind == ir::ErrorKind::LimitExceeded {
+            return Ok(checked)
+        } else {
+            return Err(e)
+        },
+    };
+    let expanded = extended.function().stack_slots();
+    let body = extended.function().blocks();
+    for block in body {
+        for i in 0..block.instructions.len() {
+            spend(budget)?;
+            let field = replacements[block.id.index()][i];
+            if field < 0 || !eligible[fields[field].address.slot] {
+                continue
+            }
+            let ins = block.instructions[i];
+            let slot = expanded[indices[field]];
+            let op = match ins.operation {
+                Store { value, .. } => ir::Operation::StackStore(slot, value),
+                _ => ir::Operation::StackLoad(slot),
+            };
+            block.instructions[i] = ir::Instruction { operation: op, ..ins };
+        }
+    }
+    ir::rewrite_verified(extended, body)
+}

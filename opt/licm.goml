@@ -210,6 +210,7 @@ fn hoist_loop(
         }
         selected.push(row);
     }
+    let writes = written_regions(blocks, natural_loop.blocks, budget)?;
     let ordered = Vec::new();
     let mut changed = true;
     while changed {
@@ -222,7 +223,8 @@ fn hoist_loop(
                 spend(budget)?;
                 let instruction = blocks[index].instructions[position];
                 if selected[index][position]
-                    || observable_operation(instruction.operation, summaries)
+                    || (observable_operation(instruction.operation, summaries)
+                        && !can_hoist(instruction.operation, writes))
                     || instruction.results.len() != 1 {
                     continue;
                 }

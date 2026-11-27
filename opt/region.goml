@@ -1,0 +1,143 @@
+package opt;
+
+use ecosystem::goir as ir;
+
+fn removable(operation: ir::Operation) -> bool {
+    if let ir::Operation::Load { flags, .. } = operation {
+        return flags.notrap
+    }
+    !operation.has_effects()
+}
+
+fn immutable_load(operation: ir::Operation) -> bool {
+    if let ir::Operation::Load { flags, .. } = operation {
+        return flags.region == ir::AliasRegion::ImmutableGlobal && flags.notrap
+    }
+    false
+}
+
+struct RememberedStore {
+    value: ir::Value,
+    ptr: ir::Value,
+    offset: i32,
+    width: isize,
+    position: isize,
+}
+
+fn region_key(region: ir::AliasRegion) -> isize {
+    match region {
+        Unknown => -1,
+        Heap => -2,
+        ImmutableGlobal => -3,
+        SliceHeader => -4,
+        ClosureEnv => -5,
+        StackSlot(id) => id,
+    }
+}
+
+fn forward_stores(
+    function: ir::Function,
+    blocks: Vec[ir::BlockData],
+    aliases: Vec[Option[ir::Value]],
+    budget: Ref[isize],
+) -> Result[(), ir::Error] {
+    for index in 0..blocks.len() {
+        let mut stores: HashMap[isize, RememberedStore] = HashMap::new();
+        let mut dead: HashMap[isize, isize] = HashMap::new();
+        let block = blocks[index];
+        let remove: Vec[bool] = Vec::new();
+        for pos in 0..block.instructions.len() {
+            spend(budget)?;
+            remove.push(false);
+            let ins = block.instructions[pos];
+            let op = resolve_operation(ins.operation, aliases, budget)?;
+            if op.effects().may_trap {
+                dead = HashMap::new();
+            }
+            match op {
+                Store { value, ptr, offset, width, flags } => {
+                    let key = region_key(flags.region);
+                    if let Some(last) = stores.get(key) {
+                        if last.ptr == ptr && last.offset == offset && last.width == width
+                            && dead.get(key) == Option::Some(last.position) {
+                            remove[last.position] = true;
+                        }
+                    }
+                    if key == -1 {
+                        stores = HashMap::new();
+                        dead = HashMap::new();
+                    } else {
+                        stores.remove(-1);
+                        dead.remove(-1);
+                    }
+                    stores.set(key, RememberedStore { value, ptr, offset, width, position: pos });
+                    if flags.notrap {
+                        dead.set(key, pos);
+                    }
+                },
+                Load { ty, ptr, offset, width, ext, flags } => {
+                    let key = region_key(flags.region);
+                    if let Some(last) = stores.get(key) {
+                        if ext == ir::MemExtend::Exact && last.ptr == ptr && last.offset == offset
+                            && last.width == width
+                            && function.value_type(last.value)? == ty
+                            && flags.notrap {
+                            aliases[ins.results[0].index()] = Some(last.value);
+                            remove[pos] = true;
+                            continue;
+                        }
+                    }
+                    if key == -1 {
+                        dead = HashMap::new();
+                    } else {
+                        dead.remove(-1);
+                        dead.remove(key);
+                    }
+                },
+                Call(_, _) | CallIndirect(_, _, _) | MemoryCopy(_, _, _) | MemoryFill(_, _, _) => {
+                    stores = HashMap::new();
+                    dead = HashMap::new();
+                },
+                _ => (),
+            }
+        }
+        let kept = Vec::new();
+        for pos in 0..remove.len() {
+            if !remove[pos] {
+                kept.push(block.instructions[pos]);
+            }
+        }
+        blocks[index] = ir::BlockData { instructions: kept, ..block };
+    }
+    Ok(())
+}
+
+fn written_regions(blocks: Vec[ir::BlockData], members: Vec[isize], budget: Ref[isize]) -> Result[
+    HashMap[isize, bool],
+    ir::Error,
+] {
+    let writes = HashMap::new();
+    for index in members {
+        for ins in blocks[index].instructions {
+            spend(budget)?;
+            match ins.operation {
+                Store { flags, .. } => writes.set(region_key(flags.region), true),
+                StackStore(_, _) => (),
+                _ => if ins.operation.effects().writes_memory {
+                    writes.set(-1, true);
+                },
+            }
+        }
+    }
+    Ok(writes)
+}
+
+fn can_hoist(op: ir::Operation, writes: HashMap[isize, bool]) -> bool {
+    if let ir::Operation::Load { flags, .. } = op {
+        let key = region_key(flags.region);
+        return flags.notrap
+            && (flags.region == ir::AliasRegion::ImmutableGlobal || writes.len() == 0
+                || (key != -1 && !writes.contains(-1) && !writes.contains(key)))
+    }
+    !op.has_effects()
+}

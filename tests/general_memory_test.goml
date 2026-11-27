@@ -86,3 +86,62 @@ fn interpreter_rejects_pointer_to_returned_frame() -> () {
         ir::ErrorKind::ArithmeticTrap,
     );
 }
+
+#[test]
+fn aggregate_fields_promote_and_overlapping_views_keep_memory_semantics() -> () {
+    let text = "function Fields(i64) -> (i64) {\nslot0: bytes 24 align 8\nblock0(v0: i64):\nv1: ptr = stack_addr slot0, 8\nstore 8 slot0 checked aligned v0, v1, 0\nv2: i64 = load i64 8 exact slot0 checked aligned v1, 0\nreturn v2\n}";
+    let function = testing::expect_ok(
+        opt::simplify(testing::expect_ok(reader::read(text), "read")),
+        "sroa",
+    );
+    testing::assert_eq(function.stack_slots().len(), 0);
+    testing::assert_eq(function.blocks()[0].instructions.len(), 0);
+    let overlap = text.replace(
+        "load i64 8 exact slot0 checked aligned v1, 0",
+        "load i64 2 signed slot0 checked unaligned v1, 1",
+    );
+    let function = testing::expect_ok(
+        opt::simplify(testing::expect_ok(reader::read(overlap), "read")),
+        "mixed access",
+    );
+    testing::assert_eq(function.stack_slots().len(), 1);
+    testing::assert(
+        testing::expect_ok(
+            ir::interpret(function, Vec::from_array([ir::Datum::I64(0xffee00)]), 100),
+            "read signed",
+        )
+            == Vec::from_array([ir::Datum::I64(-18)]),
+    );
+}
+
+#[test]
+fn nonaliasing_store_preserves_forwarding_and_observable_overwrites() -> () {
+    let text = "function Forward(ptr, ptr, i64, i64) -> (i64) {\nblock0(v0: ptr, v1: ptr, v2: i64, v3: i64):\nstore 8 heap notrap aligned v2, v0, 0\nstore 8 closure_env notrap aligned v2, v1, 0\nv4: i64 = load i64 8 exact heap notrap aligned v0, 0\nstore 8 heap notrap aligned v3, v0, 0\nreturn v4\n}";
+    let source = testing::expect_ok(reader::read(text), "read");
+    let f = testing::expect_ok(opt::simplify(source), "optimize");
+    testing::assert_eq(f.blocks()[0].instructions.len(), 2);
+    let unknown = testing::expect_ok(reader::read(text.replace("closure_env", "unknown")), "read");
+    testing::assert_eq(
+        testing::expect_ok(opt::simplify(unknown), "conservative").blocks()[0].instructions.len(),
+        4,
+    );
+}
+
+#[test]
+fn immutable_global_loads_number_across_blocks_and_hoist_out_of_loops() -> () {
+    let text = "function Loop(ptr, i64) -> (i64) {\nblock0(v0: ptr, v1: i64):\nv2: i64 = iconst 0\njump block1(v1, v2)\nblock1(v3: i64, v4: i64):\nv5: bool = icmp slt v2, v3\nbrif v5, block2(), block3()\nblock2():\nv6: i64 = load i64 8 exact immutable notrap aligned v0, 0\nv7: i64 = load i64 8 exact immutable notrap aligned v0, 0\nv8: i64 = iadd v6, v7\nv9: i64 = iadd v8, v4\nv10: i64 = iconst 1\nv11: i64 = isub v3, v10\njump block1(v11, v9)\nblock3():\nreturn v4\n}";
+    let f = testing::expect_ok(
+        opt::simplify(testing::expect_ok(reader::read(text), "read")),
+        "optimize",
+    );
+    let mut count = 0;
+    for block in f.blocks() {
+        for ins in block.instructions {
+            if let ir::Operation::Load { .. } = ins.operation {
+                testing::assert_eq(block.id.index(), 0);
+                count += 1;
+            }
+        }
+    }
+    testing::assert_eq(count, 1);
+}

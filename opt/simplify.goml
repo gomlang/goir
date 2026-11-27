@@ -391,6 +391,7 @@ fn simplify_once(checked: ir::VerifiedFunction, budget: Ref[isize]) -> Result[
         };
     }
     let blocks = materialize_parameters(blocks, constants, budget)?;
+    forward_stores(function, blocks, aliases, budget)?;
     let blocks = number_values(blocks, aliases, constants, budget)?;
     ir::rewrite_verified(checked, eliminate(blocks, function.value_count(), budget)?)
 }

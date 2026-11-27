@@ -147,7 +147,7 @@ fn frame(function: Function, arguments: Vec[Datum], destinations: Vec[Value], me
             for _ in 0..desc.size {
                 bytes.push(0);
             }
-            slots.push(memory.add(bytes, false)?);
+            slots.push(memory.add(bytes, false, desc.offset % 8)?);
         } else {
             slots.push(0);
         }

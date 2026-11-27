@@ -1,6 +1,7 @@
 package goir;
 
 struct MemoryPage {
+    alignment_offset: isize,
     bytes: Vec[u8],
     readonly: bool,
 }
@@ -16,20 +17,23 @@ impl VirtualMemory {
         let memory = VirtualMemory { pages: HashMap::new(), size: Ref::new(0), next: Ref::new(1) };
         if let Some(module) = module {
             for object in module.data_objects {
-                memory.add(object.initial_bytes(), object.readonly)?;
+                memory.add(object.initial_bytes(), object.readonly, 0)?;
             }
         }
         Ok(memory)
     }
 
-    fn add(self: VirtualMemory, bytes: Vec[u8], readonly: bool) -> Result[i64, Error] {
+    fn add(self: VirtualMemory, bytes: Vec[u8], readonly: bool, alignment_offset: isize) -> Result[
+        i64,
+        Error,
+    ] {
         if bytes.len() > 8388608 - self.size.get() || self.next.get() >= 2147483648 {
             return Err(error(ErrorKind::LimitExceeded, "interpreter virtual memory exhausted"))
         }
         let id = self.next.get();
         self.next.set(id + 1);
         self.size.set(self.size.get() + bytes.len());
-        self.pages.set(id, MemoryPage { bytes, readonly });
+        self.pages.set(id, MemoryPage { bytes, readonly, alignment_offset });
         Ok(id << 32)
     }
 
@@ -52,7 +56,7 @@ impl VirtualMemory {
         if start < 0 || start > page.bytes.len().to_i64() - width.to_i64() {
             return Err(error(ErrorKind::ArithmeticTrap, "memory access out of bounds"))
         }
-        if aligned && start % width.to_i64() != 0 {
+        if aligned && (start + page.alignment_offset.to_i64()) % width.to_i64() != 0 {
             return Err(error(ErrorKind::ArithmeticTrap, "misaligned memory access"))
         }
         if write && page.readonly {

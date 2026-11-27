@@ -136,3 +136,13 @@ impl Reconstruction {
         Result::Ok(output)
     }
 }
+
+impl VerifiedFunction {
+    pub fn with_scalar_slots(self: VerifiedFunction, types:Vec[Type]) -> Result[VerifiedFunction,Error] {
+        let cloned = rewrite_verified(self,self.function().blocks())?;
+        let function = cloned.function();
+        let builder = Builder { function, current:Ref::new(function.body[0].id), finished:Ref::new(false) };
+        for ty in types { builder.stack_slot(ty)?; }
+        verified(function)
+    }
+}
