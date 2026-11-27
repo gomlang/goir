@@ -290,7 +290,10 @@ impl Instruction {
             ),
             StackStore { .. } => Vec::from_array([Clobber::Fixed(FixedReg::AX)]),
             FloatImmediate { .. } => Vec::from_array([Clobber::Fixed(FixedReg::AX)]),
-            FloatBinary { .. } | FloatBinaryStack { .. } => Vec::new(),
+            FloatBinary { op, .. } | FloatBinaryStack { op, .. } => match op {
+                Fmin | Fmax => Vec::from_array([Clobber::Flags, Clobber::Fixed(FixedReg::AX)]),
+                _ => Vec::new(),
+            },
             Divide { .. } => Vec::from_array(
                 [Clobber::Flags, Clobber::Fixed(FixedReg::AX), Clobber::Fixed(FixedReg::DX)],
             ),

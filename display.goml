@@ -169,6 +169,8 @@ impl FloatOp {
             Sub => "fsub",
             Mul => "fmul",
             Div => "fdiv",
+            Fmin => "fmin",
+            Fmax => "fmax",
         }
     }
 }

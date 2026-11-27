@@ -101,9 +101,12 @@ fn allocated_instruction(
         },
         FloatBinaryStack { op, slot, .. } => {
             let offset = locals + slot.index() * 8;
-            lines.push(
-                "    " + float_opcode(op) + f" {offset}(SP), "
-                    + place_at(operands[1].location, base),
+            emit_float_binary(
+                lines,
+                op,
+                f"{offset}(SP)",
+                place_at(operands[1].location, base),
+                serial,
             );
         },
         BinaryImmediate { op, dst, value, .. } => lines.push(
@@ -141,9 +144,12 @@ fn allocated_instruction(
                     + place_at(operands[3].location, base),
             );
         },
-        FloatBinary { op, .. } => lines.push(
-            "    " + float_opcode(op) + " " + place_at(operands[1].location, base) + ", "
-                + place_at(operands[2].location, base),
+        FloatBinary { op, .. } => emit_float_binary(
+            lines,
+            op,
+            place_at(operands[1].location, base),
+            place_at(operands[2].location, base),
+            serial,
         ),
         FloatCompare { cc, .. } => float_compare(lines, cc),
         FloatSelect { .. } => {

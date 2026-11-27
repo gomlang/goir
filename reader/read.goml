@@ -115,12 +115,14 @@ fn instruction(cursor: Cursor, references: Vec[ir::FuncRef]) -> Result[ParsedIns
                 )?.to_i64(),
             ),
         ),
-        "fadd" | "fsub" | "fmul" | "fdiv" => {
+        "fadd" | "fsub" | "fmul" | "fdiv" | "fmin" | "fmax" => {
             let op = match name {
                 "fadd" => ir::FloatOp::Add,
                 "fsub" => ir::FloatOp::Sub,
                 "fmul" => ir::FloatOp::Mul,
-                _ => ir::FloatOp::Div,
+                "fdiv" => ir::FloatOp::Div,
+                "fmin" => ir::FloatOp::Fmin,
+                _ => ir::FloatOp::Fmax,
             };
             let left = value_id(cursor)?;
             cursor.expect(",")?;

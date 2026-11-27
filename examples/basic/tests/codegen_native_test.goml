@@ -67,7 +67,7 @@ fn typed_i32() -> ir::Function {
 
 fn typed_float() -> ir::Function {
     let types = Vec::new();
-    for _ in 0..4 {
+    for _ in 0..6 {
         types.push(ir::Type::F64);
     }
     for _ in 0..4 {
@@ -85,7 +85,14 @@ fn typed_float() -> ir::Function {
     let p = testing::expect_ok(b.parameters(b.entry()), "parameters");
     let out = Vec::new();
     for op in Vec::from_array(
-        [ir::FloatOp::Add, ir::FloatOp::Sub, ir::FloatOp::Mul, ir::FloatOp::Div],
+        [
+            ir::FloatOp::Add,
+            ir::FloatOp::Sub,
+            ir::FloatOp::Mul,
+            ir::FloatOp::Div,
+            ir::FloatOp::Fmin,
+            ir::FloatOp::Fmax,
+        ],
     ) {
         out.push(testing::expect_ok(b.fbinary(op, p[0], p[1]), "float operation"));
     }
@@ -375,6 +382,11 @@ fn native_i32_f64_stack_slots_and_float_edges_match_interpreter() -> () {
                 names.join(",") + " := " + prefix + item.function.name() + "(" + inputs.join(",")
                     + ")",
             );
+            if item.function.name() == "Floating" {
+                lines.push(
+                    "if math.IsNaN(tc.p0) || math.IsNaN(tc.p1) { if !math.IsNaN(r4) || !math.IsNaN(r5) { t.Fatal(index, r4, r5) } } else if math.Float64bits(r4) != math.Float64bits(math.Min(tc.p0, tc.p1)) || math.Float64bits(r5) != math.Float64bits(math.Max(tc.p0, tc.p1)) { t.Fatal(index, r4, r5) }",
+                );
+            }
             for position in 0..results.len() {
                 let condition = if results[position] == ir::Type::F64 {
                     if item.function.name() == "Floating" && position < 4 {

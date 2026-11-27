@@ -60,7 +60,7 @@ registry dependencies track the repository default branch. Sources use `.goml`.
 | Integer operations | `Add`, `Sub`, `Mul`, `And`, `Or`, `Xor`, masked `Shl`/`ShrU`/`ShrS`, rotations `Rotl`/`Rotr`, checked `ShlChecked`/`ShrUChecked`/`ShrSChecked`, `DivS`/`DivU`/`RemS`/`RemU` |
 | Integer comparisons | `icmp`: `Equal`, `NotEqual`, signed and unsigned less-than/less-or-equal |
 | Integer conversions | `convert`: `IntConversion::SignExtend`, `ZeroExtend`, `Truncate` |
-| Floating-point operations | `fbinary`: `FloatOp::Add`, `Sub`, `Mul`, `Div`; `fcmp`: `FloatCC::Equal`, `NotEqual`, `Less`, `LessEqual` |
+| Floating-point operations | `fbinary`: `FloatOp::Add`, `Sub`, `Mul`, `Div`, `Fmin`, `Fmax`; `fcmp`: `FloatCC::Equal`, `NotEqual`, `Less`, `LessEqual` |
 | Private memory | `stack_slot(type)`, `stack_load(slot)`, `stack_store(slot, value)` |
 | Selection | `select(condition, yes, no)` for values of the same supported type |
 | Control flow | `jump`, `branch`, `ret`; edges carry block arguments |
@@ -176,6 +176,8 @@ without fast-math identities, reassociation or contraction. Comparisons follow
 IEEE behavior: equality, less-than and less-or-equal are false if either operand
 is NaN; not-equal is true. Positive and negative zero compare equal. Arithmetic
 NaN payloads are unspecified; constants, selections and copies preserve bits.
+`fmin` and `fmax` propagate either NaN as a canonical quiet NaN. For mixed
+signed zeroes, the minimum is negative zero and the maximum is positive zero.
 `select` takes already-computed SSA values and does not evaluate a branch lazily.
 
 `Datum::bits()` and `datum_from_bits(type, bits)` expose scalar bit patterns.

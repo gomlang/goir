@@ -100,7 +100,7 @@ fn instruction(
         FloatBinary(op, left, right) => {
             load(lines, left, "X0", base);
             load(lines, right, "X1", base);
-            lines.push("    " + float_opcode(op) + " X1, X0");
+            emit_float_binary(lines, op, "X1", "X0", serial);
             save(lines, value.results[0], "X0", base);
             return Result::Ok(())
         },
@@ -358,13 +358,56 @@ fn conversion_opcode(op: ir::IntConversion) -> string {
     }
 }
 
-fn float_opcode(op: ir::FloatOp) -> string {
-    match op {
+fn emit_float_binary(
+    lines: Vec[string],
+    op: ir::FloatOp,
+    right: string,
+    dst: string,
+    serial: Ref[isize],
+) -> () {
+    let opcode = match op {
         Add => "ADDSD",
         Sub => "SUBSD",
         Mul => "MULSD",
         Div => "DIVSD",
-    }
+        Fmin | Fmax => {
+            let label = serial.get();
+            serial.set(label + 1);
+            let minimum = op == ir::FloatOp::Fmin;
+            lines.push(f"    UCOMISD {right}, {dst}");
+            lines.push(f"    JPS float_nan{label}");
+            let keep = if minimum {
+                "JCS"
+            } else {
+                "JHI"
+            };
+            let take = if minimum {
+                "JHI"
+            } else {
+                "JCS"
+            };
+            lines.push(f"    {keep} float_done{label}");
+            lines.push(f"    {take} float_take{label}");
+            // Equal zeroes can differ in sign. Keep the preferred sign when present.
+            lines.push(f"    MOVQ {dst}, AX");
+            lines.push("    TESTQ AX, AX");
+            let signed = if minimum {
+                "JMI"
+            } else {
+                "JPL"
+            };
+            lines.push(f"    {signed} float_done{label}");
+            lines.push(f"float_take{label}:");
+            lines.push(f"    MOVSD {right}, {dst}");
+            lines.push(f"    JMP float_done{label}");
+            lines.push(f"float_nan{label}:");
+            lines.push("    MOVQ $9221120237041090560, AX");
+            lines.push(f"    MOVQ AX, {dst}");
+            lines.push(f"float_done{label}:");
+            return
+        },
+    };
+    lines.push(f"    {opcode} {right}, {dst}");
 }
 
 fn abi_load_opcode(ty: ir::Type) -> string {

@@ -58,6 +58,8 @@ pub enum FloatOp {
     Sub,
     Mul,
     Div,
+    Fmin,
+    Fmax,
 }
 
 #[derive(Debug, PartialEq, Eq)]

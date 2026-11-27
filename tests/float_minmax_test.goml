@@ -1,0 +1,55 @@
+package tests;
+
+use ecosystem::goir as ir;
+use ecosystem::goir::opt;
+use ecosystem::goir::reader;
+use std::testing;
+
+#[test]
+fn float_minmax_text_and_fold_preserve_ieee_bits() -> () {
+    let negative_zero: i64 = -9223372036854775808;
+    let nan: i64 = 9221120237041090560;
+    for (a, b, minimum, maximum) in Vec::from_array(
+        [
+            (0, negative_zero, negative_zero, 0),
+            (negative_zero, negative_zero, negative_zero, negative_zero),
+            (1, 0, 0, 1),
+            (-4503599627370496, 9218868437227405312, -4503599627370496, 9218868437227405312),
+            (nan + 43, -4503599627370496, nan, nan),
+            (9218868437227405312, nan + 43, nan, nan),
+        ],
+    ) {
+        for (left, right) in Vec::from_array([(a, b), (b, a)]) {
+            let builder = testing::expect_ok(
+                ir::Builder::new(
+                    "FloatMinMax",
+                    Vec::new(),
+                    Vec::from_array([ir::Type::F64, ir::Type::F64]),
+                ),
+                "builder",
+            );
+            let x = testing::expect_ok(builder.fconst(float64_from_bits(left.to_u64())), "left");
+            let y = testing::expect_ok(builder.fconst(float64_from_bits(right.to_u64())), "right");
+            let low = testing::expect_ok(builder.fbinary(ir::FloatOp::Fmin, x, y), "minimum");
+            let high = testing::expect_ok(builder.fbinary(ir::FloatOp::Fmax, x, y), "maximum");
+            testing::assert_ok(builder.ret(Vec::from_array([low, high])));
+            let source = testing::expect_ok(
+                ir::display(testing::expect_ok(builder.finish(), "function")),
+                "display",
+            );
+            let parsed = testing::expect_ok(reader::read(source), "reader");
+            let folded = testing::expect_ok(opt::simplify(parsed), "fold");
+            for inst in folded.blocks()[0].instructions {
+                match inst.operation {
+                    Constant(_) => (),
+                    _ => testing::assert(false),
+                }
+            }
+            for f in Vec::from_array([parsed, folded]) {
+                let values = testing::expect_ok(ir::interpret(f, Vec::new(), 100), "interpret");
+                testing::assert_eq(values[0].bits(), minimum);
+                testing::assert_eq(values[1].bits(), maximum);
+            }
+        }
+    }
+}

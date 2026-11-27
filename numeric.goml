@@ -213,6 +213,23 @@ pub fn float_binary(op: FloatOp, left: i64, right: i64) -> i64 {
         Sub => a - b,
         Mul => a * b,
         Div => a / b,
+        Fmin | Fmax => {
+            if a != a || b != b {
+                return 9221120237041090560
+            }
+            if a == b {
+                return if op == FloatOp::Fmin {
+                    left | right
+                } else {
+                    left & right
+                }
+            }
+            if (a < b) == (op == FloatOp::Fmin) {
+                a
+            } else {
+                b
+            }
+        },
     };
     float64_to_bits(value).to_i64()
 }
