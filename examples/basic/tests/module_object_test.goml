@@ -1,0 +1,159 @@
+package tests;
+
+use ecosystem::goir as ir;
+use ecosystem::goir::native;
+use ecosystem::goir::mach;
+use std::bytes;
+use std::fs;
+use std::testing;
+
+#[test]
+fn multi_function_object_linkage_and_metadata() -> () {
+    let dir = "_artifact/multi-function-object";
+    testing::assert_ok(fs::create_dir_all(dir));
+    for arch in Vec::from_array([mach::Architecture::Amd64, mach::Architecture::Arm64]) {
+        let arm = arch == mach::Architecture::Arm64;
+        let body: Vec[u8] = if arm {
+            Vec::from_array([64, 5, 128, 210, 192, 3, 95, 214])
+        } else {
+            Vec::from_array([184, 42, 0, 0, 0, 195])
+        };
+        let leaf = native::Code {
+            architecture: arch,
+            symbol: "LocalAnswer",
+            text: body,
+            frame_bytes: 0,
+            relocations: Vec::new(),
+            lines: Vec::from_array(
+                [
+                    native::Line {
+                        offset: 0,
+                        source: ir::SourcePoint {
+                            file: "answer.goml",
+                            line: 42,
+                            column: 1,
+                            inlined_at: None,
+                        },
+                    },
+                ],
+            ),
+        };
+        let entry = native::Code {
+            symbol: "Entry",
+            text: if arm {
+                Vec::from_array([0, 0, 0, 20])
+            } else {
+                Vec::from_array([233, 0, 0, 0, 0])
+            },
+            relocations: Vec::from_array(
+                [
+                    native::Relocation {
+                        symbol: "LocalAnswer",
+                        offset: if arm {
+                            0
+                        } else {
+                            1
+                        },
+                        kind: if arm {
+                            native::RelocationKind::Call26
+                        } else {
+                            native::RelocationKind::Pc32
+                        },
+                        addend: if arm {
+                            0
+                        } else {
+                            -4
+                        },
+                    },
+                ],
+            ),
+            lines: Vec::from_array(
+                [
+                    native::Line {
+                        offset: 0,
+                        source: ir::SourcePoint {
+                            file: "entry.goml",
+                            line: 12,
+                            column: 3,
+                            inlined_at: None,
+                        },
+                    },
+                ],
+            ),
+            ..leaf,
+        };
+        let module = native::ObjectModule {
+            architecture: arch,
+            functions: Vec::from_array(
+                [
+                    native::ObjectFunction { code: entry, exported: true, unwind_rows: None },
+                    native::ObjectFunction { code: leaf, exported: false, unwind_rows: None },
+                ],
+            ),
+            data: Vec::from_array(
+                [
+                    native::ObjectData {
+                        name: "Lookup",
+                        exported: false,
+                        readonly: true,
+                        align: 32,
+                        bytes: Vec::from_array([10, 11, 12, 13]),
+                        relocations: Vec::new(),
+                    },
+                    native::ObjectData {
+                        name: "Current",
+                        exported: true,
+                        readonly: false,
+                        align: 8,
+                        bytes: Vec::from_array([0, 0, 0, 0, 0, 0, 0, 0]),
+                        relocations: Vec::from_array(
+                            [
+                                native::Relocation {
+                                    symbol: "Lookup",
+                                    offset: 0,
+                                    kind: native::RelocationKind::Abs64,
+                                    addend: 2,
+                                },
+                            ],
+                        ),
+                    },
+                ],
+            ),
+        };
+        for (ext, fmt) in Vec::from_array(
+            [
+                ("elf", native::ObjectFormat::Elf64),
+                ("macho", native::ObjectFormat::MachO64),
+                ("coff", native::ObjectFormat::Coff),
+            ],
+        ) {
+            let file = dir + "/" + arch.name() + "." + ext;
+            testing::assert_ok(
+                fs::write_bytes_structured(
+                    file,
+                    bytes::Bytes::from_vec(
+                        testing::expect_ok(
+                            native::write_module_object(module, fmt),
+                            "module object",
+                        ),
+                    ),
+                ),
+            );
+        }
+    }
+    let prefix = if fs::is_dir("examples/basic") {
+        "examples/basic/"
+    } else {
+        ""
+    };
+    testing::assert_ok(
+        fs::write_file_structured(
+            dir + "/check.go",
+            testing::expect_ok(
+                fs::read_file_structured(prefix + "tests/data/module_object.go.txt"),
+                "module oracle",
+            ),
+        ),
+    );
+    let _ = run_go(dir, Vec::from_array(["run", "check.go"]));
+}

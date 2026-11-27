@@ -13,7 +13,10 @@ pub struct FrameRow {
     pub saved_return_address: Option[isize],
 }
 
-fn unwind(code: Code, rows: Vec[FrameRow]) -> Result[(Vec[u8], isize), ir::Error] {
+fn unwind_for_object(code: Code, rows: Vec[FrameRow], wide: bool) -> Result[
+    (Vec[u8], isize),
+    ir::Error,
+] {
     let arm = code.architecture == mach::Architecture::Arm64;
     let ra: u8 = if arm {
         30
@@ -23,7 +26,25 @@ fn unwind(code: Code, rows: Vec[FrameRow]) -> Result[(Vec[u8], isize), ir::Error
     let out: Vec[u8] = Vec::new();
     put(out, 0, 4);
     put(out, 0, 4);
-    out.extend(Vec::from_array([1, 122, 82, 0, 1, 120, ra, 1, 0x1b]));
+    out.extend(
+        Vec::from_array(
+            [
+                1,
+                122,
+                82,
+                0,
+                1,
+                120,
+                ra,
+                1,
+                if wide {
+                    0x10
+                } else {
+                    0x1b
+                },
+            ],
+        ),
+    );
     out.push(0x0c);
     uleb(
         out,
@@ -52,8 +73,13 @@ fn unwind(code: Code, rows: Vec[FrameRow]) -> Result[(Vec[u8], isize), ir::Error
     put(out, 0, 4);
     put(out, (fde + 4).to_u64(), 4);
     let address = out.len();
-    put(out, 0, 4);
-    put(out, code.text.len().to_u64(), 4);
+    let width = if wide {
+        8
+    } else {
+        4
+    };
+    put(out, 0, width);
+    put(out, code.text.len().to_u64(), width);
     out.push(0);
     let mut pc = 0;
     if rows.len() > 262144 {

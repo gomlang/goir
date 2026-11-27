@@ -1,0 +1,293 @@
+package native;
+
+use ecosystem::goir as ir;
+use module::mach;
+
+pub struct ObjectFunction {
+    pub code: Code,
+    pub exported: bool,
+    pub unwind_rows: Option[Vec[FrameRow]],
+}
+
+pub struct ObjectData {
+    pub name: string,
+    pub exported: bool,
+    pub readonly: bool,
+    pub align: isize,
+    pub bytes: Vec[u8],
+    pub relocations: Vec[Relocation],
+}
+
+pub struct ObjectModule {
+    pub architecture: mach::Architecture,
+    pub functions: Vec[ObjectFunction],
+    pub data: Vec[ObjectData],
+}
+
+#[derive(Debug,PartialEq,Eq)]
+pub enum ObjectFormat {
+    Elf64,
+    MachO64,
+    Coff,
+}
+
+struct Definition {
+    name: string,
+    section: string,
+    offset: isize,
+    size: isize,
+    exported: bool,
+}
+
+enum PatchRole {
+    Native,
+    FrameRelative,
+    ImageRelative,
+}
+
+struct SectionPatch {
+    reloc: Relocation,
+    role: PatchRole,
+}
+
+struct ObjectSection {
+    name: string,
+    align: isize,
+    bytes: Vec[u8],
+    patches: Vec[SectionPatch],
+}
+
+struct ObjectLayout {
+    arch: mach::Architecture,
+    sections: Vec[ObjectSection],
+    definitions: Vec[Definition],
+    undeclared: Vec[string],
+}
+
+fn empty_section(name: string, align: isize) -> ObjectSection {
+    ObjectSection { name, align, bytes: Vec::new(), patches: Vec::new() }
+}
+
+fn one_function(code: Code, rows: Option[Vec[FrameRow]]) -> ObjectModule {
+    ObjectModule {
+        architecture: code.architecture,
+        functions: Vec::from_array([ObjectFunction { code, exported: true, unwind_rows: rows }]),
+        data: Vec::new(),
+    }
+}
+
+fn validate_name(name: string) -> Result[(), ir::Error] {
+    if name.len() == 0 || name.len() > 1024 {
+        return Err(invalid("invalid native symbol"))
+    }
+    for i in 0..name.len() {
+        if name.byte_get(i) == 0 {
+            return Err(invalid("NUL in native symbol"))
+        }
+    }
+    Ok(())
+}
+
+fn define(defs: Vec[Definition], seen: HashMap[string, bool], def: Definition) -> Result[
+    (),
+    ir::Error,
+] {
+    validate_name(def.name)?;
+    if seen.contains(def.name) {
+        return Err(invalid("duplicate native definition: " + def.name))
+    }
+    seen.set(def.name, true);
+    defs.push(def);
+    Ok(())
+}
+
+fn append_patches(section: ObjectSection, list: Vec[Relocation], base: isize) -> () {
+    for r in list {
+        section.patches.push(
+            SectionPatch {
+                reloc: Relocation { offset: base + r.offset, ..r },
+                role: PatchRole::Native,
+            },
+        );
+    }
+}
+
+fn special_patch(
+    section: ObjectSection,
+    offset: isize,
+    symbol: string,
+    kind: RelocationKind,
+    addend: i64,
+    role: PatchRole,
+) -> () {
+    section.patches.push(SectionPatch { reloc: Relocation { offset, symbol, kind, addend }, role });
+}
+
+fn layout_object(module: ObjectModule, format: ObjectFormat) -> Result[ObjectLayout, ir::Error] {
+    if module.functions.len() + module.data.len() == 0
+        || module.functions.len() + module.data.len() > 65535 {
+        return Err(invalid("object requires 1..65535 definitions"))
+    }
+    let text = empty_section(".text", 16);
+    let ro = empty_section(".rodata", 1);
+    let writable = empty_section(".data", 1);
+    let debug = empty_section(".debug_line", 1);
+    let eh = empty_section(".eh_frame", 8);
+    let pdata = empty_section(".pdata", 4);
+    let xdata = empty_section(".xdata", 4);
+    let defs = Vec::new();
+    let seen = HashMap::new();
+    let mut total = 0;
+    for f in module.functions {
+        let code = f.code;
+        if code.architecture != module.architecture || code.text.is_empty() || code.frame_bytes < 0
+            || (module.architecture == mach::Architecture::Arm64 && code.text.len() % 4 != 0) {
+            return Err(invalid("invalid function architecture, length or frame"))
+        }
+        let _ = symbols(code)?;
+        total += code.text.len() + 16 + code.relocations.len() * 32 + code.lines.len() * 48;
+        if total > 134217728 {
+            return Err(invalid("module object exceeds size budget"))
+        }
+        pad(text.bytes, 16);
+        let off = text.bytes.len();
+        define(
+            defs,
+            seen,
+            Definition {
+                name: code.symbol,
+                section: text.name,
+                offset: off,
+                size: code.text.len(),
+                exported: f.exported,
+            },
+        )?;
+        text.bytes.extend(code.text);
+        append_patches(text, code.relocations, off);
+        let (lines, addr) = dwarf_lines(code)?;
+        if !lines.is_empty() {
+            special_patch(
+                debug,
+                debug.bytes.len() + addr,
+                code.symbol,
+                RelocationKind::Abs64,
+                0,
+                PatchRole::Native,
+            );
+            debug.bytes.extend(lines);
+        }
+        if f.unwind_rows.is_some() || code.frame_bytes == 0 {
+            let rows = f.unwind_rows.unwrap_or(Vec::new());
+            let (data, addr) = unwind_for_object(code, rows, format == ObjectFormat::MachO64)?;
+            special_patch(
+                eh,
+                eh.bytes.len() + addr,
+                code.symbol,
+                RelocationKind::Pc32,
+                0,
+                PatchRole::FrameRelative,
+            );
+            eh.bytes.extend(data);
+            if format == ObjectFormat::Coff {
+                windows_unwind(f, rows, pdata, xdata, defs, seen)?;
+            }
+        }
+    }
+    let mut ro_align = 1;
+    let mut rw_align = 1;
+    for object in module.data {
+        if object.align < 1 || object.align > 8192 || (object.align & (object.align - 1)) != 0 {
+            return Err(invalid("invalid data alignment"))
+        }
+        total += object.bytes.len() + object.align + object.relocations.len() * 32;
+        if total > 134217728 {
+            return Err(invalid("module object exceeds size budget"))
+        }
+        let s = if object.readonly {
+            if ro_align < object.align {
+                ro_align = object.align;
+            }
+            ro
+        } else {
+            if rw_align < object.align {
+                rw_align = object.align;
+            }
+            writable
+        };
+        pad(s.bytes, object.align);
+        let pos = s.bytes.len();
+        define(
+            defs,
+            seen,
+            Definition {
+                name: object.name,
+                section: s.name,
+                offset: pos,
+                size: object.bytes.len(),
+                exported: object.exported,
+            },
+        )?;
+        for r in object.relocations {
+            if r.kind != RelocationKind::Abs64 || r.offset < 0 || r.offset > object.bytes.len() - 8 {
+                return Err(invalid("invalid data pointer relocation"))
+            }
+            validate_name(r.symbol)?;
+        }
+        s.bytes.extend(object.bytes);
+        append_patches(s, object.relocations, pos);
+    }
+    let sections = Vec::from_array(
+        [
+            text,
+            ObjectSection { align: ro_align, ..ro },
+            ObjectSection { align: rw_align, ..writable },
+        ],
+    );
+    if !debug.bytes.is_empty() {
+        sections.push(debug);
+    }
+    if !eh.bytes.is_empty() {
+        if format == ObjectFormat::MachO64 {
+            define(
+                defs,
+                seen,
+                Definition {
+                    name: "$goir.eh_frame",
+                    section: eh.name,
+                    offset: 0,
+                    size: 0,
+                    exported: false,
+                },
+            )?;
+        }
+        sections.push(eh);
+    }
+    if !pdata.bytes.is_empty() {
+        sections.push(pdata);
+    }
+    if !xdata.bytes.is_empty() {
+        sections.push(xdata);
+    }
+    let undeclared = Vec::new();
+    for section in sections {
+        if section.patches.len() > 65535 {
+            return Err(invalid("section relocation count exceeds object limit"))
+        }
+        for p in section.patches {
+            if !seen.contains(p.reloc.symbol) {
+                seen.set(p.reloc.symbol, true);
+                undeclared.push(p.reloc.symbol);
+            }
+        }
+    }
+    Ok(ObjectLayout { arch: module.architecture, sections, definitions: defs, undeclared })
+}
+
+pub fn write_module_object(module: ObjectModule, format: ObjectFormat) -> Result[Vec[u8], ir::Error] {
+    let layout = layout_object(module, format)?;
+    match format {
+        Elf64 => elf_object(layout),
+        MachO64 => platform_object(layout, true),
+        Coff => platform_object(layout, false),
+    }
+}

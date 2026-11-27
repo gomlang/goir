@@ -21,83 +21,67 @@ fn rela(out: Vec[u8], offset: isize, sym: isize, kind: u32, addend: i64) -> () {
 }
 
 pub fn elf64(code: Code) -> Result[Vec[u8], ir::Error] {
-    elf64_impl(code, None)
+    write_module_object(one_function(code, Option::None), ObjectFormat::Elf64)
 }
 
 pub fn elf64_with_unwind(code: Code, rows: Vec[FrameRow]) -> Result[Vec[u8], ir::Error] {
-    elf64_impl(code, Some(rows))
+    write_module_object(one_function(code, Option::Some(rows)), ObjectFormat::Elf64)
 }
 
-fn elf64_impl(code: Code, rows: Option[Vec[FrameRow]]) -> Result[Vec[u8], ir::Error] {
-    let (names, ids) = symbols(code)?;
-    let arm = code.architecture == mach::Architecture::Arm64;
-    let strings: Vec[u8] = Vec::from_array([0]);
-    let symtab: Vec[u8] = Vec::new();
+fn elf_object(layout: ObjectLayout) -> Result[Vec[u8], ir::Error] {
+    let arm = layout.arch == mach::Architecture::Arm64;
+    let strings = Vec::from_array([0.to_u8()]);
+    let symtab = Vec::new();
     for _ in 0..24 {
         symtab.push(0);
     }
-    for i in 0..names.len() {
-        put(symtab, cstring(strings, names[i]).to_u64(), 4);
-        symtab.push(
-            if i == 0 {
-                18
+    let section_ids = HashMap::new();
+    for i in 0..layout.sections.len() {
+        section_ids.set(layout.sections[i].name, i + 1);
+    }
+    let ids = HashMap::new();
+    let mut first_global = 1;
+    for exported in Vec::from_array([false, true]) {
+        for def in layout.definitions {
+            if def.exported != exported {
+                continue
+            }
+            let id = symtab.len() / 24;
+            ids.set(def.name, id);
+            if !exported {
+                first_global += 1;
+            }
+            put(symtab, cstring(strings, def.name).to_u64(), 4);
+            let ty = if def.section == ".text" {
+                2
             } else {
-                16
-            },
-        );
-        symtab.push(0);
-        put(
-            symtab,
-            if i == 0 {
                 1
-            } else {
-                0
-            },
-            2,
-        );
+            };
+            put(
+                symtab,
+                (ty
+                    + (if exported {
+                        16
+                    } else {
+                        0
+                    })).to_u64(),
+                1,
+            );
+            put(symtab, 0, 1);
+            put(symtab, section_ids.get(def.section).unwrap_or(0).to_u64(), 2);
+            put(symtab, def.offset.to_u64(), 8);
+            put(symtab, def.size.to_u64(), 8);
+        }
+    }
+    for symbol in layout.undeclared {
+        ids.set(symbol, symtab.len() / 24);
+        put(symtab, cstring(strings, symbol).to_u64(), 4);
+        put(symtab, 16, 1);
+        put(symtab, 0, 1);
+        put(symtab, 0, 2);
         put(symtab, 0, 8);
-        put(
-            symtab,
-            if i == 0 {
-                code.text.len().to_u64()
-            } else {
-                0
-            },
-            8,
-        );
+        put(symtab, 0, 8);
     }
-    let relocs = Vec::new();
-    for r in code.relocations {
-        let kind = match r.kind {
-            Pc32 => 2,
-            Call26 => 283,
-            Jump26 => 282,
-            Page21 => 275,
-            PageOffset12 => 277,
-            Abs64 => if arm {
-                257
-            } else {
-                1
-            },
-        };
-        rela(relocs, r.offset, ids.get(r.symbol).unwrap_or(0) + 1, kind, r.addend);
-    }
-    let (debug, addr) = dwarf_lines(code)?;
-    let line_reloc = Vec::new();
-    if !debug.is_empty() {
-        rela(
-            line_reloc,
-            addr,
-            1,
-            if arm {
-                257
-            } else {
-                1
-            },
-            0,
-        );
-    }
-    let section_names: Vec[u8] = Vec::from_array([0]);
     let template = ElfSection {
         name: "",
         ty: 1,
@@ -108,75 +92,95 @@ fn elf64_impl(code: Code, rows: Option[Vec[FrameRow]]) -> Result[Vec[u8], ir::Er
         info: 0,
         data: Vec::new(),
     };
-    let sections = Vec::from_array(
-        [
-            ElfSection { name: ".text", flags: 6, align: 16, data: code.text, ..template },
-            ElfSection {
-                name: ".rela.text",
-                ty: 4,
-                align: 8,
-                entry: 24,
-                link: 3,
-                info: 1,
-                data: relocs,
-                ..template,
-            },
-            ElfSection {
-                name: ".symtab",
-                ty: 2,
-                align: 8,
-                entry: 24,
-                link: 4,
-                info: 1,
-                data: symtab,
-                ..template,
-            },
-            ElfSection { name: ".strtab", ty: 3, data: strings, ..template },
-            ElfSection { name: ".debug_line", data: debug, ..template },
-            ElfSection {
-                name: ".rela.debug_line",
-                ty: 4,
-                align: 8,
-                entry: 24,
-                link: 3,
-                info: 5,
-                data: line_reloc,
-                ..template,
-            },
-            ElfSection { name: ".shstrtab", ty: 3, data: section_names, ..template },
-            ElfSection { name: ".note.GNU-stack", ..template },
-        ],
-    );
-    if rows.is_some() || code.frame_bytes == 0 {
-        let (frames, addr) = unwind(code, rows.unwrap_or(Vec::new()))?;
-        let records = Vec::new();
-        rela(
-            records,
-            addr,
-            1,
-            if arm {
-                261
-            } else {
-                2
-            },
-            0,
-        );
-        sections.push(
-            ElfSection { name: ".eh_frame", flags: 2, align: 8, data: frames, ..template },
-        );
+    let sections = Vec::new();
+    for section in layout.sections {
+        let flags = match section.name {
+            ".text" => 6,
+            ".data" => 3,
+            ".rodata" | ".eh_frame" => 2,
+            _ => 0,
+        };
         sections.push(
             ElfSection {
-                name: ".rela.eh_frame",
-                ty: 4,
-                align: 8,
-                entry: 24,
-                link: 3,
-                info: 9,
-                data: records,
+                name: section.name,
+                data: section.bytes,
+                flags,
+                align: section.align,
                 ..template,
             },
         );
     }
+    let sym = sections.len() + 1;
+    sections.push(
+        ElfSection {
+            name: ".symtab",
+            data: symtab,
+            ty: 2,
+            align: 8,
+            entry: 24,
+            link: sym + 1,
+            info: first_global,
+            ..template,
+        },
+    );
+    sections.push(ElfSection { name: ".strtab", data: strings, ty: 3, ..template });
+    for i in 0..layout.sections.len() {
+        let sec = layout.sections[i];
+        if sec.patches.is_empty() {
+            continue
+        }
+        let bytes = Vec::new();
+        for p in sec.patches {
+            let r = p.reloc;
+            let kind = match p.role {
+                FrameRelative => if arm {
+                    261
+                } else {
+                    2
+                },
+                ImageRelative => return Err(invalid("unexpected ELF RVA")),
+                Native => match r.kind {
+                    Abs64 => if arm {
+                        257
+                    } else {
+                        1
+                    },
+                    Pc32 => 2,
+                    Page21 => 275,
+                    PageOffset12 => 277,
+                    Jump26 => 282,
+                    Call26 => if (sec.bytes[r.offset + 3] & 128) == 0 {
+                        282
+                    } else {
+                        283
+                    },
+                },
+            };
+            rela(
+                bytes,
+                r.offset,
+                ids.get(r.symbol).ok_or(invalid("missing ELF relocation symbol"))?,
+                kind,
+                r.addend,
+            );
+        }
+        sections.push(
+            ElfSection {
+                name: ".rela" + sec.name,
+                data: bytes,
+                ty: 4,
+                align: 8,
+                entry: 24,
+                link: sym,
+                info: i + 1,
+                ..template,
+            },
+        );
+    }
+    let section_names = Vec::from_array([0.to_u8()]);
+    let shstr = sections.len() + 1;
+    sections.push(ElfSection { name: ".shstrtab", data: section_names, ty: 3, ..template });
+    sections.push(ElfSection { name: ".note.GNU-stack", ..template });
     let offsets = Vec::new();
     for section in sections {
         offsets.push(cstring(section_names, section.name));
@@ -202,7 +206,7 @@ fn elf64_impl(code: Code, rows: Option[Vec[FrameRow]]) -> Result[Vec[u8], ir::Er
     put(out, 0, 2);
     put(out, 64, 2);
     put(out, (sections.len() + 1).to_u64(), 2);
-    put(out, 7, 2);
+    put(out, shstr.to_u64(), 2);
     let headers = Vec::new();
     for _ in 0..64 {
         headers.push(0);

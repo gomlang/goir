@@ -1,0 +1,191 @@
+package native;
+
+use ecosystem::goir as ir;
+use module::mach;
+
+fn rva(section: ObjectSection, symbol: string, addend: isize) -> () {
+    special_patch(
+        section,
+        section.bytes.len(),
+        symbol,
+        RelocationKind::Pc32,
+        addend.to_i64(),
+        PatchRole::ImageRelative,
+    );
+    put(section.bytes, 0, 4);
+}
+
+fn win_x64_state(row: FrameRow) -> Result[Vec[u8], ir::Error] {
+    if row.saved_return_address != Option::Some(-8) {
+        return Err(invalid("Windows x64 requires a stack return address"))
+    }
+    let ops: Vec[u8] = Vec::new();
+    let mut frame: u8 = 0;
+    let mut bytes = row.cfa_offset - 8;
+    if row.cfa_register == 6 {
+        if bytes != 8 {
+            return Err(invalid("unsupported Windows x64 frame pointer displacement"))
+        }
+        frame = 5;
+        ops.extend(Vec::from_array([0, 3, 0, 0x50]));
+        bytes = 0;
+    } else if row.cfa_register != 7 {
+        return Err(invalid("unsupported Windows x64 CFA register"))
+    }
+    if bytes < 0 || bytes % 8 != 0 || bytes > 16777216 {
+        return Err(invalid("invalid Windows stack allocation"))
+    }
+    if bytes > 0 {
+        if bytes <= 128 {
+            ops.extend(Vec::from_array([0, (((bytes / 8 - 1) << 4) | 2).to_u8()]));
+        } else if bytes / 8 <= 65535 {
+            ops.extend(Vec::from_array([0, 1]));
+            put(ops, (bytes / 8).to_u64(), 2);
+        } else {
+            ops.extend(Vec::from_array([0, 17]));
+            put(ops, bytes.to_u64(), 4);
+        }
+    }
+    let record = Vec::from_array([1.to_u8(), 0, (ops.len() / 2).to_u8(), frame]);
+    record.extend(ops);
+    pad(record, 4);
+    Ok(record)
+}
+
+fn arm_stack_unwind(ops: Vec[u8], bytes: isize) -> Result[(), ir::Error] {
+    let units = bytes / 16;
+    if units == 0 {
+        return Ok(())
+    }
+    if units < 32 {
+        ops.push(units.to_u8());
+    } else if units < 2048 {
+        ops.push((0xc0 | (units >> 8)).to_u8());
+        ops.push(units.to_u8());
+    } else if units < 16777216 {
+        ops.extend(Vec::from_array([0xe0, (units >> 16).to_u8(), (units >> 8).to_u8(), units.to_u8()]));
+    } else {
+        return Err(invalid("Windows arm64 frame too large"))
+    }
+    Ok(())
+}
+
+fn win_arm_state(row: FrameRow, length: isize) -> Result[Vec[u8], ir::Error] {
+    if length < 4 || length % 4 != 0 || length / 4 >= 262144 || row.cfa_offset % 16 != 0 || row.cfa_offset < 0 {
+        return Err(invalid("invalid Windows arm64 unwind fragment"))
+    }
+    // END_C introduces a phantom prologue for a range with established state.
+    let ops: Vec[u8] = Vec::from_array([0xe5]);
+    if row.cfa_register == 29 {
+        ops.push(0xe1);
+    } else if row.cfa_register != 31 {
+        return Err(invalid("unsupported Windows arm64 CFA register"))
+    }
+    let mut released = 0;
+    if let Some(saved) = row.saved_return_address {
+        let offset = row.cfa_offset + saved;
+        if offset < 0 || offset % 8 != 0 {
+            return Err(invalid("invalid arm64 saved LR offset"))
+        }
+        if offset > 504 {
+            released = offset / 16 * 16;
+            arm_stack_unwind(ops, released)?;
+        }
+        ops.push(0xd2);
+        ops.push((0xc0 + (offset - released) / 8).to_u8());
+    }
+    arm_stack_unwind(ops, row.cfa_offset - released)?;
+    ops.push(0xe4);
+    while ops.len() % 4 != 0 {
+        ops.push(0xe3);
+    }
+    let data = Vec::new();
+    let word_count = (ops.len() / 4).to_u64();
+    let header = (length / 4).to_u64() | (word_count << 27);
+    put(data, header, 4);
+    data.extend(ops);
+    Ok(data)
+}
+
+fn windows_unwind(
+    f: ObjectFunction,
+    rows: Vec[FrameRow],
+    pd: ObjectSection,
+    xd: ObjectSection,
+    defs: Vec[Definition],
+    seen: HashMap[string, bool],
+) -> Result[(), ir::Error] {
+    let arm = f.code.architecture == mach::Architecture::Arm64;
+    let mut state = FrameRow {
+        pc: 0,
+        cfa_register: if arm {
+            31
+        } else {
+            7
+        },
+        cfa_offset: if arm {
+            0
+        } else {
+            8
+        },
+        saved_return_address: if arm {
+            None
+        } else {
+            Some(-8)
+        },
+    };
+    for i in 0..(rows.len() + 1) {
+        let end = if i == rows.len() {
+            f.code.text.len()
+        } else {
+            rows[i].pc
+        };
+        if end > state.pc {
+            let mut at = state.pc;
+            while at < end {
+                let mut length = end - at;
+                if arm && length > 1048572 {
+                    length = 1048572;
+                }
+                if pd.patches.len() > 65532 {
+                    return Err(invalid("too many Windows unwind fragments"))
+                }
+                rva(pd, f.code.symbol, at);
+                if !arm {
+                    rva(pd, f.code.symbol, at + length);
+                }
+                if arm && state.cfa_register == 31 && state.cfa_offset == 0
+                    && state.saved_return_address.is_none()
+                    && length / 4 < 2048 {
+                    put(pd.bytes, (1 | ((length / 4) << 2)).to_u64(), 4);
+                } else {
+                    let info = if arm {
+                        win_arm_state(state, length)?
+                    } else {
+                        win_x64_state(state)?
+                    };
+                    let idx = xd.bytes.len();
+                    let name = f"$goir.unwind.{defs.len()}";
+                    define(
+                        defs,
+                        seen,
+                        Definition {
+                            name,
+                            section: xd.name,
+                            offset: idx,
+                            size: info.len(),
+                            exported: false,
+                        },
+                    )?;
+                    xd.bytes.extend(info);
+                    rva(pd, name, 0);
+                }
+                at += length;
+            }
+        }
+        if i < rows.len() {
+            state = rows[i];
+        }
+    }
+    Ok(())
+}

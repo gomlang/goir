@@ -1,0 +1,64 @@
+package main
+
+import (
+	"bytes"
+	"debug/elf"
+	"debug/macho"
+	"debug/pe"
+	"encoding/binary"
+	"fmt"
+)
+
+func check(ok bool, message string) {
+	if !ok {
+		panic(message)
+	}
+}
+func must[T any](v T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return v
+}
+func lines(b []byte) {
+	remaining := b
+	for _, file := range []string{"entry.goml", "answer.goml"} {
+		n := int(binary.LittleEndian.Uint32(remaining)) + 4
+		check(n <= len(remaining) && bytes.Contains(remaining[:n], []byte(file)), file)
+		remaining = remaining[n:]
+	}
+	check(len(remaining) == 0, "extra DWARF units")
+}
+func main() {
+	for _, arch := range []string{"amd64", "arm64"} {
+		e := must(elf.Open(arch + ".elf"))
+		syms := must(e.Symbols())
+		globals := map[string]bool{}
+		for _, s := range syms {
+			globals[s.Name] = elf.ST_BIND(s.Info) == elf.STB_GLOBAL
+		}
+		check(globals["Entry"] && globals["Current"] && !globals["LocalAnswer"] && !globals["Lookup"], "ELF symbol bindings")
+		ro := e.Section(".rodata")
+		check(ro.Addralign == 32 && ro.Flags&elf.SHF_WRITE == 0 && e.Section(".data").Flags&elf.SHF_WRITE != 0, "ELF data alignment/flags")
+		check(len(must(e.Section(".rela.data").Data())) == 24 && len(must(e.Section(".rela.eh_frame").Data())) == 48, "ELF relocations")
+		lines(must(e.Section(".debug_line").Data()))
+		m := must(macho.Open(arch + ".macho"))
+		globals = map[string]bool{}
+		for _, s := range m.Symtab.Syms {
+			globals[s.Name] = s.Type&1 != 0
+		}
+		check(globals["_Entry"] && globals["_Current"] && !globals["_LocalAnswer"] && !globals["_Lookup"], "Mach-O symbol bindings")
+		check(m.Section("__const").Align == 5 && m.Section("__data").Nreloc == 1 && m.Section("__eh_frame").Nreloc == 4, "Mach-O data and unwind relocations")
+		lines(must(m.Section("__debug_line").Data()))
+		c := must(pe.Open(arch + ".coff"))
+		globals = map[string]bool{}
+		for _, s := range c.Symbols {
+			globals[s.Name] = s.StorageClass == 2
+		}
+		check(globals["Entry"] && globals["Current"] && !globals["LocalAnswer"] && !globals["Lookup"], "COFF symbol bindings")
+		check(c.Section(".rdata").Characteristics&0xf00000 == 0x600000 && c.Section(".data").Characteristics&pe.IMAGE_SCN_MEM_WRITE != 0, "COFF data flags")
+		check(len(c.Section(".data").Relocs) == 1 && len(c.Section(".pdata").Relocs) >= 2 && len(c.Section(".eh_frame").Relocs) == 2, "COFF unwind relocations")
+		lines(must(c.Section(".debug_line").Data()))
+		fmt.Println(arch, "ok")
+	}
+}
