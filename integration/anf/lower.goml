@@ -304,7 +304,7 @@ impl Lowerer {
                 arms,
                 default,
             ),
-            _ => Err(unsupported("channel select")),
+            Select { mode,arms,default,.. } => self.select_term(scope,mode,arms,default),
         }
     }
 }

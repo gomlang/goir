@@ -250,3 +250,18 @@ fn native_panic_callback_can_rethrow_through_a_second_catch() -> () {
             + "();v!=23{t.Fatal(v)}}",
     );
 }
+
+#[test]
+fn channel_priority_guards_and_closed_receive() -> () {
+    let source = "fn sample(n:i64)->i64 {let ch:Channel[i64]=Channel::new(1);ch.send(n);let first=select priority {recv(ch) when (n>0) as v =>v.unwrap_or(-2),default=> -1};ch.close();let second=select{recv(ch) as v=>v.unwrap_or(100)};first+second}\nfn main()->(){let _=sample(3);}";
+    let f = compiler::compile_source("channel.goml", source);
+    let native = testing::expect_ok(adapter::lower_with_runtime(f.anf_value), "lower channel");
+    let name = adapter::symbol_name("sample");
+    native_oracle(
+        native.module,
+        native.runtime,
+        "package generated\nimport \"testing\"\nfunc TestChannel(t *testing.T){for i:=int64(-5);i<6;i++{v:="
+            + name
+            + "(i);w:=i+100;if i<=0{w=i-1};if w!=v{t.Fatalf(\"%d got %d want %d\",i,v,w)}}}",
+    );
+}

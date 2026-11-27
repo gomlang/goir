@@ -1,0 +1,197 @@
+package goir_anf;
+
+use ecosystem::goir as ir;
+use ecosystem::goir::abi;
+use gomlc::anf;
+use gomlc::ast;
+use gomlc::repr;
+
+fn channel_element(t: repr::Type) -> Result[ir::Type, ir::Error] {
+    match t {
+        Channel { elem, .. } => native_type(elem),
+        _ => Err(unsupported("expected channel")),
+    }
+}
+
+fn go_record(ts: Vec[ir::Type], values: Vec[string]) -> string {
+    let fields = Vec::new();
+    let initial = Vec::new();
+    for i in 0..ts.len() {
+        fields.push(f"F{i} " + abi::go_type(ts[i]));
+        let pad = 8 - ts[i].memory_bytes();
+        if pad > 0 {
+            fields.push(f"_ [{pad}]byte");
+        }
+        initial.push(f"F{i}:" + values[i]);
+    }
+    "(*byte)(unsafe.Pointer(&struct{" + fields.join(";") + "}{" + initial.join(",") + "}))"
+}
+
+impl Lowerer {
+    fn channel_op(
+        self: Lowerer,
+        key: string,
+        params: Vec[repr::Type],
+        ret: repr::Type,
+        sig: ir::Signature,
+        values: Vec[ir::Value],
+    ) -> Result[Vec[ir::Value], ir::Error] {
+        if key == "channel.sender" || key == "channel.receiver" {
+            return Ok(values)
+        }
+        if key == "channel.split" {
+            return Ok(
+                Vec::from_array(
+                    [
+                        self.heap_record(
+                            Vec::from_array(
+                                [(ir::Type::GcRef, values[0]), (ir::Type::GcRef, values[0])],
+                            ),
+                        )?,
+                    ],
+                ),
+            )
+        }
+        let t = channel_element(
+            if key == "channel.new" {
+                ret
+            } else {
+                params[0]
+            },
+        )?;
+        let elem = abi::go_type(t);
+        let ch = "(*(*chan " + elem + ")(unsafe.Pointer(a0)))";
+        let code = if key == "channel.new" {
+            "c:=make(chan " + elem + ",a0);return (*byte)(unsafe.Pointer(&c))"
+        } else if key == "channel.close" {
+            "close(" + ch + ")"
+        } else if key == "channel.send" {
+            ch + "<-a1"
+        } else if key == "channel.recv" {
+            "v,ok:=<-" + ch + ";return "
+                + go_record(Vec::from_array([t, ir::Type::Bool]), Vec::from_array(["v", "ok"]))
+        } else if key == "channel.send_cancel" {
+            self.require_scope_cancel();
+            "select{case " + ch + "<-a1:return true;case <-gomlScopeCancel(a2):return false}"
+        } else if key == "channel.recv_cancel" {
+            self.require_scope_cancel();
+            "var v " + elem + ";var ok,completed bool;select{case v,ok=<-" + ch
+                + ":completed=true;case <-gomlScopeCancel(a1):};return "
+                + go_record(
+                    Vec::from_array([t, ir::Type::Bool, ir::Type::Bool]),
+                    Vec::from_array(["v", "ok", "completed"]),
+                )
+        } else {
+            return Err(unsupported(key))
+        };
+        self.runtime_call(sig, values, code)
+    }
+
+    fn select_term(
+        self: Lowerer,
+        scope: Scope,
+        mode: ast::SelectMode,
+        arms: Vec[anf::SelectArm],
+        default: Option[anf::Block],
+    ) -> Result[(), ir::Error] {
+        let inputs = Vec::new();
+        let values = Vec::new();
+        let setup = Vec::new();
+        let cases = Vec::new();
+        for i in 0..arms.len() {
+            let (channel, guard) = match arms[i] {
+                Send { channel, guard, .. } | Receive { channel, guard, .. } => (channel, guard),
+            };
+            let elem = channel_element(anf::imm_type(channel))?;
+            let n = values.len();
+            inputs.push(ir::Type::GcRef);
+            values.push(self.immediate(scope, channel)?);
+            let c = f"c{i}";
+            let ct = "chan " + abi::go_type(elem);
+            let read = "*(*" + ct + f")(unsafe.Pointer(a{n}))";
+            if let Some(g) = guard {
+                let index = values.len();
+                inputs.push(ir::Type::Bool);
+                values.push(self.immediate(scope, g)?);
+                setup.push("var " + c + " " + ct + f";if a{index}" + "{" + c + "=" + read + "}");
+            } else {
+                setup.push(c + ":=" + read);
+            }
+            let case = match arms[i] {
+                Send { value, .. } => {
+                    let index = values.len();
+                    inputs.push(elem);
+                    values.push(self.immediate(scope, value)?);
+                    "case " + c + f"<-a{index}:return "
+                        + go_record(
+                            Vec::from_array([ir::Type::I64, ir::Type::GcRef]),
+                            Vec::from_array([i.to_string(), "nil"]),
+                        )
+                },
+                Receive { .. } => {
+                    let option = go_record(
+                        Vec::from_array([ir::Type::I64, elem]),
+                        Vec::from_array(["tag", "v"]),
+                    );
+                    "case v,ok:=<-" + c + ":var tag int64;if ok {tag=1};return "
+                        + go_record(
+                            Vec::from_array([ir::Type::I64, ir::Type::GcRef]),
+                            Vec::from_array([i.to_string(), option]),
+                        )
+                },
+            };
+            cases.push(case);
+        }
+        let fallback = "return "
+            + go_record(
+                Vec::from_array([ir::Type::I64, ir::Type::GcRef]),
+                Vec::from_array([arms.len().to_string(), "nil"]),
+            );
+        match mode {
+            Normal => {
+                if default.is_some() {
+                    cases.push("default:" + fallback);
+                }
+                setup.push("select{" + cases.join(";") + "}");
+            },
+            Priority => {
+                for c in cases {
+                    setup.push("select{" + c + ";default:}");
+                }
+                setup.push(fallback);
+            },
+        }
+        let r = self.runtime_call(
+            ir::Signature::new(inputs, Vec::from_array([ir::Type::GcRef]))?,
+            values,
+            setup.join(";"),
+        )?[0];
+        let b = self.front.builder();
+        let choice = b.load(ir::Type::I64, r, 0, 8, ir::MemExtend::Exact, heap_flags())?;
+        let bindings = b.load(ir::Type::GcRef, r, 8, 8, ir::MemExtend::Exact, heap_flags())?;
+        let targets = Vec::new();
+        for arm in arms {
+            let child = copy_scope(scope);
+            let body = match arm {
+                Receive { binding, body, .. } => {
+                    let v = self.front.declare_var(ir::Type::GcRef)?;
+                    self.front.def_var(v, bindings)?;
+                    child.locals.push((binding, v));
+                    body
+                },
+                Send { body, .. } => body,
+            };
+            targets.push(self.queue(child, body)?);
+        }
+        let fallback = self.queue(
+            scope,
+            default.unwrap_or(
+                anf::Block {
+                    binds: Vec::new(),
+                    term: anf::Term::Unreachable { ty: self.return_type },
+                },
+            ),
+        )?;
+        self.front.br_table(choice, fallback, targets)
+    }
+}
