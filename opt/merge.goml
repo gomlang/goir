@@ -1,0 +1,106 @@
+package opt;
+
+use ecosystem::goir as ir;
+
+/// Only unconditional edges into a block with exactly one predecessor can be
+/// removed. Every maximal chain starts at a surviving head, even in loops.
+fn merge_chains(checked: ir::VerifiedFunction, budget: Ref[isize]) -> Result[
+    ir::VerifiedFunction,
+    ir::Error,
+] {
+    let function = checked.function();
+    if function.block_count() < 2 {
+        return Result::Ok(checked)
+    }
+    let blocks = function.blocks();
+    let counts = Vec::new();
+    let absorbed = Vec::new();
+    let next = Vec::new();
+    for _ in blocks {
+        counts.push(0);
+        absorbed.push(false);
+        next.push(-1);
+    }
+    for block in blocks {
+        spend(budget)?;
+        for edge in ir::successors(terminator(block)?) {
+            spend(budget)?;
+            counts[edge.target.index()] += 1;
+        }
+    }
+    let mut changed = false;
+    for block in blocks {
+        if let Jump(edge) = terminator(block)? {
+            let target = edge.target.index();
+            if counts[target] == 1 {
+                absorbed[target] = true;
+                next[block.id.index()] = target;
+                changed = true;
+            }
+        }
+    }
+    if !changed {
+        return Result::Ok(checked)
+    }
+    let aliases = Vec::new();
+    let constants = Vec::new();
+    for _ in 0..function.value_count() {
+        spend(budget)?;
+        aliases.push(Option::None);
+        constants.push(Option::None);
+    }
+    for block in blocks {
+        let target = next[block.id.index()];
+        if target >= 0 {
+            if let Jump(edge) = terminator(block)? {
+                for i in 0..edge.arguments.len() {
+                    spend(budget)?;
+                    aliases[blocks[target].parameters[i].index()] = Option::Some(edge.arguments[i]);
+                }
+            }
+        }
+    }
+    let output = Vec::new();
+    for head in 0..blocks.len() {
+        if absorbed[head] {
+            continue
+        }
+        let instructions = Vec::new();
+        let mut current = head;
+        loop {
+            spend(budget)?;
+            let block = blocks[current];
+            for instruction in block.instructions {
+                spend(budget)?;
+                instructions.push(
+                    ir::Instruction {
+                        results: instruction.results,
+                        operation: resolve_operation(instruction.operation, aliases, budget)?,
+                    },
+                );
+            }
+            if next[current] < 0 {
+                output.push(
+                    ir::BlockData {
+                        id: blocks[head].id,
+                        parameters: blocks[head].parameters,
+                        instructions,
+                        terminator: Option::Some(
+                            resolve_term(terminator(block)?, aliases, constants, budget)?,
+                        ),
+                    },
+                );
+                break;
+            }
+            current = next[current];
+        }
+    }
+    match ir::rewrite_verified(checked, output) {
+        Ok(merged) => Result::Ok(merged),
+        Err(failure) => if failure.kind == ir::ErrorKind::LimitExceeded {
+            Result::Ok(checked)
+        } else {
+            Result::Err(failure)
+        },
+    }
+}

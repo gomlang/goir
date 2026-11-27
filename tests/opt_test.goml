@@ -251,7 +251,8 @@ fn removing_unused_edge_arguments_exposes_identical_branches() -> () {
     testing::assert_eq(optimized.value_count(), 2);
     testing::assert(
         match optimized.blocks()[0].terminator {
-            Option::Some(ir::Terminator::Jump(_)) => true,
+            Option::Some(ir::Terminator::Return(values)) => values
+                == Vec::from_array([optimized.blocks()[0].parameters[1]]),
             _ => false,
         },
     );

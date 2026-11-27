@@ -470,8 +470,8 @@ boundary.
 
 | Resource | Default | Maximum configurable value |
 | --- | ---: | ---: |
-| Blocks per function | 256 | 1,024 |
-| SSA values per function | 4,096 | 65,536 |
+| Blocks per function | 16,384 | 16,384 |
+| SSA values per function | 262,144 | 262,144 |
 | Parameters per block | 256 | 1,024 |
 | Inputs or results per signature | 256 | 1,024 |
 | Verifier work steps | 10,000,000 | 100,000,000 |
@@ -482,9 +482,10 @@ boundary.
 | Module declarations, including imports | 256 | 256 |
 | Interpreter call depth | 1,024 | 4,096 |
 
-The entry parameters also count toward block/value limits. Dominance uses
-O(blocks²) temporary storage. The amd64 emitter separately caps its local
-frame at 32,768 bytes and returns `LimitExceeded` before producing assembly
+The entry parameters also count toward block/value limits. Verification and CFG
+analysis share an iterative Lengauer–Tarjan dominator tree. Construction uses
+O(blocks + edges) temporary storage and each dominance check takes O(1) time.
+The amd64 emitter separately caps its local frame at 32,768 bytes and returns `LimitExceeded` before producing assembly
 when a function exceeds that bound.
 Liveness stores bitsets and limits blocks × ceil(values / 64) to 1,048,576
 words per matrix. Liveness, allocation, parallel-copy scheduling and the independent checker share
@@ -647,7 +648,15 @@ benchmarks write `_artifact/benchmarks.txt`:
 GOIR_BENCHMARK=1 goml test --example basic native_go --timeout 180s
 ```
 
-The benchmarks compare a bounded sum loop, a long arithmetic chain and a chain
+The 10,000-block pipeline stress test keeps an integer live across a chain of
+blocks with periodic block parameters and additions. The benchmark checks a
+50 ms median across five runs of verification, optimization, lowering and allocation.
+
+```sh
+GOIR_BENCHMARK=1 goml test ten_thousand_block_pipeline --nocapture
+```
+
+The native benchmarks compare a bounded sum loop, a long arithmetic chain and a chain
 with foldable constants and redundant operations before/after SSA optimization. Use
 repeated measurements on the target machine before drawing performance conclusions.
 

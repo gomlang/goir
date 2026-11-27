@@ -185,7 +185,7 @@ fn simplify_fixed_point(function: ir::VerifiedFunction, budget: Ref[isize]) -> R
     let mut size = progress_size(current.function());
     loop {
         spend(budget)?;
-        let next = simplify_once(current, budget)?;
+        let next = simplify_once(merge_chains(current, budget)?, budget)?;
         let next_size = progress_size(next.function());
         if next_size >= size {
             return Result::Ok(next)

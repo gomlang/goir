@@ -95,7 +95,7 @@ fn sccp_ignores_unexecutable_phi_inputs_and_removes_dead_cycles() -> () {
         opt::simplify(testing::expect_ok(builder.finish(), "source")),
         "simplify",
     );
-    testing::assert_eq(optimized.blocks().len(), 4);
+    testing::assert_eq(optimized.blocks().len(), 1);
     testing::assert_eq(optimized.value_count(), 1);
     testing::assert(sccp_interpret(optimized, Vec::new()) == Vec::from_array([ir::Datum::I64(42)]));
 }
