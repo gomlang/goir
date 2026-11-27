@@ -59,3 +59,17 @@ func TestPageRelocationCrossesPageBoundary(t *testing.T) {
 		t.Fatal("accepted page displacement overflow")
 	}
 }
+
+func TestPageOffset32ScalesTheLowAddressBits(t *testing.T) {
+	const ldr = 0xb940036c
+	w, err := arm64Page(ldr, 6, 0x1000, 0x4ffc)
+	if err != nil || w != ldr|1023<<10 {
+		t.Fatalf("load page offset %#x: %v", w, err)
+	}
+	if _, err = arm64Page(ldr, 6, 0, 0xffd); err == nil {
+		t.Fatal("accepted an unaligned word")
+	}
+	if _, err = arm64Page(0x91000000, 6, 0, 0); err == nil {
+		t.Fatal("accepted an ADD for a load relocation")
+	}
+}

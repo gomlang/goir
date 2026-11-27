@@ -109,6 +109,7 @@ fn parse_data(pkg: Package, ids: HashMap[string, isize], seen: HashMap[string, b
 }
 
 pub fn assemble_package(isa: target::TargetIsa, assembly: string) -> Result[Package, ir::Error] {
+    isa.validate()?;
     let pkg = Package { functions: Vec::new(), data: Vec::new() };
     let ids = HashMap::new();
     let seen = HashMap::new();
@@ -146,6 +147,13 @@ pub fn assemble_package(isa: target::TargetIsa, assembly: string) -> Result[Pack
         if seen.get(d.symbol).is_none() {
             return Err(invalid("missing GLOBL " + d.symbol))
         }
+    }
+    let names: HashMap[string, bool] = HashMap::new();
+    for f in pkg.functions {
+        if names.get(f.code.symbol).is_some() || ids.get(f.code.symbol).is_some() {
+            return Err(invalid("duplicate symbol " + f.code.symbol))
+        }
+        names.insert(f.code.symbol, true);
     }
     Ok(pkg)
 }

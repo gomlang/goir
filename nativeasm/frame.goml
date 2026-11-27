@@ -64,6 +64,62 @@ impl Frame {
         );
     }
 
+    fn load_g(self: Frame, r: isize) -> () {
+        let high = (r >> 3).to_u8();
+        let low = (r & 7).to_u8();
+        let rex: u8 = 0x48 | (high << 2);
+        if self.os == target::OperatingSystem::Windows {
+            let at = self.parts.len();
+            let mem: u8 = low | (low << 3);
+            self.raw(
+                Vec::from_array(
+                    [
+                        rex,
+                        0x8b,
+                        (low << 3) | 5,
+                        0,
+                        0,
+                        0,
+                        0,
+                        0x65,
+                        rex | high,
+                        0x8b,
+                        mem,
+                        rex | high,
+                        0x8b,
+                        mem,
+                    ],
+                ),
+            );
+            addrel(self.parts[at].relocations, 3, native::RelocationKind::Pc32, "runtime.tls_g", -4);
+        } else {
+            let darwin = self.os == target::OperatingSystem::MacOS;
+            let data = Vec::from_array(
+                [
+                    if darwin {
+                        0x65
+                    } else {
+                        0x64
+                    },
+                    rex,
+                    0x8b,
+                    (low << 3) | 4,
+                    0x25,
+                ],
+            );
+            put(
+                data,
+                if darwin {
+                    48
+                } else {
+                    0xfffffff8
+                },
+                4,
+            );
+            self.raw(data);
+        }
+    }
+
     fn guard(self: Frame) -> Result[(), ir::Error] {
         self.ins("@stackguard:")?;
         let n = self.frame - 128;
@@ -87,27 +143,7 @@ impl Frame {
             }
             self.ins("BLS @morestack")?;
         } else {
-            match self.os {
-                Windows => {
-                    let at = self.parts.len();
-                    self.raw(
-                        Vec::from_array(
-                            [0x4c, 0x8b, 0x35, 0, 0, 0, 0, 0x65, 0x4d, 0x8b, 0x36, 0x4d, 0x8b, 0x36],
-                        ),
-                    );
-                    addrel(
-                        self.parts[at].relocations,
-                        3,
-                        native::RelocationKind::Pc32,
-                        "runtime.tls_g",
-                        -4,
-                    );
-                },
-                Linux => self.raw(
-                    Vec::from_array([0x64, 0x4c, 0x8b, 0x34, 0x25, 0xf8, 0xff, 0xff, 0xff]),
-                ),
-                MacOS => self.raw(Vec::from_array([0x65, 0x4c, 0x8b, 0x34, 0x25, 0x30, 0, 0, 0])),
-            }
+            self.load_g(14);
             if n <= 0 {
                 self.ins("CMPQ SP, 16(R14)")?;
             } else {
@@ -135,7 +171,13 @@ impl Frame {
             self.mark(16, Some(-8));
             self.ins("MOVQ SP, BP")?;
             if n > 8 {
-                self.ins(if n==136{"ADDQ $-128, SP"}else{f"SUBQ ${n-8}, SP"})?;
+                self.ins(
+                    if n == 136 {
+                        "ADDQ $-128, SP"
+                    } else {
+                        f"SUBQ ${n-8}, SP"
+                    },
+                )?;
                 self.body_state();
             }
         } else {
@@ -159,7 +201,13 @@ impl Frame {
         if n > 0 {
             if self.arch == mach::Architecture::Amd64 {
                 if n > 8 {
-                    self.ins(if n==136{"SUBQ $-128, SP"}else{f"ADDQ ${n-8}, SP"})?;
+                    self.ins(
+                        if n == 136 {
+                            "SUBQ $-128, SP"
+                        } else {
+                            f"ADDQ ${n-8}, SP"
+                        },
+                    )?;
                     self.mark(16, Some(-8));
                 }
                 self.raw(Vec::from_array([0x5d]));
@@ -278,7 +326,21 @@ fn make_function(isa: target::TargetIsa, header: string, body: Vec[string]) -> R
     }
     frame.enter()?;
     let mut loc: Option[ir::SourcePoint] = None;
-    for line in body {
+    let mut consumed_tls = false;
+    for i in 0..body.len() {
+        let line = body[i];
+        if consumed_tls {
+            consumed_tls = false;
+            continue;
+        }
+        if !arm && line == "MOVQ TLS, AX" && i + 1 < body.len()
+            && body[i + 1] == "MOVQ 0(AX)(TLS*1), AX" {
+            let at = frame.parts.len();
+            frame.load_g(0);
+            frame.parts[at] = Fragment { loc, ..frame.parts[at] };
+            consumed_tls = true;
+            continue;
+        }
         if line.starts_with("#line ") {
             let q = first_byte(line, 34);
             if q < 7 || !line.ends_with("\"") {

@@ -7,7 +7,7 @@ fn bitmask(width: isize) -> u64 {
     max >> (64 - width)
 }
 
-// Logical immediates are repetitions of an element containing one rotated run of ones.
+/// Logical immediates are repetitions of an element containing one rotated run of ones.
 fn logical(bits: u64) -> Option[u32] {
     let mut width = 2;
     while width <= 64 {
@@ -149,9 +149,12 @@ fn add_imm(out: Vec[u8], op: string, value: i64, src: u32, dst: u32) -> Result[(
         } else {
             0x8b000000
         };
-        let ext:u32=if src==31 || (dst==31 && !flags){0x206000}else{0};
+        let ext: u32 = if src == 31 || (dst == 31 && !flags) {
+            0x206000
+        } else {
+            0
+        };
         word(out, opreg | ext | (27 << 16) | (src << 5) | dst);
     }
     Ok(())
 }
-

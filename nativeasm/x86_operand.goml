@@ -95,7 +95,7 @@ fn modrm(out: Vec[u8], reg: isize, x: RM) -> () {
     put(out, x.disp.to_u64(), x.width);
 }
 
-// Prefix, REX, opcode map and ModR/M form one instruction in architectural order.
+/// Prefix, REX, opcode map and ModR/M form one instruction in architectural order.
 fn xinst(out: Vec[u8], prefix: u8, w: bool, code: u32, reg: isize, src: string) -> Result[
     (),
     ir::Error,
@@ -265,4 +265,3 @@ fn xmov(out: Vec[u8], width: isize, src: string, dst: string) -> Result[(), ir::
     }
     Ok(())
 }
-

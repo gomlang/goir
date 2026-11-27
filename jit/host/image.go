@@ -18,7 +18,7 @@ type Image struct {
 
 type Relocation struct {
 	Offset int
-	Kind   uint8 // PC32, CALL26, absolute 64, ARM64 PAGE21, ARM64 PAGEOFF12
+	Kind   uint8 // PC32, CALL26, absolute64, PAGE21, PAGEOFF12, JUMP26, PAGEOFF12 load32
 	Symbol string
 	Addend int64
 }
@@ -70,7 +70,7 @@ func Link(text []byte, words int, relocs []Relocation, symbols map[string]uintpt
 				return nil, errors.New("ARM64 branch relocation out of range")
 			}
 			binary.LittleEndian.PutUint32(field, binary.LittleEndian.Uint32(field)&0xfc000000|uint32(distance>>2)&0x03ffffff)
-		case 3, 4:
+		case 3, 4, 6:
 			if runtime.GOARCH != "arm64" || r.Offset&3 != 0 {
 				return nil, errors.New("invalid ARM64 page relocation")
 			}
@@ -127,8 +127,14 @@ func (i *Image) Close() error {
 func Platform() (string, string) { return runtime.GOOS, runtime.GOARCH }
 
 // ARM64 ADRP encodes a signed 21-bit displacement in 4 KiB pages.
-// Its paired ADD encodes the final 12 bits of the address.
+// Its paired ADD or scaled load encodes the offset within that page.
 func arm64Page(word uint32, kind uint8, place, target uint64) (uint32, error) {
+	if kind == 6 {
+		if word&0xffc00000 != 0xb9400000 || target&3 != 0 {
+			return 0, errors.New("PAGEOFF12L requires an aligned 32-bit load")
+		}
+		return word&0xffc003ff | uint32((target&4095)>>2)<<10, nil
+	}
 	if kind == 4 {
 		if word&0xffc00000 != 0x91000000 {
 			return 0, errors.New("PAGEOFF12 requires an unshifted ADD immediate")

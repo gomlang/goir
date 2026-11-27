@@ -4,23 +4,23 @@ use ecosystem::goir as ir;
 
 fn x86(out: Vec[u8], op: string, a: Vec[string]) -> Result[(), ir::Error] {
     match op {
-        "RET" => {
+        "RET" => if a.is_empty() {
             out.push(0xc3);
             return Ok(())
         },
-        "UD2" => {
+        "UD2" => if a.is_empty() {
             out.extend(Vec::from_array([15, 11]));
             return Ok(())
         },
-        "CQO" => {
+        "CQO" => if a.is_empty() {
             out.extend(Vec::from_array([72, 153]));
             return Ok(())
         },
-        "CDQ" => {
+        "CDQ" => if a.is_empty() {
             out.push(153);
             return Ok(())
         },
-        "STOSB" => {
+        "STOSB" => if a.is_empty() {
             out.push(0xaa);
             return Ok(())
         },

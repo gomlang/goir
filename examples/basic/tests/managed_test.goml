@@ -2,6 +2,7 @@ package tests;
 
 use ecosystem::goir as ir;
 use ecosystem::goir::amd64;
+use ecosystem::goir::nativeasm;
 use ecosystem::goir::regalloc;
 use std::env;
 use std::num;
@@ -201,6 +202,12 @@ fn generated_managed_frames_keep_references_across_gc_and_stack_growth() -> () {
     }
     let finished = testing::expect_ok(module.finish(), "module");
     let output = testing::expect_ok(amd64::emit_module("generated", finished), "generate assembly");
+    let encoding = nativeasm::assemble_package(amd64::Target::standard().isa(), output.assembly);
+    if let Err(e) = encoding {
+        testing::fail(e.to_string());
+    }
+    let encoded = testing::expect_ok(encoding, "managed AMD64 encoding");
+    testing::assert(!encoded.data.is_empty());
     let dir = path::join(
         "_artifact",
         "goir-managed-" + hash::sha256(testing::expect_ok(rand::bytes(16), "random")),
@@ -291,6 +298,7 @@ fn generated_managed_frames_keep_references_across_gc_and_stack_growth() -> () {
         ),
         "arm64 managed",
     );
+    testing::assert_ok(nativeasm::assemble_package(target.isa(), arm.assembly));
     testing::assert_ok(fs::write_file_structured(path::join(dir, "hold_arm64.s"), arm.assembly));
     for internal in Vec::from_array([false, true]) {
         if internal {
@@ -313,6 +321,15 @@ fn generated_managed_frames_keep_references_across_gc_and_stack_growth() -> () {
                         regalloc::Algorithm::Global,
                     ),
                     "internal managed",
+                );
+                testing::assert_ok(
+                    nativeasm::assemble_package(
+                        amd64::Target {
+                            calling_convention: amd64::CallingConvention::ABIInternal,
+                            ..t,
+                        }.isa(),
+                        pkg.assembly,
+                    ),
                 );
                 let file = if arch == amd64::Architecture::Amd64 {
                     "hold_amd64.s"

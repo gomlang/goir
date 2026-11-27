@@ -148,6 +148,7 @@ fn elf_object(layout: ObjectLayout) -> Result[Vec[u8], ir::Error] {
                     Pc32 => 2,
                     Page21 => 275,
                     PageOffset12 => 277,
+                    PageOffset12Load32 => 285,
                     Jump26 => 282,
                     Call26 => if (sec.bytes[r.offset + 3] & 128) == 0 {
                         282

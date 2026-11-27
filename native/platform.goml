@@ -24,7 +24,7 @@ fn implicit_addend(text: Vec[u8], r: Relocation, macho: bool) -> Result[(), ir::
             }
             patch(text, r.offset, (r.addend + 4).to_u64(), 4);
         },
-        Page21 | PageOffset12 => {
+        Page21 | PageOffset12 | PageOffset12Load32 => {
             let mut word: u64 = 0;
             for i in 0..4 {
                 word |= text[r.offset + i].to_u64() << (i * 8);
@@ -41,7 +41,15 @@ fn implicit_addend(text: Vec[u8], r: Relocation, macho: bool) -> Result[(), ir::
                 let page = (a >> 12).to_u64();
                 word = (word & 0x9f00001f) | ((page & 3) << 29) | (((page >> 2) & 0x7ffff) << 5);
             } else {
-                word = (word & 0xffc003ff) | ((a.to_u64() & 4095) << 10);
+                let shift = if r.kind == RelocationKind::PageOffset12Load32 {
+                    2
+                } else {
+                    0
+                };
+                if (a & ((1 << shift) - 1)) != 0 {
+                    return Err(invalid("unaligned page load addend"))
+                }
+                word = (word & 0xffc003ff) | (((a.to_u64() & 4095) >> shift) << 10);
             }
             patch(text, r.offset, word, 4);
         },
@@ -137,7 +145,8 @@ fn platform_section(
             Native => {
                 implicit_addend(data, r, macho)?;
                 if macho {
-                    if (r.kind == RelocationKind::Page21 || r.kind == RelocationKind::PageOffset12)
+                    if (r.kind == RelocationKind::Page21 || r.kind == RelocationKind::PageOffset12
+                        || r.kind == RelocationKind::PageOffset12Load32)
                         && r.addend != 0 {
                         if r.addend < -8388608 || r.addend > 8388607 {
                             return Err(invalid("Mach-O page addend out of range"))
@@ -164,7 +173,7 @@ fn platform_section(
                         ),
                         Call26 | Jump26 => (1, 2, 2),
                         Page21 => (1, 2, 3),
-                        PageOffset12 => (0, 2, 4),
+                        PageOffset12 | PageOffset12Load32 => (0, 2, 4),
                     };
                     mach_reloc(out, r.offset, id, relative, width, kind);
                 } else {
@@ -177,6 +186,7 @@ fn platform_section(
                             Call26 | Jump26 => 3,
                             Page21 => 4,
                             PageOffset12 => 6,
+                            PageOffset12Load32 => 7,
                             Abs64 => if arm {
                                 14
                             } else {

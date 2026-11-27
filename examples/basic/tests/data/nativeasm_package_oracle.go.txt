@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -44,6 +45,8 @@ func main() {
 	}
 	dump := regexp.MustCompile(`^\s+0x[0-9a-f]+ ((?:[0-9a-f]{2} ){1,16}) `)
 	tls := regexp.MustCompile(`^\s+rel (\d+)\+4 t=R_TLS_LE`)
+	rel := regexp.MustCompile(`^\s+rel (\d+)\+\d+ t=(R_[A-Z0-9_]+) (.*)\+(-?\d+)$`)
+	relocs := map[string][]string{}
 	raw := map[string][]byte{}
 	name := ""
 	for _, line := range strings.Split(string(listing), "\n") {
@@ -66,6 +69,35 @@ func main() {
 				v = []byte{0x30, 0, 0, 0}
 			}
 			copy(raw[name][at:], v)
+		} else if m := rel.FindStringSubmatch(line); name != "" && m != nil {
+			at, _ := strconv.Atoi(m[1])
+			sym := strings.TrimPrefix(m[3], "generated.")
+			add, _ := strconv.Atoi(m[4])
+			record := func(offset int, kind string, delta int) {
+				relocs[name] = append(relocs[name], fmt.Sprintf("%d:%s:%s:%d", offset, kind, sym, delta))
+			}
+			switch m[2] {
+			case "R_CALLIND":
+				continue
+			case "R_CALL", "R_PCREL":
+				record(at, "pc", add-4)
+			case "R_CALLARM64":
+				kind := "call"
+				if raw[name][at+3]&0xfc == 0x14 {
+					kind = "jump"
+				}
+				record(at, kind, add)
+			case "R_ARM64_PCREL_LDST32":
+				record(at, "page", add)
+				record(at+4, "load32", add)
+			case "R_ADDRARM64":
+				record(at, "page", add)
+				record(at+4, "pageoff", add)
+			case "R_ADDR":
+				record(at, "abs", add)
+			default:
+				panic("unhandled " + m[2])
+			}
 		}
 	}
 	expect, err := os.ReadFile(base + ".txt")
@@ -74,11 +106,18 @@ func main() {
 	}
 	var diffs []string
 	for _, row := range strings.FieldsFunc(string(expect), func(r rune) bool { return r == '\n' }) {
-		name, h, ok := strings.Cut(row, " ")
-		if !ok {
+		fields := strings.Fields(row)
+		if len(fields) < 2 {
 			panic(row)
 		}
-		want, err := hex.DecodeString(h)
+		name := strings.TrimSuffix(fields[0], "<>")
+		for i := 2; i < len(fields); i++ {
+			fields[i] = strings.ReplaceAll(fields[i], "<>:", ":")
+		}
+		if !slices.Equal(fields[2:], relocs[name]) {
+			diffs = append(diffs, fmt.Sprintf("%s relocations: asm %v encoder %v", name, relocs[name], fields[2:]))
+		}
+		want, err := hex.DecodeString(fields[1])
 		if err != nil {
 			panic(err)
 		}

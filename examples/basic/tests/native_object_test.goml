@@ -77,6 +77,15 @@ fn system_tools_read_native_objects_for_each_target() -> () {
                     addend: 7,
                 },
             );
+            code.text.extend(Vec::from_array([0x6c, 0x03, 0x40, 0xb9]));
+            code.relocations.push(
+                native::Relocation {
+                    offset: 16,
+                    symbol: "GlobalData",
+                    kind: native::RelocationKind::PageOffset12Load32,
+                    addend: 12,
+                },
+            );
         }
         for (ext, result) in Vec::from_array(
             [

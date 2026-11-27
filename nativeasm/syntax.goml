@@ -58,6 +58,9 @@ fn regnum(s: string, prefix: string, limit: isize) -> Option[isize] {
 }
 
 fn armreg(s: string) -> Result[u32, ir::Error] {
+    if s == "g" {
+        return Ok(28)
+    }
     if s == "ZR" || s == "RSP" {
         return Ok(31)
     }
@@ -83,7 +86,7 @@ struct Memory {
     displacement: i64,
 }
 
-// Decode the Plan 9 displacement(base)(index*scale) spelling.
+/// Decode the Plan 9 displacement(base)(index*scale) spelling.
 fn memory(s: string) -> Result[Memory, ir::Error] {
     let i = first_byte(s, 40);
     let j = first_byte(s, 41);
@@ -138,4 +141,3 @@ pub fn encode_instruction(arch: mach::Architecture, line: string) -> Result[Vec[
     }
     Ok(out)
 }
-

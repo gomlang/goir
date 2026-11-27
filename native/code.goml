@@ -12,6 +12,7 @@ pub enum RelocationKind {
     Page21,
     PageOffset12,
     Jump26,
+    PageOffset12Load32,
 }
 
 pub struct Relocation {
@@ -78,8 +79,10 @@ fn symbols(code: Code) -> Result[(Vec[string], HashMap[string, isize]), ir::Erro
             4
         };
         if reloc.offset < 0 || reloc.offset > code.text.len() - width
-            || ((reloc.kind == RelocationKind::Call26 || reloc.kind == RelocationKind::Jump26 || reloc.kind == RelocationKind::Page21
-                || reloc.kind == RelocationKind::PageOffset12)
+            || ((reloc.kind == RelocationKind::Call26 || reloc.kind == RelocationKind::Jump26
+                || reloc.kind == RelocationKind::Page21
+                || reloc.kind == RelocationKind::PageOffset12
+                || reloc.kind == RelocationKind::PageOffset12Load32)
                 && (code.architecture != mach::Architecture::Arm64 || reloc.offset % 4 != 0))
             || (reloc.kind == RelocationKind::Pc32 && code.architecture != mach::Architecture::Amd64) {
             return Err(invalid("invalid native relocation"))

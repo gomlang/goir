@@ -7,6 +7,7 @@ use ecosystem::goir::mach;
 use ecosystem::goir::abi;
 use ecosystem::goir::regalloc;
 use ecosystem::goir::nativeasm;
+use ecosystem::goir::native;
 use std::bytes;
 use std::encoding::hex;
 use std::fs;
@@ -131,6 +132,23 @@ fn nativeasm_instruction_bytes_match_go_tool_asm_for_typed_corpus() -> () {
     }
 }
 
+fn oracle_function(f: nativeasm::Function) -> string {
+    let parts = Vec::from_array([f.code.symbol, hex::encode(bytes::Bytes::from_vec(f.code.text))]);
+    for r in f.code.relocations {
+        let kind = match r.kind {
+            Pc32 => "pc",
+            Call26 => "call",
+            Jump26 => "jump",
+            Page21 => "page",
+            PageOffset12 => "pageoff",
+            PageOffset12Load32 => "load32",
+            Abs64 => "abs",
+        };
+        parts.push(f"{r.offset}:{kind}:{r.symbol}:{r.addend}");
+    }
+    parts.join(" ")
+}
+
 #[test]
 fn nativeasm_complete_go_packages_match_go_tool_asm() -> () {
     let dir = "_artifact/nativeasm-packages";
@@ -157,6 +175,12 @@ fn nativeasm_complete_go_packages_match_go_tool_asm() -> () {
         );
         testing::assert_ok(b.define(r, item.function));
     }
+    for f in Vec::from_array(
+        [native_table("NativeDenseTable", true), native_table("NativeSparseTable", false)],
+    ) {
+        let r = testing::expect_ok(b.declare(f.name(), f.signature()), "table");
+        testing::assert_ok(b.define(r, f));
+    }
     let corpus = testing::expect_ok(b.finish(), "finish");
     for arch in Vec::from_array([mach::Architecture::Amd64, mach::Architecture::Arm64]) {
         for os in Vec::from_array(
@@ -169,7 +193,29 @@ fn nativeasm_complete_go_packages_match_go_tool_asm() -> () {
             let profile = target::TargetIsa::for_platform(os, arch);
             let sources = Vec::new();
             let expect = Vec::new();
-            for m in Vec::from_array([corpus, calls_module(false)]) {
+            let frame_source = "#include \"textflag.h\"\nTEXT ·BigFrame(SB), $4096-0\n CALL ·Collector(SB)\n RET\nTEXT ·MediumFrame(SB), $512-0\n CALL ·Collector(SB)\n RET\n";
+            let address = if arch == mach::Architecture::Arm64 {
+                "MOVD $·Resource+8(SB), R0"
+            } else {
+                "LEAQ ·Resource+8(SB), AX"
+            };
+            let frame_source = frame_source + "TEXT ·Address(SB), NOSPLIT, $0-0\n " + address
+                + "\n RET\n";
+            let load = if arch == mach::Architecture::Arm64 {
+                "MOVWU runtime·writeBarrier(SB), R12"
+            } else {
+                "CMPL runtime·writeBarrier(SB), $0"
+            };
+            let frame_source = frame_source + "TEXT ·BarrierState(SB), NOSPLIT, $0-0\n " + load
+                + "\n RET\n";
+            sources.push(frame_source);
+            for f in testing::expect_ok(
+                nativeasm::assemble_package(profile, frame_source),
+                "large frame",
+            ).functions {
+                expect.push(oracle_function(f));
+            }
+            for m in Vec::from_array([corpus, calls_module(false), typed_call_module(false)]) {
                 let pkg = testing::expect_ok(
                     isa::emit_module(
                         "generated",
@@ -186,9 +232,7 @@ fn nativeasm_complete_go_packages_match_go_tool_asm() -> () {
                     "native package encoding",
                 );
                 for f in assembled.functions {
-                    expect.push(
-                        f.code.symbol + " " + hex::encode(bytes::Bytes::from_vec(f.code.text)),
-                    );
+                    expect.push(oracle_function(f));
                 }
             }
             let base = dir + "/" + os.name() + "-" + arch.name();
@@ -196,5 +240,43 @@ fn nativeasm_complete_go_packages_match_go_tool_asm() -> () {
             testing::assert_ok(fs::write_file_structured(base + ".txt", expect.join("\n") + "\n"));
             let _ = run_go(dir, Vec::from_array(["run", "oracle.go", os.name(), arch.name()]));
         }
+    }
+}
+
+#[test]
+fn nativeasm_preserves_data_fixups_source_and_unwind_rows() -> () {
+    for arch in Vec::from_array([mach::Architecture::Amd64, mach::Architecture::Arm64]) {
+        let profile = target::TargetIsa::for_platform(abi::OperatingSystem::Linux, arch);
+        let asm = "DATA ·Blob+1(SB)/2, $4660\nDATA ·Blob+8(SB)/8, $·Item+24(SB)\nGLOBL ·Blob(SB), RODATA|NOPTR, $16\nTEXT ·Root(SB), NOSPLIT, $24-0\nNO_LOCAL_POINTERS\n#line 11 \"fixture.goir\"\nPCDATA $0, $-1\nCALL ·Collector(SB)\nRET\n";
+        let pkg = testing::expect_ok(nativeasm::assemble_package(profile, asm), "assemble");
+        let d = pkg.data[0];
+        testing::assert(
+            d.align == 8 && d.bytes.len() == 16 && d.bytes[1] == 0x34 && d.bytes[2] == 0x12,
+        );
+        testing::assert(
+            d.relocations.len() == 1 && d.relocations[0].symbol == "Item"
+                && d.relocations[0].offset == 8
+                && d.relocations[0].addend == 24,
+        );
+        let f = pkg.functions[0];
+        testing::assert(f.code.lines.len() == 1 && f.code.lines[0].source.line == 11);
+        testing::assert(
+            f.metadata.len() == 2 && f.metadata[1].offset == f.code.lines[0].offset
+                && f.metadata[0].directive == "NO_LOCAL_POINTERS",
+        );
+        testing::assert(
+            f.code.relocations.len() == 1 && f.code.relocations[0].symbol == "Collector",
+        );
+        let mut saw_spill = false;
+        for row in f.unwind {
+            if row.pc > 0 && row.pc <= f.code.lines[0].offset && row.saved_return_address.is_some()
+                && row.cfa_offset >= 32 {
+                saw_spill = true;
+            }
+        }
+        testing::assert(saw_spill);
+        testing::assert(
+            nativeasm::assemble_package(profile, "TEXT ·Oops(SB), $0-0\nJMP undefined\n").is_err(),
+        );
     }
 }

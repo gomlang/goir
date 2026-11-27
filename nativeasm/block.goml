@@ -117,6 +117,41 @@ fn fragment(arch: mach::Architecture, line: string, loc: Option[ir::SourcePoint]
                     addend,
                 );
             }
+        } else if arch == mach::Architecture::Amd64 && op == "CMPL" && args.len() == 2
+            && args[1].starts_with("$") {
+            let val = number(args[1])?;
+            let short = val >= -128 && val <= 127;
+            f.code.extend(
+                Vec::from_array(
+                    [
+                        if short {
+                            0x83
+                        } else {
+                            0x81
+                        },
+                        0x3d,
+                    ],
+                ),
+            );
+            put(f.code, 0, 4);
+            let width = if short {
+                1
+            } else {
+                4
+            };
+            put(f.code, val.to_u64(), width);
+            addrel(
+                f.relocations,
+                2,
+                native::RelocationKind::Pc32,
+                name,
+                addend - 4 - width.to_i64(),
+            );
+        } else if arch == mach::Architecture::Arm64 && op == "MOVWU" && args.len() == 2 {
+            word(f.code, 0x9000001b);
+            word(f.code, 0xb9400360 | armreg(args[1])?);
+            addrel(f.relocations, 0, native::RelocationKind::Page21, name, addend);
+            addrel(f.relocations, 4, native::RelocationKind::PageOffset12Load32, name, addend);
         } else if arch == mach::Architecture::Amd64 && op == "LEAQ" && args.len() == 2 {
             let r = xreg(args[1])?;
             f.code.push((0x48 | ((r >> 3) << 2)).to_u8());
@@ -289,22 +324,28 @@ fn emit_fragments(
             },
         );
     }
-    // cmd/asm redirects branches targeting an unconditional branch to its final destination.
-    for i in 0..frags.len(){
-        if let Some(j)=frags[i].jump{
-            let mut target=j.target;
-            let visited:HashMap[string,bool]=HashMap::new();
-            while visited.get(target).is_none(){
-                visited.insert(target,true);
-                let mut k=labels.get(target).ok_or(invalid("unknown label "+target))?;
-                while k<frags.len() && frags[k].label.is_some(){k+=1;}
-                if k>=frags.len(){break}
-                if let Some(next)=frags[k].jump{
-                    if next.op=="JMP" || next.op=="B"{target=next.target;continue;}
+    for i in 0..frags.len() {
+        if let Some(j) = frags[i].jump {
+            let mut target = j.target;
+            let visited: HashMap[string, bool] = HashMap::new();
+            while visited.get(target).is_none() {
+                visited.insert(target, true);
+                let mut k = labels.get(target).ok_or(invalid("unknown label " + target))?;
+                while k < frags.len() && frags[k].label.is_some() {
+                    k += 1;
+                }
+                if k >= frags.len() {
+                    break
+                }
+                if let Some(next) = frags[k].jump {
+                    if next.op == "JMP" || next.op == "B" {
+                        target = next.target;
+                        continue;
+                    }
                 }
                 break;
             }
-            frags[i]=Fragment{jump:Some(Jump{target,..j}),..frags[i]};
+            frags[i] = Fragment { jump: Some(Jump { target, ..j }), ..frags[i] };
         }
     }
     let mut passes = 0;
@@ -378,8 +419,8 @@ fn emit_fragments(
     Ok(out)
 }
 
-// Assemble explicit instruction bodies. Symbol and source relocations remain
-// available to the object writers and linker without an external assembler.
+/// Assemble explicit instruction bodies. Symbol and source relocations remain
+/// available to the object writers and linker without an external assembler.
 pub fn assemble_block(arch: mach::Architecture, name: string, source: string) -> Result[
     native::Code,
     ir::Error,
@@ -420,4 +461,3 @@ pub fn assemble_block(arch: mach::Architecture, name: string, source: string) ->
     }
     emit_fragments(arch, name, items, 0, Vec::new())
 }
-
