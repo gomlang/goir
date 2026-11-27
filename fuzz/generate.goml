@@ -164,7 +164,29 @@ pub fn generate(seed: u64) -> Result[Case, ir::Error] {
     );
     let next = b.unary(unary_ops[(random(state) % unary_ops.len().to_u64()).to_isize()], combined)?;
     let flag = b.icmp(ir::IntCC::UnsignedLess, previous, next)?;
-    let selected = b.select(flag, next, previous)?;
+    let signed = random(state) & 1 == 0;
+    let to_float = if signed {
+        ir::IntConversion::SintToFloat
+    } else {
+        ir::IntConversion::UintToFloat
+    };
+    let recovered = if random(state) & 1 == 0 {
+        let op = if signed {
+            ir::IntConversion::FloatToSintSat(ty)
+        } else {
+            ir::IntConversion::FloatToUintSat(ty)
+        };
+        b.convert(op, b.convert(to_float, next)?)?
+    } else {
+        let op = if signed {
+            ir::IntConversion::FloatToSintTrap(ty)
+        } else {
+            ir::IntConversion::FloatToUintTrap(ty)
+        };
+        let bounded = b.convert(op, b.convert(to_float, counter)?)?;
+        b.binary(ir::BinaryOp::Xor, next, bounded)?
+    };
+    let selected = b.select(flag, recovered, previous)?;
     b.stack_store(integer_slot, selected)?;
     b.stack_store(unused_slot, previous)?;
     let current_float = b.stack_load(float_slot)?;
