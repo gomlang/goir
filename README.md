@@ -106,28 +106,26 @@ point, then runs the ordinary verifier. Reads without an assignment on an
 incoming path return an error. This API handles branches, loops and calls;
 `opt::simplify` can subsequently remove redundant parameters. The consumer in
 `examples/basic/frontend.goml` exercises assignments, a conditional, a loop and
-a module call and participates in independent downstream verification. An ANF
-adapter for the GoML compiler remains a separate integration task.
+a module call and participates in independent downstream verification. The GoML
+compiler uses the same frontend for its monomorphized ANF. The [ANF integration
+guide](integration/anf/README.md) describes the native compiler build and ecosystem tests.
 
 ## Execution semantics
 
-Integer addition, subtraction and multiplication wrap modulo 2^64 for `I64`
-and modulo 2^32 for `I32`. Integer operations require operands of the same type.
-Shift counts are bit patterns masked with 63 or 31 respectively, including
-negative counts; Go source shifts need explicit masking to match. `ShrS`
+Integer addition, subtraction and multiplication wrap at the operand width for
+`I8`, `I16`, `I32` and `I64`. Both operands have the same type. Ordinary shifts
+mask the count with the width minus one, including negative counts. `ShrS`
 sign-extends and `ShrU` zero-extends. Unsigned comparisons reinterpret the
-operands' bit patterns. `SignExtend` and `ZeroExtend` convert `I32` to `I64`;
-`Truncate` keeps the low 32 bits of an `I64`.
+operands' bit patterns. `convert_to` takes an explicit target for sign and zero
+extension or truncation.
 
-`UnaryOp::Bswap` reverses the byte order of I32 or I64 values, preserving the
-integer type (text opcode `bswap`). It supports interpretation, constant folding,
-and both amd64 backends using BSWAPL/BSWAPQ. Native differential tests compare
-with Go [math/bits.ReverseBytes32/64](https://pkg.go.dev/math/bits#ReverseBytes32)
-under normal, constrained, zero-register, and linear-scan allocation.
+`UnaryOp::Bswap` reverses the byte order at the operand width. The native
+differential tests compare the result with Go's `math/bits` under both
+allocators and the reference stack backend.
 
 `UnaryOp::{Clz, Ctz, Popcnt}` and `Builder.unary` count leading zeros,
-trailing zeros, and set bits in `I32`/`I64` values, returning the same integer
-width. `Clz` and `Ctz` return 32 or 64 for zero; `Popcnt` returns zero.
+trailing zeros, and set bits, returning the same integer width. For zero,
+`Clz` and `Ctz` return the operand width and `Popcnt` returns zero.
 The text opcodes are `clz`, `ctz`, and `popcnt`. Interpretation and constant
 folding use GoML's `std::math::bits`. The amd64 backends use baseline
 BSR/BSF with explicit zero handling and a branch-free SWAR population count;
@@ -270,16 +268,18 @@ cleanup repeats while the number of values, blocks or branches decreases.
 Block storage order need not follow dominance order.
 
 `Operation::effects()` reports memory reads, memory writes, potential traps and
-calls. GVN excludes loads, stores and calls. Private scalar slots have no address
+calls. Memory GVN can reuse a load when intervening writes and calls preserve
+its alias region. Private scalar slots have no address
 or escape operation, so mem2reg can promote them across branches, loops and
 calls. Pruned slot liveness adds block parameters only where incoming contents
 are read before being overwritten. Zero initialization becomes typed entry
 constants, preserving F64 zero and NaN copy bits. Promotion removes slot accesses
 and dead stores; when value or parameter growth exceeds the function's limits,
 local forwarding and CFG-aware dead-store elimination retain slot storage.
-Calls remain even if they return no values or their results are unused.
-Scalar stack accesses are checked statically and non-trapping; calls
-conservatively report all four effects.
+Function-local optimization preserves calls with unused results. Module
+optimization can remove calls proven pure and terminating by its call graph.
+Scalar stack accesses are checked statically and non-trapping. Imported
+and indirect calls conservatively report all four effects.
 Loops and divergence remain observable: dead arithmetic inside an infinite loop
 can disappear, but the loop remains.
 Optimization can change interpreter fuel consumption. Do not expect identical
@@ -290,8 +290,9 @@ budget returns `LimitExceeded` and leaves the input unchanged. The optimizer
 does not reassociate arithmetic chains. The pipeline runs scalar simplification
 to a fixed point, promotes private slots, simplifies again, performs LICM from
 inner natural loops outward, then simplifies again. LICM moves only existing
-pure, non-trapping operations whose operands are invariant; it does not move
-calls, loads/stores or potentially trapping integer operations. A unique jump
+non-trapping computations with invariant operands, including loads whose
+regions are preserved throughout the loop. Module optimization can also
+hoist calls whose inferred effects permit it. A unique jump
 predecessor serves as a preheader; otherwise checked reconstruction creates one
 and redirects incoming edges. Transformations that cannot fit the source's shape
 or verifier limits fall back or skip hoisting; exhaustion of the optimizer's
