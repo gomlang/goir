@@ -255,7 +255,34 @@ pub fn rewrite_verified(checked: VerifiedFunction, body: Vec[BlockData]) -> Resu
         let term = block.terminator.ok_or(
             error(ErrorKind::ControlFlow, "rewrite lacks a terminator"),
         )?;
-        let terminator = match term {
+        let terminator = rewritten_terminator(source, blocks, values, term)?;
+        output.push(
+            BlockData {
+                id: blocks[block.id.slot].ok_or(
+                    error(ErrorKind::InvalidHandle, "missing rewritten block"),
+                )?,
+                parameters,
+                instructions,
+                terminator: Option::Some(terminator),
+            },
+        );
+    }
+    let function = Function {
+        identity,
+        module_identity: source.module_identity,
+        name_value: source.name_value,
+        inputs: copy_vec(source.inputs),
+        outputs: copy_vec(source.outputs),
+        body: output,
+        values: definitions,
+        slots: copy_vec(source.slots),
+        limits: source.limits,
+    };
+    verified(function)
+}
+
+fn rewritten_terminator(source: Function, blocks: Vec[Option[Block]], values: Vec[Option[Value]], term: Terminator) -> Result[Terminator,Error] {
+        Ok(match term {
             Jump(edge) => Terminator::Jump(rewritten_edge(source, blocks, values, edge)?),
             BrTable { index: selector, default, targets } => {
                 let edges = Vec::new();
@@ -286,28 +313,5 @@ pub fn rewrite_verified(checked: VerifiedFunction, body: Vec[BlockData]) -> Resu
                 }
                 Terminator::Return(results)
             },
-        };
-        output.push(
-            BlockData {
-                id: blocks[block.id.slot].ok_or(
-                    error(ErrorKind::InvalidHandle, "missing rewritten block"),
-                )?,
-                parameters,
-                instructions,
-                terminator: Option::Some(terminator),
-            },
-        );
-    }
-    let function = Function {
-        identity,
-        module_identity: source.module_identity,
-        name_value: source.name_value,
-        inputs: copy_vec(source.inputs),
-        outputs: copy_vec(source.outputs),
-        body: output,
-        values: definitions,
-        slots: copy_vec(source.slots),
-        limits: source.limits,
-    };
-    verified(function)
+        })
 }

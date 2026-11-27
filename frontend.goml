@@ -352,16 +352,7 @@ impl Module {
                 )
             }
         }
-        let definitions = copy_vec(self.definitions);
-        definitions[target.slot] = Option::Some(replacement);
-        let module = Module {
-            identity: self.identity,
-            targets: copy_vec(self.targets),
-            data_objects: self.data_objects,
-            definitions,
-        };
-        verify_module(module)?;
-        Result::Ok(module)
+        self.with_definitions(Vec::from_array([(target, Some(replacement))]))
     }
 }
 

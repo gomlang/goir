@@ -1,0 +1,177 @@
+package opt;
+
+use ecosystem::goir as ir;
+
+pub struct FunctionEffects {
+    pub reads_memory: bool,
+    pub writes_memory: bool,
+    pub may_trap: bool,
+    pub may_diverge: bool,
+}
+impl FunctionEffects {
+    pub fn pure(self: FunctionEffects) -> bool { !self.reads_memory && !self.writes_memory && !self.may_trap }
+    pub fn read_only(self: FunctionEffects) -> bool { !self.writes_memory }
+    pub fn no_trap(self: FunctionEffects) -> bool { !self.may_trap }
+}
+
+fn empty_effects() -> FunctionEffects {
+    FunctionEffects { reads_memory: false, writes_memory: false, may_trap: false, may_diverge: false }
+}
+fn unknown_effects() -> FunctionEffects {
+    FunctionEffects { reads_memory: true, writes_memory: true, may_trap: true, may_diverge: true }
+}
+fn join_effects(a: FunctionEffects,b: FunctionEffects) -> FunctionEffects {
+    FunctionEffects { reads_memory: a.reads_memory || b.reads_memory, writes_memory: a.writes_memory || b.writes_memory, may_trap: a.may_trap || b.may_trap, may_diverge: a.may_diverge || b.may_diverge }
+}
+
+pub struct CallGraph {
+    module: ir::Module,
+    edges: Vec[Vec[ir::FuncRef]],
+    indirect: Vec[bool],
+    components: Vec[isize],
+    members: Vec[Vec[ir::FuncRef]],
+    summaries: Vec[FunctionEffects],
+    self_calls: Vec[bool],
+    sizes: Vec[isize],
+    sites: Vec[isize],
+}
+impl CallGraph {
+    pub fn callees(self: CallGraph, f: ir::FuncRef) -> Result[Vec[ir::FuncRef],ir::Error] {
+        self.module.function(f)?;
+        let output = Vec::new(); output.extend(self.edges[f.index()]); Ok(output)
+    }
+    pub fn is_leaf(self: CallGraph, f: ir::FuncRef) -> Result[bool,ir::Error] {
+        self.module.function(f)?;
+        Ok(!f.is_imported() && !self.indirect[f.index()] && self.edges[f.index()].is_empty())
+    }
+    pub fn recursive(self: CallGraph, f: ir::FuncRef) -> Result[bool,ir::Error] {
+        self.module.function(f)?;
+        Ok(self.self_calls[f.index()] || self.members[self.components[f.index()]].len() > 1)
+    }
+    pub fn component(self: CallGraph, f: ir::FuncRef) -> Result[isize,ir::Error] {
+        self.module.function(f)?; Ok(self.components[f.index()])
+    }
+    pub fn effects(self: CallGraph, f: ir::FuncRef) -> Result[FunctionEffects,ir::Error] {
+        self.module.function(f)?; Ok(self.summaries[f.index()])
+    }
+}
+
+// Acyclic CFGs always terminate unless a contained operation or call diverges.
+// SSA blocks may appear in any order, so a backward block number is insufficient.
+fn cyclic_cfg(f: ir::Function,budget: Ref[isize]) -> Result[bool,ir::Error] {
+    let edges: Vec[Vec[isize]] = Vec::new(); let degree = Vec::new();
+    for _ in 0..f.block_count() { edges.push(Vec::new()); degree.push(0); }
+    for block in f.blocks() {
+        for edge in ir::successors(terminator(block)?) {
+            spend(budget)?;
+            let target = edge.target.index(); degree[target] += 1;
+            edges[block.id.index()].push(target);
+        }
+    }
+    let queue = Vec::new();
+    for i in 0..degree.len() { if degree[i] == 0 { queue.push(i); } }
+    let mut i = 0;
+    while i < queue.len() {
+        spend(budget)?;
+        for child in edges[queue[i]] { degree[child] -= 1; if degree[child] == 0 { queue.push(child); } }
+        i += 1;
+    }
+    Ok(queue.len() != f.block_count())
+}
+
+fn call_postorder(nodes: Vec[ir::FuncRef], edges: Vec[Vec[ir::FuncRef]],budget: Ref[isize]) -> Result[Vec[ir::FuncRef],ir::Error] {
+    let output = Vec::new(); let seen = Vec::new(); let cursors = Vec::new(); let stack = Vec::new();
+    for _ in edges { seen.push(false); cursors.push(0); }
+    for node in nodes {
+        if seen[node.index()] { continue }
+        seen[node.index()] = true; stack.push(node);
+        while !stack.is_empty() {
+            spend(budget)?;
+            let current = stack[stack.len() - 1];
+            let i = current.index();
+            if cursors[i] == edges[i].len() {
+                output.push(current); let _ = stack.pop(); continue
+            }
+            let next = edges[i][cursors[i]]; cursors[i] += 1;
+            if !seen[next.index()] { seen[next.index()] = true; stack.push(next); }
+        }
+    }
+    Ok(output)
+}
+
+pub fn analyze_module(module: ir::Module, budget: Ref[isize]) -> Result[CallGraph,ir::Error] {
+    ir::verify_module(module)?;
+    let nodes = module.references();
+    let mut count = 0;
+    for node in nodes { count = node.index() + 1; }
+    let edges: Vec[Vec[ir::FuncRef]] = Vec::new(); let incoming: Vec[Vec[ir::FuncRef]] = Vec::new();
+    let summaries = Vec::new(); let size = Vec::new(); let sites = Vec::new();
+    let self_calls = Vec::new(); let indirect = Vec::new(); let components = Vec::new();
+    let last_caller = Vec::new();
+    for _ in 0..count {
+        edges.push(Vec::new()); incoming.push(Vec::new()); summaries.push(empty_effects());
+        size.push(0); sites.push(0); self_calls.push(false); indirect.push(false); components.push(-1); last_caller.push(-1);
+    }
+    for node in nodes {
+        let idx = node.index();
+        let function = module.function(node)?;
+        if function.is_none() { summaries[idx] = unknown_effects(); continue }
+        let f = function.ok_or(ir::error(ir::ErrorKind::InvalidState,"missing function"))?;
+        let mut effects = empty_effects();
+        effects.may_diverge = cyclic_cfg(f,budget)?;
+        for block in f.blocks() {
+            spend(budget)?;
+            size[idx] += 1;
+            if let ir::Terminator::Trap(_) = terminator(block)? { effects.may_trap = true; }
+            for inst in block.instructions {
+                spend(budget)?; size[idx] += 1;
+                match inst.operation {
+                    Call(target,_) => {
+                        let c = target.index(); sites[c] += 1;
+                        if last_caller[c] != idx { last_caller[c] = idx; edges[idx].push(target); incoming[c].push(node); }
+                        if c == idx { self_calls[idx] = true; }
+                    },
+                    CallIndirect(_,_,_) => { indirect[idx] = true; effects = unknown_effects(); },
+                    StackLoad(_) | StackStore(_,_) => (),
+                    _ => {
+                        let e = inst.operation.effects();
+                        effects.reads_memory = effects.reads_memory || e.reads_memory;
+                        effects.writes_memory = effects.writes_memory || e.writes_memory;
+                        effects.may_trap = effects.may_trap || e.may_trap;
+                    },
+                }
+            }
+        }
+        summaries[idx] = effects;
+    }
+    let order = call_postorder(nodes,edges,budget)?;
+    let members: Vec[Vec[ir::FuncRef]] = Vec::new(); let mut i = order.len();
+    while i > 0 {
+        i -= 1; let root = order[i]; if components[root.index()] >= 0 { continue }
+        let component = members.len(); let group = Vec::from_array([root]); components[root.index()] = component;
+        let mut p = 0;
+        while p < group.len() {
+            let current = group[p]; p += 1;
+            for parent in incoming[current.index()] {
+                spend(budget)?;
+                if components[parent.index()] < 0 { components[parent.index()] = component; group.push(parent); }
+            }
+        }
+        members.push(group);
+    }
+    i = members.len();
+    while i > 0 {
+        i -= 1;
+        let mut effects = empty_effects(); effects.may_diverge = members[i].len() > 1;
+        for node in members[i] {
+            let idx = node.index(); effects = join_effects(effects,summaries[idx]);
+            effects.may_diverge = effects.may_diverge || self_calls[idx];
+            for callee in edges[idx] {
+                spend(budget)?;
+                if components[callee.index()] != i { effects = join_effects(effects,summaries[callee.index()]); }
+            }
+        }
+        for node in members[i] { summaries[node.index()] = effects; }
+    }
+    Ok(CallGraph { module, edges, indirect, components, members, summaries, self_calls, sizes: size, sites })
+}

@@ -41,7 +41,7 @@ pub fn display_module(module: ir::Module) -> Result[string, ir::Error] {
         lines.push(
             (if target.is_imported() {
                 "import "
-            } else {
+            } else if target.is_internal() { "internal " } else {
                 "declare "
             })
                 + target.name()
@@ -124,7 +124,7 @@ pub fn read_module(source: string) -> Result[ir::Module, ir::Error] {
                 position += 1;
                 data.set(symbol, declarations.define_data(symbol, initial, align, readonly)?);
             },
-            "import" | "declare" => {
+            "import" | "declare" | "internal" => {
                 let imported = cursor.tokens[0] == "import";
                 let name = cursor.next()?;
                 let inputs = types(cursor)?;
@@ -133,7 +133,7 @@ pub fn read_module(source: string) -> Result[ir::Module, ir::Error] {
                 cursor.end()?;
                 if imported {
                     declarations.import(name, signature)?;
-                } else {
+                } else if cursor.tokens[0] == "internal" { declarations.declare_internal(name, signature)?; } else {
                     declarations.declare(name, signature)?;
                 }
             },

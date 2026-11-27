@@ -1,0 +1,152 @@
+package goir;
+
+fn ipo_block(f: Function, parameters: Vec[Value]) -> Result[Block,Error] {
+    if f.body.len() >= f.limits.max_blocks { return Err(error(ErrorKind::LimitExceeded,"inlining exceeds block limit")) }
+    let id = Block { owner: f.identity, slot: f.body.len() };
+    f.body.push(BlockData { id, parameters, instructions: Vec::new(), terminator: None });
+    Ok(id)
+}
+
+fn ipo_value(f: Function, block: Block, ty: Type) -> Result[Value,Error] {
+    if f.values.len() >= f.limits.max_values { return Err(error(ErrorKind::LimitExceeded, "inlining exceeds value limit")) }
+    let value = Value { owner: f.identity, slot: f.values.len() };
+    f.values.push(ValueData { ty, block, position: -1 });
+    Ok(value)
+}
+
+fn tail_arguments(block: BlockData, target: Option[FuncRef]) -> Option[Vec[Value]] {
+    if block.instructions.is_empty() { return None }
+    let instruction = block.instructions[block.instructions.len() - 1];
+    match (instruction.operation, block.terminator) {
+        (Call(callee, arguments), Some(Terminator::Return(results))) => if target == Option::Some(callee) && results == instruction.results { Some(arguments) } else { None },
+        _ => None,
+    }
+}
+
+// Clone all block and value handles before mapping operands. Physical ordering
+// of definitions may differ from dominance ordering in both input functions.
+fn clone_region(source: Function, dest: Function, continuation: Option[Block], tail: Option[FuncRef], budget: Ref[isize]) -> Result[Block, Error] {
+    let values: Vec[Option[Value]] = Vec::new();
+    let blocks: Vec[Option[Block]] = Vec::new();
+    let base = dest.slots.len();
+    dest.slots.extend(source.slots);
+    for _ in source.values { charge(budget)?; values.push(None); }
+    for block in source.body {
+        charge(budget)?;
+        let id = ipo_block(dest, Vec::new())?;
+        blocks.push(Some(id));
+        for p in block.parameters {
+            let mapped = ipo_value(dest, id, source.value_type(p)?)?;
+            dest.body[id.slot].parameters.push(mapped);
+            values[p.slot] = Some(mapped);
+        }
+        let tail_args = tail_arguments(block, tail);
+        for pos in 0..block.instructions.len() {
+            charge(budget)?;
+            if pos + 1 == block.instructions.len() && tail_args.is_some() { continue }
+            for result in block.instructions[pos].results {
+                values[result.slot] = Some(ipo_value(dest,id,source.value_type(result)?)?);
+            }
+        }
+    }
+    let entry = blocks[0].ok_or(error(ErrorKind::ControlFlow,"missing cloned entry"))?;
+    for block in source.body {
+        let id = blocks[block.id.slot].ok_or(error(ErrorKind::ControlFlow,"missing cloned block"))?;
+        let instructions = Vec::new();
+        // A call starts with zeroed private storage on each invocation.
+        if id == entry {
+            for i in 0..source.slots.len() {
+                charge(budget)?;
+                let ty = source.slots[i];
+                let zero = ipo_value(dest, id, ty)?;
+                instructions.push(Instruction { results: Vec::from_array([zero]), operation: Operation::Constant(datum_from_bits(ty,0)) });
+                instructions.push(Instruction { results: Vec::new(), operation: Operation::StackStore(StackSlot { owner: dest.identity, slot: base + i }, zero) });
+            }
+        }
+        let tail_args = tail_arguments(block, tail);
+        for pos in 0..block.instructions.len() {
+            charge(budget)?;
+            if pos + 1 == block.instructions.len() && tail_args.is_some() { continue }
+            let original = block.instructions[pos];
+            let results = Vec::new();
+            for r in original.results { results.push(rewritten_value(source,values,r)?); }
+            let operation = match original.operation {
+                StackLoad(s) => Operation::StackLoad(StackSlot { owner: dest.identity, slot: base + s.slot }),
+                StackStore(s,v) => Operation::StackStore(StackSlot { owner: dest.identity, slot: base + s.slot }, rewritten_value(source,values,v)?),
+                _ => rewritten_operation(source,dest.identity,values,original.operation)?,
+            };
+            instructions.push(Instruction { results, operation });
+        }
+        let term = if let Some(args) = tail_args {
+            let arguments = Vec::new();
+            for arg in args { arguments.push(rewritten_value(source,values,arg)?); }
+            Terminator::Jump(Edge { target: entry, arguments })
+        } else {
+            let original = block.terminator.ok_or(error(ErrorKind::ControlFlow,"missing cloned terminator"))?;
+            let mapped = rewritten_terminator(source, blocks, values, original)?;
+            match (mapped, continuation) {
+                (Return(arguments), Some(target)) => Terminator::Jump(Edge { target, arguments }),
+                _ => mapped,
+            }
+        };
+        dest.body[id.slot] = BlockData { id, parameters: dest.body[id.slot].parameters, instructions, terminator: Some(term) };
+    }
+    Ok(entry)
+}
+
+fn finish_region(f: Function, budget: Ref[isize]) -> Result[Function, Error] {
+    for block in f.body {
+        charge(budget)?;
+        for p in block.parameters { f.values[p.slot] = ValueData { block: block.id, position: -1, ..f.values[p.slot] }; }
+        for i in 0..block.instructions.len() {
+            charge(budget)?;
+            for r in block.instructions[i].results { f.values[r.slot] = ValueData { block: block.id, position: i, ..f.values[r.slot] }; }
+        }
+    }
+    verify(f)?;
+    Ok(f)
+}
+
+pub fn inline_direct_call(caller: VerifiedFunction, callee: VerifiedFunction, block_index: isize, position: isize, budget: Ref[isize]) -> Result[Function, Error] {
+    let original = caller.function();
+    let input = callee.function();
+    if block_index < 0 || block_index >= original.body.len() || position < 0 || position >= original.body[block_index].instructions.len() {
+        return Err(error(ErrorKind::InvalidHandle, "invalid inline site"))
+    }
+    let f = rewrite_verified(caller, original.blocks())?.function();
+    let source = f.body[block_index];
+    let site = source.instructions[position];
+    let args = match site.operation {
+        Call(target, args) => {
+            if target.name() != input.name() || target.signature() != input.signature() || target.is_imported() { return Err(error(ErrorKind::TypeMismatch,"inline target differs from definition")) }
+            args
+        },
+        _ => return Err(error(ErrorKind::InvalidArgument, "expected a direct call")),
+    };
+    let rest = ipo_block(f, site.results)?;
+    let suffix = Vec::new();
+    for i in position + 1..source.instructions.len() { charge(budget)?; suffix.push(source.instructions[i]); }
+    f.body[rest.slot] = BlockData { id: rest, parameters: site.results, instructions: suffix, terminator: source.terminator };
+    let entry = clone_region(input, f, Some(rest), None, budget)?;
+    let prefix = Vec::new();
+    for i in 0..position { charge(budget)?; prefix.push(source.instructions[i]); }
+    f.body[block_index] = BlockData { instructions: prefix, terminator: Some(Terminator::Jump(Edge { target: entry, arguments: args })), ..source };
+    finish_region(f,budget)
+}
+
+pub fn eliminate_self_tail_calls(source: VerifiedFunction, target: FuncRef, budget: Ref[isize]) -> Result[Function,Error] {
+    let input = source.function();
+    let mut found = false;
+    for block in input.body {
+        charge(budget)?;
+        if tail_arguments(block,Some(target)).is_some() { found = true; break; }
+    }
+    if !found { return Ok(input) }
+    if input.name() != target.name() || input.signature() != target.signature() { return Err(error(ErrorKind::TypeMismatch,"tail target differs from function")) }
+    let f = Reconstruction::new(source)?.engine.function;
+    f.slots.clear();
+    let entry = clone_region(input,f,None,Some(target),budget)?;
+    let wrapper = f.body[0];
+    f.body[0] = BlockData { terminator: Some(Terminator::Jump(Edge { target: entry, arguments: copy_vec(wrapper.parameters) })), ..wrapper };
+    finish_region(f,budget)
+}
