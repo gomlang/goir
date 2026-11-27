@@ -49,6 +49,25 @@ fn resolve_operation(operation: ir::Operation, aliases: Vec[Option[ir::Value]], 
     ir::Error,
 ] {
     match operation {
+        Load { ty, ptr, offset, width, ext, flags } => Ok(
+            ir::Operation::Load {
+                ty,
+                ptr: resolve(ptr, aliases, budget)?,
+                offset,
+                width,
+                ext,
+                flags,
+            },
+        ),
+        Store { value, ptr, offset, width, flags } => Ok(
+            ir::Operation::Store {
+                value: resolve(value, aliases, budget)?,
+                ptr: resolve(ptr, aliases, budget)?,
+                offset,
+                width,
+                flags,
+            },
+        ),
         PtrAdd(a, b) => Ok(
             ir::Operation::PtrAdd(resolve(a, aliases, budget)?, resolve(b, aliases, budget)?),
         ),

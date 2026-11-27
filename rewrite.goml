@@ -60,6 +60,25 @@ fn rewritten_operation(
         Convert(conversion, value) => Result::Ok(
             Operation::Convert(conversion, rewritten_value(source, values, value)?),
         ),
+        Load { ty, ptr, offset, width, ext, flags } => Ok(
+            Operation::Load {
+                ty,
+                ptr: rewritten_value(source, values, ptr)?,
+                offset,
+                width,
+                ext,
+                flags,
+            },
+        ),
+        Store { value, ptr, offset, width, flags } => Ok(
+            Operation::Store {
+                value: rewritten_value(source, values, value)?,
+                ptr: rewritten_value(source, values, ptr)?,
+                offset,
+                width,
+                flags,
+            },
+        ),
         PtrAdd(a, b) => Ok(
             Operation::PtrAdd(
                 rewritten_value(source, values, a)?,

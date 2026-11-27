@@ -8,6 +8,8 @@ fn machine_text(instruction: mach::Instruction) -> string {
     match instruction {
         StackAddress { dst, slot, offset } => f"{dst.debug()} = stack_addr slot{slot.index()}, {offset}",
         GlobalAddress { dst, id } => f"{dst.debug()} = global_addr {id.name()}",
+        Load { dst, ptr, offset, width, ext } => f"{dst.debug()} = load {width} {ext.text()} {ptr.debug()}, {offset}",
+        Store { ptr, value, offset, width } => f"store {width} {value.debug()}, {ptr.debug()}, {offset}",
         Immediate { dst, value } => f"{dst.debug()} = immediate {value}",
         FloatImmediate { dst, bits } => f"{dst.debug()} = float_bits {bits.to_u64()}",
         Binary { dst, op, left, right } => f"{dst.debug()} = {op.name()} {left.debug()}, {right.debug()}",

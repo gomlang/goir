@@ -69,6 +69,20 @@ fn allocated_instruction(
     emit_edits(lines, instruction.before, base)?;
     let operands = instruction.operands;
     match instruction.instruction {
+        Load { dst, offset, width, ext, .. } => memory_load(
+            lines,
+            function.register_type(dst)?,
+            width,
+            ext,
+            offset,
+            place_at(operands[1].location, base),
+        ),
+        Store { offset, width, .. } => memory_store(
+            lines,
+            width,
+            offset,
+            place_at(operands[1].location, base),
+        ),
         StackAddress { slot, offset, .. } => {
             let address = locals + function.source().stack_descriptor(slot)?.offset
                 + offset.to_isize();

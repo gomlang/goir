@@ -246,6 +246,21 @@ impl Datum {
 }
 
 pub enum Operation {
+    Load {
+        ty: Type,
+        ptr: Value,
+        offset: i32,
+        width: isize,
+        ext: MemExtend,
+        flags: MemFlags,
+    },
+    Store {
+        value: Value,
+        ptr: Value,
+        offset: i32,
+        width: isize,
+        flags: MemFlags,
+    },
     StackAddr(StackSlot, i32),
     GlobalAddr(DataId),
     PtrAdd(Value, Value),
@@ -541,6 +556,8 @@ fn check_block(function: Function, block: Block) -> Result[(), Error] {
 
 pub fn operands(operation: Operation) -> Vec[Value] {
     match operation {
+        Load { ptr, .. } => Vec::from_array([ptr]),
+        Store { ptr, value, .. } => Vec::from_array([ptr, value]),
         FunctionAddr(_) | Constant(_) | StackAddr(_, _) | GlobalAddr(_) | StackLoad(_) => Vec::new(),
         FloatUnary(_, value) | Unary(_, value) | Convert(_, value) | StackStore(_, value) => Vec::from_array(
             [value],
@@ -606,6 +623,22 @@ fn operation_types(function: Function, operation: Operation) -> Result[Vec[Type]
                 )
             }
             Ok(Vec::from_array([Type::FuncPtr(signature)]))
+        },
+        Load { ty, ptr, offset: _, width, ext, flags } => {
+            check_access(function, ptr, ty, width, ext, flags, false)?;
+            Ok(Vec::from_array([ty]))
+        },
+        Store { value, ptr, offset: _, width, flags } => {
+            check_access(
+                function,
+                ptr,
+                function.value_type(value)?,
+                width,
+                MemExtend::Exact,
+                flags,
+                true,
+            )?;
+            Ok(Vec::new())
         },
         StackAddr(slot, offset) => {
             let desc = function.stack_descriptor(slot)?;
@@ -764,6 +797,18 @@ impl Operation {
                 reads_memory: false,
                 writes_memory: false,
                 may_trap: true,
+                call: false,
+            },
+            Load { flags, .. } => Effects {
+                reads_memory: true,
+                writes_memory: false,
+                may_trap: !flags.notrap,
+                call: false,
+            },
+            Store { flags, .. } => Effects {
+                reads_memory: false,
+                writes_memory: true,
+                may_trap: !flags.notrap,
                 call: false,
             },
             StackLoad(_) => Effects {

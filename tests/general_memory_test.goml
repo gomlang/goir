@@ -1,0 +1,88 @@
+package tests;
+
+use ecosystem::goir as ir;
+use ecosystem::goir::reader;
+use ecosystem::goir::opt;
+use std::testing;
+
+fn memory_fixture(offset: i32, aligned: bool) -> ir::Function {
+    let b = testing::expect_ok(
+        ir::Builder::new("Read", Vec::new(), Vec::from_array([ir::Type::I64])),
+        "builder",
+    );
+    let s = testing::expect_ok(b.addressable_slot(8, 8), "aggregate");
+    let base = testing::expect_ok(b.stack_addr(s, 0), "address");
+    let value = testing::expect_ok(b.iconst(65534), "value");
+    let flags = ir::MemFlags { aligned, ..ir::MemFlags::standard() };
+    testing::assert_ok(b.store(value, base, 0, 2, flags));
+    let result = testing::expect_ok(
+        b.load(ir::Type::I64, base, offset, 2, ir::MemExtend::Signed, flags),
+        "load",
+    );
+    testing::assert_ok(b.ret(Vec::from_array([result])));
+    testing::expect_ok(b.finish(), "finish")
+}
+
+#[test]
+fn virtual_memory_checks_alignment_bounds_and_signed_extension() -> () {
+    for offset in Vec::from_array([0, 1, 7, -1]) {
+        let source = memory_fixture(offset, true);
+        let text = testing::expect_ok(ir::display(source), "print");
+        let restored = testing::expect_ok(reader::read(text), "read");
+        for function in Vec::from_array(
+            [restored, testing::expect_ok(opt::simplify(restored), "optimize")],
+        ) {
+            let result = ir::interpret(function, Vec::new(), 100);
+            if offset == 0 {
+                testing::assert(
+                    testing::expect_ok(result, "read signed")
+                        == Vec::from_array([ir::Datum::I64(-2)]),
+                );
+            } else {
+                testing::assert_eq(
+                    testing::expect_err(result, "bad access").kind,
+                    ir::ErrorKind::ArithmeticTrap,
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn initialized_globals_are_isolated_per_interpreter_invocation() -> () {
+    let text = "module {\ndata Cell 4 {\n78563412\n}\ndeclare Run() -> (i64)\nfunction Run() -> (i64) {\nblock0():\nv0: ptr = global_addr Cell\nv1: i64 = load i64 4 unsigned unknown checked aligned v0, 0\nv2: i64 = iconst 0\nstore 4 unknown checked aligned v2, v0, 0\nreturn v1\n}\n}";
+    let module = testing::expect_ok(reader::read_module(text), "parse data references");
+    for _ in 0..2 {
+        testing::assert(
+            testing::expect_ok(
+                ir::interpret_module(module, module.references()[0], Vec::new(), 100),
+                "execute",
+            )
+                == Vec::from_array([ir::Datum::I64(305419896)]),
+        );
+    }
+    let readonly = testing::expect_ok(
+        reader::read_module(text.replace("data Cell", "rodata Cell")),
+        "rodata",
+    );
+    testing::assert_eq(
+        testing::expect_err(
+            ir::interpret_module(readonly, readonly.references()[0], Vec::new(), 100),
+            "immutable",
+        ).kind,
+        ir::ErrorKind::ArithmeticTrap,
+    );
+}
+
+#[test]
+fn interpreter_rejects_pointer_to_returned_frame() -> () {
+    let text = "module {\ndeclare Escape() -> (ptr)\ndeclare Run() -> (i64)\nfunction Escape() -> (ptr) {\nslot0: bytes 8 align 8\nblock0():\nv0: ptr = stack_addr slot0, 0\nreturn v0\n}\nfunction Run() -> (i64) {\nblock0():\nv0: ptr = call Escape()\nv1: i64 = load i64 8 exact unknown checked aligned v0, 0\nreturn v1\n}\n}";
+    let module = testing::expect_ok(reader::read_module(text), "parse");
+    testing::assert_eq(
+        testing::expect_err(
+            ir::interpret_module(module, module.references()[1], Vec::new(), 100),
+            "expired address",
+        ).kind,
+        ir::ErrorKind::ArithmeticTrap,
+    );
+}

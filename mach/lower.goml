@@ -147,6 +147,17 @@ fn lower_source(source: ir::Function) -> Result[Function, ir::Error] {
                     instructions.push(Instruction::Call { target, arguments: values, results });
                     continue;
                 },
+                Store { ptr, value, offset, width, .. } => {
+                    instructions.push(
+                        Instruction::Store {
+                            ptr: reg(identity, ptr, source)?,
+                            value: reg(identity, value, source)?,
+                            offset,
+                            width,
+                        },
+                    );
+                    continue;
+                },
                 StackStore(slot, value) => {
                     instructions.push(
                         Instruction::StackStore { slot, value: reg(identity, value, source)? },
@@ -227,6 +238,13 @@ fn lower_source(source: ir::Function) -> Result[Function, ir::Error] {
                         op: ir::BinaryOp::Add,
                         left: reg(identity, a, source)?,
                         right: reg(identity, b, source)?,
+                    },
+                    Load { ptr, offset, width, ext, .. } => Instruction::Load {
+                        dst,
+                        ptr: reg(identity, ptr, source)?,
+                        offset,
+                        width,
+                        ext,
                     },
                     StackLoad(slot) => Instruction::StackLoad { dst, slot },
                     _ => return Result::Err(
@@ -414,6 +432,19 @@ fn map_instruction(instruction: Instruction, mapping: Vec[isize]) -> Instruction
         FunctionAddr { dst, target } => Instruction::FunctionAddr {
             dst: map_reg(dst, mapping),
             target,
+        },
+        Load { dst, ptr, offset, width, ext } => Instruction::Load {
+            dst: map_reg(dst, mapping),
+            ptr: map_reg(ptr, mapping),
+            offset,
+            width,
+            ext,
+        },
+        Store { ptr, value, offset, width } => Instruction::Store {
+            ptr: map_reg(ptr, mapping),
+            value: map_reg(value, mapping),
+            offset,
+            width,
         },
         StackLoad { dst, slot } => Instruction::StackLoad { dst: map_reg(dst, mapping), slot },
         StackStore { slot, value } => Instruction::StackStore {

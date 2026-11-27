@@ -1,0 +1,58 @@
+package amd64;
+
+use ecosystem::goir as ir;
+
+fn memory_load(
+    lines: Vec[string],
+    ty: ir::Type,
+    width: isize,
+    ext: ir::MemExtend,
+    offset: i32,
+    dst: string,
+) -> () {
+    if ty == ir::Type::Bool {
+        lines.push(f"    CMPB {offset}(AX), $0");
+        lines.push("    SETNE CL");
+        lines.push("    MOVBQZX CL, " + dst);
+        return
+    }
+    let signed = ext == ir::MemExtend::Signed
+        || (ext == ir::MemExtend::Exact && ty.integer_width() != 0);
+    let opcode = if ty == ir::Type::F32 {
+        "MOVSS"
+    } else if ty == ir::Type::F64 {
+        "MOVSD"
+    } else if width == 1 {
+        if signed {
+            "MOVBQSX"
+        } else {
+            "MOVBQZX"
+        }
+    } else if width == 2 {
+        if signed {
+            "MOVWQSX"
+        } else {
+            "MOVWQZX"
+        }
+    } else if width == 4 {
+        if signed {
+            "MOVLQSX"
+        } else {
+            "MOVL"
+        }
+    } else {
+        "MOVQ"
+    };
+    lines.push(f"    {opcode} {offset}(AX), {dst}");
+}
+
+fn memory_store(lines: Vec[string], width: isize, offset: i32, src: string) -> () {
+    move_operand(lines, src, "CX");
+    let opcode = match width {
+        1 => "MOVB",
+        2 => "MOVW",
+        4 => "MOVL",
+        _ => "MOVQ",
+    };
+    lines.push(f"    {opcode} CX, {offset}(AX)");
+}

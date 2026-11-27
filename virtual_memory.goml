@@ -39,3 +39,57 @@ impl VirtualMemory {
         }
     }
 }
+
+impl VirtualMemory {
+    fn access(self: VirtualMemory, ptr: i64, offset: i32, width: isize, write: bool, aligned: bool) -> Result[
+        (Vec[u8], isize),
+        Error,
+    ] {
+        let page = self.pages.get(ptr >> 32).ok_or(
+            error(ErrorKind::ArithmeticTrap, "invalid or expired memory address"),
+        )?;
+        let start = (ptr & 0xffffffff) + offset.to_i64();
+        if start < 0 || start > page.bytes.len().to_i64() - width.to_i64() {
+            return Err(error(ErrorKind::ArithmeticTrap, "memory access out of bounds"))
+        }
+        if aligned && start % width.to_i64() != 0 {
+            return Err(error(ErrorKind::ArithmeticTrap, "misaligned memory access"))
+        }
+        if write && page.readonly {
+            return Err(error(ErrorKind::ArithmeticTrap, "write to immutable memory"))
+        }
+        Ok((page.bytes, start.to_isize()))
+    }
+
+    fn load(
+        self: VirtualMemory,
+        ptr: i64,
+        offset: i32,
+        width: isize,
+        ext: MemExtend,
+        ty: Type,
+        flags: MemFlags,
+    ) -> Result[i64, Error] {
+        let (bytes, start) = self.access(ptr, offset, width, false, flags.aligned)?;
+        let mut bits: i64 = 0;
+        for i in 0..width {
+            bits = bits | (bytes[start + i].to_i64() << (i * 8));
+        }
+        if ext == MemExtend::Signed {
+            let shift = 64 - width * 8;
+            bits = (bits << shift) >> shift;
+        }
+        Ok(datum_from_bits(ty, bits).bits())
+    }
+
+    fn store(self: VirtualMemory, ptr: i64, offset: i32, width: isize, bits: i64, flags: MemFlags) -> Result[
+        (),
+        Error,
+    ] {
+        let (bytes, start) = self.access(ptr, offset, width, true, flags.aligned)?;
+        for i in 0..width {
+            bytes[start + i] = (bits >> (i * 8)).to_u8();
+        }
+        Ok(())
+    }
+}

@@ -97,6 +97,8 @@ fn edge_text(edge: Edge) -> string {
 
 fn operation_text(operation: Operation) -> string {
     match operation {
+        Load { ty, ptr, offset, width, ext, flags } => f"load {ty.name()} {width} {ext.text()} {flags.text()} v{ptr.slot}, {offset}",
+        Store { value, ptr, offset, width, flags } => f"store {width} {flags.text()} v{value.slot}, v{ptr.slot}, {offset}",
         StackAddr(slot, offset) => f"stack_addr slot{slot.index()}, {offset}",
         GlobalAddr(id) => "global_addr " + id.name(),
         PtrAdd(a, b) => f"ptr_add v{a.slot}, v{b.slot}",

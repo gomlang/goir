@@ -1,0 +1,133 @@
+package goir;
+
+#[derive(Debug,PartialEq,Eq)]
+pub enum AliasRegion {
+    Unknown,
+    StackSlot(isize),
+    Heap,
+    ImmutableGlobal,
+    SliceHeader,
+    ClosureEnv,
+}
+
+#[derive(Debug,PartialEq,Eq)]
+pub struct MemFlags {
+    pub region: AliasRegion,
+    pub notrap: bool,
+    pub aligned: bool,
+}
+
+impl MemFlags {
+    pub fn standard() -> MemFlags {
+        MemFlags { region: AliasRegion::Unknown, notrap: false, aligned: false }
+    }
+
+    pub fn text(self: MemFlags) -> string {
+        let region = match self.region {
+            Unknown => "unknown",
+            StackSlot(id) => f"slot{id}",
+            Heap => "heap",
+            ImmutableGlobal => "immutable",
+            SliceHeader => "slice_header",
+            ClosureEnv => "closure_env",
+        };
+        region
+            + (if self.notrap {
+                " notrap"
+            } else {
+                " checked"
+            })
+            + (if self.aligned {
+                " aligned"
+            } else {
+                " unaligned"
+            })
+    }
+}
+
+#[derive(Debug,PartialEq,Eq)]
+pub enum MemExtend {
+    Exact,
+    Signed,
+    Unsigned,
+}
+
+impl MemExtend {
+    pub fn text(self: MemExtend) -> string {
+        match self {
+            Exact => "exact",
+            Signed => "signed",
+            Unsigned => "unsigned",
+        }
+    }
+}
+
+impl Type {
+    pub fn memory_bytes(self: Type) -> isize {
+        match self {
+            Bool | I8 => 1,
+            I16 => 2,
+            I32 | F32 => 4,
+            I64 | Ptr | F64 | FuncPtr(_) => 8,
+        }
+    }
+}
+
+fn check_access(
+    function: Function,
+    ptr: Value,
+    ty: Type,
+    width: isize,
+    extend: MemExtend,
+    flags: MemFlags,
+    store: bool,
+) -> Result[(), Error] {
+    require_type(function, ptr, Type::Ptr)?;
+    if width != 1 && width != 2 && width != 4 && width != 8 {
+        return Err(error(ErrorKind::InvalidArgument, "invalid memory access width"))
+    }
+    if width > ty.memory_bytes() || (width < ty.memory_bytes() && ty.integer_width() == 0)
+        || (!store && ((extend == MemExtend::Exact) != (width == ty.memory_bytes()))) {
+        return Err(
+            error(ErrorKind::TypeMismatch, "invalid memory width or extension for value type"),
+        )
+    }
+    if store && flags.region == AliasRegion::ImmutableGlobal {
+        return Err(error(ErrorKind::InvalidArgument, "cannot store into immutable global region"))
+    }
+    if let AliasRegion::StackSlot(id) = flags.region {
+        if id < 0 || id >= function.slots.len() || function.slots[id].kind != StackKind::Addressable {
+            return Err(error(ErrorKind::InvalidHandle, "invalid addressable alias region"))
+        }
+    }
+    Ok(())
+}
+
+impl Builder {
+    pub fn load(
+        self: Builder,
+        ty: Type,
+        ptr: Value,
+        offset: i32,
+        width: isize,
+        ext: MemExtend,
+        flags: MemFlags,
+    ) -> Result[Value, Error] {
+        self.ins(Operation::Load { ty, ptr, offset, width, ext, flags })
+    }
+
+    pub fn store(
+        self: Builder,
+        value: Value,
+        ptr: Value,
+        offset: i32,
+        width: isize,
+        flags: MemFlags,
+    ) -> Result[(), Error] {
+        self.require_insertion()?;
+        let op = Operation::Store { value, ptr, offset, width, flags };
+        let types = operation_types(self.function, op)?;
+        self.insert(op, types)?;
+        Ok(())
+    }
+}

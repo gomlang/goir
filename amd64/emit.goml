@@ -62,6 +62,23 @@ fn instruction(
     serial: Ref[isize],
 ) -> Result[(), ir::Error] {
     match value.operation {
+        Load { ty, ptr, offset, width, ext, .. } => {
+            load(lines, ptr, "AX", base);
+            let dst = if ty.is_float() {
+                "X0"
+            } else {
+                "AX"
+            };
+            memory_load(lines, ty, width, ext, offset, dst);
+            save(lines, value.results[0], dst, base);
+            return Ok(())
+        },
+        Store { ptr, value: input, offset, width, .. } => {
+            load(lines, ptr, "AX", base);
+            load(lines, input, "CX", base);
+            memory_store(lines, width, offset, "CX");
+            return Ok(())
+        },
         StackAddr(slot, offset) => {
             let address = locals + function.stack_descriptor(slot)?.offset + offset.to_isize();
             lines.push(f"    LEAQ {address}(SP), AX");

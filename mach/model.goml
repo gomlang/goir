@@ -77,6 +77,19 @@ pub enum Clobber {
 }
 
 pub enum Instruction {
+    Load {
+        dst: Reg,
+        ptr: Reg,
+        offset: i32,
+        width: isize,
+        ext: ir::MemExtend,
+    },
+    Store {
+        ptr: Reg,
+        value: Reg,
+        offset: i32,
+        width: isize,
+    },
     StackAddress {
         dst: Reg,
         slot: ir::StackSlot,
@@ -224,7 +237,8 @@ impl Instruction {
                 dst,
                 ..,
             } | StackLoad { dst, .. } => Vec::from_array([dst]),
-            StackStore { .. } => Vec::new(),
+            Load { dst, .. } => Vec::from_array([dst]),
+            Store { .. } | StackStore { .. } => Vec::new(),
             CallIndirect { results, .. } | Call { results, .. } => copy_vec(results),
         }
     }
@@ -232,6 +246,8 @@ impl Instruction {
     pub fn operands(self: Instruction) -> Vec[Operand] {
         let uses = self.uses();
         let constraints = match self {
+            Load { .. } => Vec::from_array([Constraint::Fixed(FixedReg::AX)]),
+            Store { .. } => Vec::from_array([Constraint::Fixed(FixedReg::AX), Constraint::Any]),
             FunctionAddr { .. } | StackAddress { .. } | GlobalAddress { .. } | Immediate { .. } | FloatImmediate {
                 ..,
             } | StackLoad { .. } => Vec::new(),
@@ -314,6 +330,9 @@ impl Instruction {
 
     pub fn clobbers(self: Instruction) -> Vec[Clobber] {
         match self {
+            Store { .. } | Load { .. } => Vec::from_array(
+                [Clobber::Fixed(FixedReg::CX), Clobber::Flags],
+            ),
             Convert { op: ir::IntConversion::FloatToSintSat(_), .. } | Convert {
                 op: ir::IntConversion::FloatToUintSat(_),
                 ..,
@@ -384,6 +403,8 @@ impl Instruction {
 
     pub fn uses(self: Instruction) -> Vec[Reg] {
         match self {
+            Load { ptr, .. } => Vec::from_array([ptr]),
+            Store { ptr, value, .. } => Vec::from_array([ptr, value]),
             FunctionAddr { .. } | StackAddress { .. } | GlobalAddress { .. } | Immediate { .. } | FloatImmediate {
                 ..,
             } | StackLoad { .. } => Vec::new(),

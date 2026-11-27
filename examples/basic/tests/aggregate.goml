@@ -1,0 +1,50 @@
+package tests;
+
+use ecosystem::goir as ir;
+use std::testing;
+
+fn aggregate_cases() -> TypedCases {
+    let b = testing::expect_ok(
+        ir::Builder::new(
+            "Aggregate",
+            Vec::from_array([ir::Type::I64, ir::Type::F64]),
+            Vec::from_array([ir::Type::I64, ir::Type::I64, ir::Type::F64]),
+        ),
+        "builder",
+    );
+    let args = testing::expect_ok(b.parameters(b.entry()), "args");
+    let slot = testing::expect_ok(b.addressable_slot(24, 8), "slot");
+    let ptr = testing::expect_ok(b.stack_addr(slot, 0), "ptr");
+    let flags = ir::MemFlags {
+        region: ir::AliasRegion::StackSlot(slot.index()),
+        ..ir::MemFlags::standard(),
+    };
+    testing::assert_ok(b.store(args[0], ptr, 1, 4, flags));
+    let sign = testing::expect_ok(
+        b.load(ir::Type::I64, ptr, 2, 2, ir::MemExtend::Signed, flags),
+        "signed",
+    );
+    let zero = testing::expect_ok(
+        b.load(ir::Type::I64, ptr, 1, 4, ir::MemExtend::Unsigned, flags),
+        "zero",
+    );
+    let field = testing::expect_ok(
+        b.ptr_add(ptr, testing::expect_ok(b.iconst(8), "offset")),
+        "field",
+    );
+    testing::assert_ok(b.store(args[1], field, 0, 8, flags));
+    let float = testing::expect_ok(
+        b.load(ir::Type::F64, field, 0, 8, ir::MemExtend::Exact, flags),
+        "float",
+    );
+    testing::assert_ok(b.ret(Vec::from_array([sign, zero, float])));
+    let cases = Vec::new();
+    for bits in Vec::from_array([-1, 0x1234ffff, 0x12345678, 0x80ff80]) {
+        cases.push(
+            Vec::from_array(
+                [ir::Datum::I64(bits), ir::Datum::F64(float64_from_bits(bits.to_u64()))],
+            ),
+        );
+    }
+    TypedCases { function: testing::expect_ok(b.finish(), "finish"), cases }
+}

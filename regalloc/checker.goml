@@ -190,6 +190,14 @@ fn checker_same_instruction(left: mach::Instruction, right: mach::Instruction) -
             && x == y
             && p == q,
         (GlobalAddress { dst: a, id: x }, GlobalAddress { dst: b, id: y }) => a == b && x == y,
+        (
+            Load { dst: a, ptr: p, offset: o, width: w, ext: e },
+            Load { dst: b, ptr: q, offset: n, width: z, ext: f },
+        ) => a == b && p == q && o == n && w == z && e == f,
+        (
+            Store { value: a, ptr: p, offset: o, width: w },
+            Store { value: b, ptr: q, offset: n, width: z },
+        ) => a == b && p == q && o == n && w == z,
         (FloatImmediate { dst: a, bits: x }, FloatImmediate { dst: b, bits: y }) => a == b && x == y,
         (
             BinaryImmediate { dst: a, op: x, left: p, value: q },

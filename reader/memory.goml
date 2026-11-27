@@ -1,0 +1,41 @@
+package reader;
+
+use ecosystem::goir as ir;
+use std::num;
+
+fn memory_flags(cursor: Cursor) -> Result[ir::MemFlags, ir::Error] {
+    let region = match cursor.next()? {
+        "unknown" => ir::AliasRegion::Unknown,
+        "heap" => ir::AliasRegion::Heap,
+        "immutable" => ir::AliasRegion::ImmutableGlobal,
+        "slice_header" => ir::AliasRegion::SliceHeader,
+        "closure_env" => ir::AliasRegion::ClosureEnv,
+        name => ir::AliasRegion::StackSlot(index_name(name, "slot", cursor.line, 4096)?),
+    };
+    let notrap = match cursor.next()? {
+        "notrap" => true,
+        "checked" => false,
+        _ => return Err(syntax(cursor.line, "invalid memory trap flag")),
+    };
+    let aligned = match cursor.next()? {
+        "aligned" => true,
+        "unaligned" => false,
+        _ => return Err(syntax(cursor.line, "invalid memory alignment flag")),
+    };
+    Ok(ir::MemFlags { region, notrap, aligned })
+}
+
+fn memory_width(cursor: Cursor) -> Result[isize, ir::Error] {
+    num::parse_int_structured(cursor.next()?).map_err(
+        |_| syntax(cursor.line, "invalid memory width"),
+    )
+}
+
+fn memory_offset(cursor: Cursor) -> Result[i32, ir::Error] {
+    cursor.expect(",")?;
+    Ok(
+        num::parse_int_bits(cursor.next()?, 10, 32).map_err(
+            |_| syntax(cursor.line, "invalid memory offset"),
+        )?.to_i32(),
+    )
+}

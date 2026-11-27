@@ -15,10 +15,13 @@ fn compare_value(cc: IntCC, left: i64, right: i64) -> bool {
     }
 }
 
-fn evaluate(function: Function, operation: Operation, values: Vec[i64], slots: Vec[i64]) -> Result[
-    i64,
-    Error,
-] {
+fn evaluate(
+    function: Function,
+    operation: Operation,
+    values: Vec[i64],
+    slots: Vec[i64],
+    memory: VirtualMemory,
+) -> Result[i64, Error] {
     let value = match operation {
         Constant(value) => encode(value),
         Binary(op, left, right) => evaluate_binary(
@@ -69,6 +72,17 @@ fn evaluate(function: Function, operation: Operation, values: Vec[i64], slots: V
             conversion,
             datum_from_bits(function.values[value.slot].ty, values[value.slot]),
         )?.bits(),
+        Load { ty, ptr, offset, width, ext, flags } => memory.load(
+            values[ptr.slot],
+            offset,
+            width,
+            ext,
+            ty,
+            flags,
+        )?,
+        Store { .. } => return Err(
+            error(ErrorKind::InvalidState, "unexpected store in scalar evaluator"),
+        ),
         StackAddr(slot, offset) => slots[slot.slot] + offset.to_i64(),
         GlobalAddr(id) => (id.index().to_i64() + 1) << 32,
         PtrAdd(ptr, offset) => values[ptr.slot] + values[offset.slot],
@@ -226,6 +240,13 @@ fn execute(
                         },
                     }
                 },
+                Store { ptr, value, offset, width, flags } => memory.store(
+                    current.values[ptr.slot],
+                    offset,
+                    width,
+                    current.values[value.slot],
+                    flags,
+                )?,
                 StackStore(slot, value) => {
                     current.slots[slot.slot] = current.values[value.slot];
                 },
@@ -235,6 +256,7 @@ fn execute(
                         instruction.operation,
                         current.values,
                         current.slots,
+                        memory,
                     )?;
                 },
             }

@@ -4,6 +4,8 @@ use ecosystem::goir as ir;
 use std::num;
 
 enum ParsedOperation {
+    Load(ir::Type, isize, i32, isize, ir::MemExtend, ir::MemFlags),
+    Store(isize, isize, i32, isize, ir::MemFlags),
     Constant(ir::Datum),
     Binary(ir::BinaryOp, isize, isize),
     Compare(ir::IntCC, isize, isize),
@@ -96,6 +98,7 @@ fn instruction(cursor: Cursor, references: Vec[ir::FuncRef], data: HashMap[strin
     ir::Error,
 ] {
     let definitions = if cursor.peek() == "call_indirect" || cursor.peek() == "call"
+        || cursor.peek() == "store"
         || cursor.peek() == "stack_store" {
         Vec::new()
     } else {
@@ -103,6 +106,27 @@ fn instruction(cursor: Cursor, references: Vec[ir::FuncRef], data: HashMap[strin
     };
     let name = cursor.next()?;
     let operation = match name {
+        "load" => {
+            let ty = type_name(cursor)?;
+            let width = memory_width(cursor)?;
+            let ext = match cursor.next()? {
+                "exact" => ir::MemExtend::Exact,
+                "signed" => ir::MemExtend::Signed,
+                "unsigned" => ir::MemExtend::Unsigned,
+                _ => return Err(syntax(cursor.line, "invalid load extension")),
+            };
+            let flags = memory_flags(cursor)?;
+            let ptr = value_id(cursor)?;
+            ParsedOperation::Load(ty, ptr, memory_offset(cursor)?, width, ext, flags)
+        },
+        "store" => {
+            let width = memory_width(cursor)?;
+            let flags = memory_flags(cursor)?;
+            let value = value_id(cursor)?;
+            cursor.expect(",")?;
+            let ptr = value_id(cursor)?;
+            ParsedOperation::Store(value, ptr, memory_offset(cursor)?, width, flags)
+        },
         "ptrconst" => ParsedOperation::Constant(
             ir::Datum::Ptr(
                 num::parse_uint_bits(cursor.next()?, 10, 64).map_err(
@@ -310,6 +334,8 @@ fn instruction(cursor: Cursor, references: Vec[ir::FuncRef], data: HashMap[strin
 
 fn operation_uses(operation: ParsedOperation) -> Vec[isize] {
     match operation {
+        Load(_, ptr, _, _, _, _) => Vec::from_array([ptr]),
+        Store(value, ptr, _, _, _) => Vec::from_array([value, ptr]),
         GlobalAddr(_) | StackAddr(_, _) | FunctionAddr(_) | Constant(_) | StackLoad(_) => Vec::new(),
         FloatUnary(_, value) | Unary(_, value) | Convert(_, value) | StackStore(_, value) => Vec::from_array(
             [value],
@@ -379,6 +405,24 @@ fn insert(
         return Result::Ok(Vec::from_array([builder.stack_load(slots[slot])?]))
     }
     let operation = match instruction.operation {
+        Load(ty, ptr, offset, width, ext, flags) => ir::Operation::Load {
+            ty,
+            ptr: resolve(values, ptr, line)?,
+            offset,
+            width,
+            ext,
+            flags,
+        },
+        Store(value, ptr, offset, width, flags) => {
+            builder.store(
+                resolve(values, value, line)?,
+                resolve(values, ptr, line)?,
+                offset,
+                width,
+                flags,
+            )?;
+            return Ok(Vec::new())
+        },
         FunctionAddr(target) => ir::Operation::FunctionAddr(target),
         PtrAdd(a, b) => ir::Operation::PtrAdd(resolve(values, a, line)?, resolve(values, b, line)?),
         GlobalAddr(id) => ir::Operation::GlobalAddr(id),
