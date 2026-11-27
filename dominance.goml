@@ -56,7 +56,57 @@ fn dom_eval(
         }
         ancestor[child] = ancestor[parent];
     }
+    let root = ancestor[node];
+    if root >= 0 && semi[label[root]] < semi[label[node]] {
+        return Result::Ok(label[root])
+    }
     Result::Ok(label[node])
+}
+
+/// Balance the link-eval forest by subtree size. child tracks the deferred
+/// heavy path. Compression operates on the balanced subtrees hanging off it.
+fn dom_link(
+    parent: isize,
+    node: isize,
+    ancestor: Vec[isize],
+    label: Vec[isize],
+    semi: Vec[isize],
+    child: Vec[isize],
+    size: Vec[isize],
+    budget: Ref[isize],
+) -> Result[(), Error] {
+    let mut root = node;
+    while child[root] >= 0 && semi[label[node]] < semi[label[child[root]]] {
+        charge(budget)?;
+        let down = child[root];
+        let grandchild = child[down];
+        let below = if grandchild < 0 {
+            0
+        } else {
+            size[grandchild]
+        };
+        if size[root] + below >= 2 * size[down] {
+            ancestor[down] = root;
+            child[root] = grandchild;
+        } else {
+            size[down] = size[root];
+            ancestor[root] = down;
+            root = down;
+        }
+    }
+    label[root] = label[node];
+    size[parent] += size[node];
+    if size[parent] < 2 * size[node] {
+        let previous = child[parent];
+        child[parent] = root;
+        root = previous;
+    }
+    while root >= 0 {
+        charge(budget)?;
+        ancestor[root] = parent;
+        root = child[root];
+    }
+    Result::Ok(())
 }
 
 /// Block zero is the entry. Unreachable vertices have no dominance interval.
@@ -115,6 +165,8 @@ pub fn dominator_tree(outgoing: Vec[Vec[isize]], budget: Ref[isize]) -> Result[D
     }
     let idom = index_array(n, 0);
     let ancestor = index_array(n, -1);
+    let child = index_array(n, -1);
+    let size = index_array(n, 1);
     for offset in 1..n {
         charge(budget)?;
         let w = n - offset;
@@ -130,7 +182,7 @@ pub fn dominator_tree(outgoing: Vec[Vec[isize]], budget: Ref[isize]) -> Result[D
         }
         bucket[semi[w]].push(w);
         let p = parent[w];
-        ancestor[w] = p;
+        dom_link(p, w, ancestor, label, semi, child, size, budget)?;
         for v in bucket[p] {
             let u = dom_eval(v, ancestor, label, semi, stack, budget)?;
             idom[v] = if semi[u] < semi[v] {
