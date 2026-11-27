@@ -166,6 +166,14 @@ impl Lowerer {
                 }
                 return self.go_foreign_call(func, import_path, symbol, false, values)
             },
+            Callable { callable: repr::Callable::CallbackAdapter(adapter), .. } => return self.adapt_callback(
+                adapter,
+                values,
+            ),
+            Callable { callable: repr::Callable::InterfaceBridge(bridge), .. } => return self.interface_bridge(
+                bridge,
+                values,
+            ),
             Callable { callable: repr::Callable::GoMethod { symbol, .. }, .. } => return self.go_foreign_call(
                 func,
                 "",

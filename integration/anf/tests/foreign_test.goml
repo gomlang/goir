@@ -74,3 +74,56 @@ fn foreign_functions_preserve_multiple_results_and_method_receivers() -> () {
             + "((*byte)(unsafe.Pointer(&d)));n!=3000{t.Fatal(n)}}",
     );
 }
+
+#[test]
+fn go_callbacks_and_interface_methods_reenter_native_code() -> () {
+    let err = repr::Type::External { import_path: "", name: "error", args: Vec::new() };
+    let sig = repr::Type::Func { params: Vec::new(), ret_ty: err };
+    let boxed = repr::Type::GoFunction { signature: sig };
+    let closer = repr::Type::External { import_path: "io", name: "Closer", args: Vec::new() };
+    let bridge = repr::GoInterfaceBridge {
+        target: closer,
+        methods: Vec::from_array([repr::GoInterfaceBridgeMethod { name: "Close", signature: sig }]),
+    };
+    let file = anf::File {
+        functions: Vec::from_array(
+            [
+                foreign_wrapper(
+                    "from_go",
+                    repr::Callable::CallbackAdapter(
+                        repr::CallbackAdapter { signature: sig, to_go: false },
+                    ),
+                    boxed,
+                    sig,
+                ),
+                foreign_wrapper(
+                    "to_go",
+                    repr::Callable::CallbackAdapter(
+                        repr::CallbackAdapter { signature: sig, to_go: true },
+                    ),
+                    sig,
+                    boxed,
+                ),
+                foreign_wrapper("closer", repr::Callable::InterfaceBridge(bridge), sig, closer),
+            ],
+        ),
+        enums: Vec::new(),
+        structs: Vec::new(),
+        type_instances: Vec::new(),
+        constants: Vec::new(),
+        statics: Vec::new(),
+        closure_defs: Vec::new(),
+    };
+    let native = testing::expect_ok(adapter::lower_with_runtime(file), "lower callback interfaces");
+    native_oracle(
+        native.module,
+        native.runtime,
+        "package generated\nimport (\"errors\";\"io\";\"runtime\";\"testing\";\"unsafe\")\nfunc TestCallback(t *testing.T){want:=errors.New(\"native\");calls:=0;f:=func()error{calls++;return want};c:="
+            + adapter::symbol_name("from_go")
+            + "((*byte)(unsafe.Pointer(&f)));g:=*(*func()error)(unsafe.Pointer("
+            + adapter::symbol_name("to_go")
+            + "(c)));i:=*(*io.Closer)(unsafe.Pointer("
+            + adapter::symbol_name("closer")
+            + "(c)));runtime.GC();if g()!=want||i.Close()!=want||calls!=2{t.Fatal(calls)}}",
+    );
+}

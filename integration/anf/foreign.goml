@@ -38,6 +38,9 @@ fn host_type(runtime: Runtime, t: repr::Type) -> Result[string, ir::Error] {
             Float32 => "float32",
             Float64 => "float64",
             String => "string",
+            Array { len, elem } => f"[{len}]" + host_type(runtime, elem)?,
+            MutSlice { elem } | Slice { elem } => "[]" + host_type(runtime, elem)?,
+            GoFunction { signature } => host_signature(runtime, signature, false)?,
             GoPointer { elem } => "*" + host_type(runtime, elem)?,
             GoMap { key, value } => "map[" + host_type(runtime, key)? + "]"
                 + host_type(runtime, value)?,
@@ -113,11 +116,49 @@ impl Lowerer {
         let host = host_type(self.runtime, t)?;
         let mut body = "";
         match t {
-            String | External { .. } | GoPointer { .. } | GoMap { .. } => {
+            Unit => {
+                body = if encode {
+                    "return false"
+                } else {
+                    "return struct{}{}"
+                };
+            },
+            String | External { .. } | GoPointer { .. } | GoMap { .. } | GoFunction { .. } => {
                 body = if encode {
                     "return (*byte)(unsafe.Pointer(&v))"
                 } else {
                     "return *(*" + host + ")(unsafe.Pointer(v))"
+                };
+            },
+            MutSlice { elem } | Slice { elem } => {
+                let el = native_type(elem)?;
+                if el == ir::Type::GcRef {
+                    return Err(unsupported("Go slice elements require matching storage"))
+                }
+                body = if encode {
+                    "return (*byte)(unsafe.Pointer(&v))"
+                } else {
+                    "return *(*" + host + ")(unsafe.Pointer(v))"
+                };
+            },
+            Array { len, elem } => {
+                let el = native_type(elem)?;
+                let pad = 8 - el.memory_bytes();
+                let padding = if pad == 0 {
+                    ""
+                } else {
+                    f";_ [{pad}]byte"
+                };
+                let storage = f"[{len}]struct" + "{v " + abi::go_type(el) + padding + "}";
+                let c = self.codec(elem, encode)?;
+                body = if encode {
+                    "x:=new(" + storage + ");for i,a:=range v{x[i].v=" + c
+                        + "(a)};return (*byte)(unsafe.Pointer(x))"
+                } else {
+                    "x:=(*" + storage + ")(unsafe.Pointer(v));var out " + host
+                        + ";for i,a:=range x{out[i]="
+                        + c
+                        + "(a.v)};return out"
                 };
             },
             Tuple { items } => {
@@ -149,7 +190,13 @@ impl Lowerer {
                     );
                 }
                 let record = "struct{" + layout.join(";") + "}";
-                body = if encode {
+                body = if items.is_empty() {
+                    if encode {
+                        "return (*byte)(unsafe.Pointer(new(byte)))"
+                    } else {
+                        "return " + host + "{}"
+                    }
+                } else if encode {
                     "x:=new(" + record + "); " + convert.join(";")
                         + ";return (*byte)(unsafe.Pointer(x))"
                 } else {
@@ -232,12 +279,24 @@ impl Lowerer {
             foreign_package(self.runtime, path)
         };
         let call = receiver + "." + symbol + "(" + args.join(",") + ")";
+        let body = self.host_results(ret, call)?;
+        self.runtime_call(signature(params, ret)?, values, body)
+    }
+
+    fn host_results(self: Lowerer, ret: repr::Type, call: string) -> Result[string, ir::Error] {
         let body = match ret {
             Unit | Never => call,
             Tuple { items } => {
                 let names = Vec::new();
                 for i in 0..items.len() {
                     names.push(f"r{i}");
+                }
+                if names.is_empty() {
+                    return Ok(
+                        call + ";return " + self.codec(ret, true)? + "("
+                            + host_type(self.runtime, ret)?
+                            + "{})",
+                    )
                 }
                 names.join(",") + ":=" + call + ";return " + self.codec(ret, true)? + "("
                     + host_type(self.runtime, ret)?
@@ -247,7 +306,7 @@ impl Lowerer {
             },
             _ => "return " + self.codec(ret, true)? + "(" + call + ")",
         };
-        self.runtime_call(signature(params, ret)?, values, body)
+        Ok(body)
     }
 
     fn task_callback(self: Lowerer, t: repr::Type, index: isize) -> Result[string, ir::Error] {

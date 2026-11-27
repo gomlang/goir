@@ -13,6 +13,14 @@ impl Lowerer {
         Vec[ir::Value],
         ir::Error,
     ] {
+        let target = self.host_target(sig, code)?;
+        self.front.builder().call(target, values)
+    }
+
+    fn host_target(self: Lowerer, sig: ir::Signature, code: string) -> Result[
+        ir::FuncRef,
+        ir::Error,
+    ] {
         let params = Vec::new();
         let input = sig.parameter_types();
         for n in 0..input.len() {
@@ -35,7 +43,7 @@ impl Lowerer {
                 target
             },
         };
-        self.front.builder().call(target, values)
+        Ok(target)
     }
 
     fn string_literal(self: Lowerer, text: string) -> Result[ir::Value, ir::Error] {

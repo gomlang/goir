@@ -1,0 +1,127 @@
+package goir_anf;
+
+use ecosystem::goir as ir;
+use gomlc::go_backend as backend;
+use gomlc::repr;
+
+fn host_signature(runtime: Runtime, t: repr::Type, named: bool) -> Result[string, ir::Error] {
+    let Func { params, ret_ty } = t else {
+        return Err(unsupported("Go callback signature"))
+    };
+    let inputs = Vec::new();
+    for i in 0..params.len() {
+        let prefix = if named {
+            f"p{i} "
+        } else {
+            ""
+        };
+        inputs.push(prefix + host_type(runtime, params[i])?);
+    }
+    let outputs = Vec::new();
+    match ret_ty {
+        Unit | Never => (),
+        Tuple { items } => for item in items {
+            outputs.push(host_type(runtime, item)?);
+        },
+        _ => outputs.push(host_type(runtime, ret_ty)?),
+    }
+    Ok("func(" + inputs.join(",") + ")(" + outputs.join(",") + ")")
+}
+
+impl Lowerer {
+    fn native_callback_body(self: Lowerer, t: repr::Type, closure: string) -> Result[
+        string,
+        ir::Error,
+    ] {
+        let Func { params, ret_ty } = t else {
+            return Err(unsupported("callback type"))
+        };
+        let args = Vec::from_array([closure]);
+        for i in 0..params.len() {
+            args.push(self.codec(params[i], true)? + f"(p{i})");
+        }
+        let call = self.callback(t)?.name() + "(" + args.join(",") + ")";
+        Ok(
+            match ret_ty {
+                Unit | Never => call,
+                Tuple { items } => {
+                    if items.is_empty() {
+                        return Ok(call)
+                    }
+                    let fields = Vec::new();
+                    for i in 0..items.len() {
+                        fields.push(f"r._{i}");
+                    }
+                    "r:=" + self.codec(ret_ty, false)? + "(" + call + ");return " + fields.join(",")
+                },
+                _ => "return " + self.codec(ret_ty, false)? + "(" + call + ")",
+            },
+        )
+    }
+
+    fn adapt_callback(self: Lowerer, adapter: repr::CallbackAdapter, values: Vec[ir::Value]) -> Result[
+        Vec[ir::Value],
+        ir::Error,
+    ] {
+        let t = adapter.signature;
+        let repr::Type::Func { params, ret_ty } = t else {
+            return Err(unsupported("Go callback type"))
+        };
+        let boxed = repr::Type::GoFunction { signature: t };
+        if adapter.to_go {
+            let body = self.native_callback_body(t, "a0")?;
+            let code = "f:=" + host_signature(self.runtime, t, true)? + "{" + body + "};return "
+                + self.codec(boxed, true)?
+                + "(f)";
+            return self.runtime_call(signature(Vec::from_array([t]), boxed)?, values, code)
+        }
+        let args = Vec::new();
+        for i in 0..params.len() {
+            args.push(self.codec(params[i], false)? + f"(a{i+1})");
+        }
+        let call = self.codec(boxed, false)? + "(a0)(" + args.join(",") + ")";
+        let target = self.host_target(call_signature(t)?, self.host_results(ret_ty, call)?)?;
+        Ok(Vec::from_array([self.closure(target, values[0])?]))
+    }
+
+    fn interface_bridge(self: Lowerer, bridge: repr::GoInterfaceBridge, values: Vec[ir::Value]) -> Result[
+        Vec[ir::Value],
+        ir::Error,
+    ] {
+        let key = Vec::from_array([backend::encode_type(bridge.target)]);
+        for method in bridge.methods {
+            key.push(method.name + ":" + backend::encode_type(method.signature));
+        }
+        let owner = backend::go_hashed_ident("native_bridge", key.join("/"));
+        let params = Vec::new();
+        let fields = Vec::new();
+        let literals = Vec::new();
+        for i in 0..bridge.methods.len() {
+            let method = bridge.methods[i];
+            params.push(method.signature);
+            fields.push(f"F{i} *byte");
+            literals.push(f"a{i}");
+            if self.runtime.codecs.get(owner).is_none() {
+                let signature = host_signature(self.runtime, method.signature, true)?;
+                let body = self.native_callback_body(method.signature, f"b.F{i}")?;
+                self.runtime.declarations.push(
+                    "func(b *" + owner + ") " + method.name
+                        + signature.byte_slice(4, signature.byte_len())
+                        + "{"
+                        + body
+                        + "}",
+                );
+            }
+        }
+        if self.runtime.codecs.get(owner).is_none() {
+            self.runtime.declarations.push("type " + owner + " struct{" + fields.join(";") + "}");
+            self.runtime.codecs.insert(owner, true);
+        }
+        let code = "var v " + host_type(self.runtime, bridge.target)? + "=&" + owner + "{"
+            + literals.join(",")
+            + "};return "
+            + self.codec(bridge.target, true)?
+            + "(v)";
+        self.runtime_call(signature(params, bridge.target)?, values, code)
+    }
+}
