@@ -120,6 +120,7 @@ fn reconstruct_hoist(
                 hoisted_edge(yes, index, natural_loop, preheader, blocks, values, budget)?,
                 hoisted_edge(no, index, natural_loop, preheader, blocks, values, budget)?,
             ),
+            Trap(code) => ir::Terminator::Trap(code),
             Return(results) => ir::Terminator::Return(mapped_values(values, results, budget)?),
         };
         output.push(

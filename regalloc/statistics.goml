@@ -88,6 +88,7 @@ fn allocation_statistics(
         }
         count_edits(block.terminal_edits, weight, counts, budget)?;
         let term_count = match machine[block.index].terminator {
+            Trap(_) => 0,
             Return(values) => values.len(),
             Branch { .. } => 1,
             CompareBranch { .. } => 2,

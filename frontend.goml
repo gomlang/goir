@@ -287,6 +287,7 @@ impl Frontend {
                         self.fill_edge(source, yes)?,
                         self.fill_edge(source, no)?,
                     ),
+                    Trap(code) => Terminator::Trap(code),
                     Return(values) => Terminator::Return(values),
                 };
                 let mut block = self.engine.function.body[index];

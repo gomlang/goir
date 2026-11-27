@@ -211,7 +211,17 @@ pub struct Edge {
     pub arguments: Vec[Value],
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum TrapCode {
+    Unreachable,
+    IntegerOverflow,
+    DivisionByZero,
+    BoundsOutOfRange,
+    NullDereference,
+}
+
 pub enum Terminator {
+    Trap(TrapCode),
     Jump(Edge),
     Branch(Value, Edge, Edge),
     Return(Vec[Value]),
@@ -278,6 +288,7 @@ fn copy_terminator(term: Terminator) -> Terminator {
     match term {
         Jump(edge) => Terminator::Jump(copy_edge(edge)),
         Branch(condition, yes, no) => Terminator::Branch(condition, copy_edge(yes), copy_edge(no)),
+        Trap(code) => Terminator::Trap(code),
         Return(values) => Terminator::Return(copy_vec(values)),
     }
 }
@@ -425,7 +436,7 @@ pub fn successors(term: Terminator) -> Vec[Edge] {
     match term {
         Jump(edge) => Vec::from_array([copy_edge(edge)]),
         Branch(_, yes, no) => Vec::from_array([copy_edge(yes), copy_edge(no)]),
-        Return(_) => Vec::new(),
+        Return(_) | Trap(_) => Vec::new(),
     }
 }
 

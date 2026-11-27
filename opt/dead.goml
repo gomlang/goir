@@ -126,6 +126,7 @@ fn eliminate(blocks: Vec[ir::BlockData], count: isize, budget: Ref[isize]) -> Re
                 retain_edge(yes, blocks, live),
                 retain_edge(no, blocks, live),
             ),
+            Trap(code) => ir::Terminator::Trap(code),
             Return(values) => ir::Terminator::Return(values),
         };
         output.push(

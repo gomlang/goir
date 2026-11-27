@@ -404,7 +404,7 @@ pub fn read_with_references(source: string, references: Vec[ir::FuncRef]) -> Res
         let body = Vec::new();
         while position < lines.len() {
             let word = lines[position].peek();
-            if word == "jump" || word == "brif" || word == "return" {
+            if word == "trap" || word == "jump" || word == "brif" || word == "return" {
                 break
             }
             instructions += 1;
@@ -513,6 +513,16 @@ pub fn read_with_references(source: string, references: Vec[ir::FuncRef]) -> Res
         let cursor = parsed[index].terminator;
         match cursor.next()? {
             "return" => builder.ret(resolved_values(values, value_ids(cursor, "")?, cursor.line)?)?,
+            "trap" => builder.trap(
+                match cursor.next()? {
+                    "unreachable" => ir::TrapCode::Unreachable,
+                    "integer_overflow" => ir::TrapCode::IntegerOverflow,
+                    "division_by_zero" => ir::TrapCode::DivisionByZero,
+                    "bounds_out_of_range" => ir::TrapCode::BoundsOutOfRange,
+                    "null_dereference" => ir::TrapCode::NullDereference,
+                    _ => return Result::Err(syntax(cursor.line, "unknown trap code")),
+                },
+            )?,
             "jump" => builder.terminate(ir::Terminator::Jump(edge(cursor, blocks, values)?))?,
             "brif" => {
                 let condition = resolve(values, value_id(cursor)?, cursor.line)?;

@@ -258,6 +258,10 @@ impl Builder {
         self.terminate(Terminator::Branch(condition, yes, no))
     }
 
+    pub fn trap(self: Builder, code: TrapCode) -> Result[(), Error] {
+        self.terminate(Terminator::Trap(code))
+    }
+
     pub fn ret(self: Builder, values: Vec[Value]) -> Result[(), Error] {
         self.terminate(Terminator::Return(values))
     }

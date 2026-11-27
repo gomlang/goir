@@ -141,12 +141,25 @@ pub fn display(function: Function) -> Result[string, Error] {
                     Branch(condition, yes, no) => f"brif v{condition.slot}, " + edge_text(yes)
                         + ", "
                         + edge_text(no),
+                    Trap(code) => "trap " + code.name(),
                     Return(values) => "return " + value_list(values),
                 },
         );
     }
     lines.push("}");
     Result::Ok(lines.join("\n") + "\n")
+}
+
+impl TrapCode {
+    pub fn name(self: TrapCode) -> string {
+        match self {
+            Unreachable => "unreachable",
+            IntegerOverflow => "integer_overflow",
+            DivisionByZero => "division_by_zero",
+            BoundsOutOfRange => "bounds_out_of_range",
+            NullDereference => "null_dereference",
+        }
+    }
 }
 
 impl FloatOp {

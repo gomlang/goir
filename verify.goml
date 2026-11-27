@@ -28,6 +28,7 @@ fn check_terminator(function: Function, term: Terminator) -> Result[(), Error] {
             check_edge(function, yes)?;
             check_edge(function, no)
         },
+        Trap(_) => Result::Ok(()),
         Return(values) => {
             if values.len() != function.outputs.len() {
                 return Result::Err(

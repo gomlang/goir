@@ -36,6 +36,7 @@ fn terminator_text(term: mach::Terminator) -> string {
         Jump(edge) => f"jump block{edge.target}",
         Branch { condition, yes, no } => f"branch {condition.debug()}, block{yes.target}, block{no.target}",
         CompareBranch { cc, left, right, yes, no } => f"compare_branch {cc.name()} {left.debug()}, {right.debug()}, block{yes.target}, block{no.target}",
+        Trap(code) => "trap " + code.name(),
         Return(values) => {
             let names = Vec::new();
             for value in values {

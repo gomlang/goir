@@ -227,6 +227,7 @@ fn emit_stack_function(function: ir::Function, header: bool) -> Result[Compiled,
             ir::error(ir::ErrorKind::ControlFlow, "missing terminator"),
         )?;
         match term {
+            Trap(_) => lines.push("    UD2"),
             Return(values) => {
                 for position in 0..values.len() {
                     load(lines, values[position], "AX", base);

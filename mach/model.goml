@@ -357,6 +357,7 @@ pub struct Edge {
 }
 
 pub enum Terminator {
+    Trap(ir::TrapCode),
     Jump(Edge),
     Branch {
         condition: Reg,
@@ -380,7 +381,7 @@ impl Terminator {
             Branch { yes, no, .. } | CompareBranch { yes, no, .. } => Vec::from_array(
                 [copy_edge(yes), copy_edge(no)],
             ),
-            Return(_) => Vec::new(),
+            Return(_) | Trap(_) => Vec::new(),
         }
     }
 
@@ -452,6 +453,7 @@ fn copy_term(term: Terminator) -> Terminator {
             yes: copy_edge(yes),
             no: copy_edge(no),
         },
+        Trap(code) => Terminator::Trap(code),
         Return(values) => Terminator::Return(copy_vec(values)),
     }
 }

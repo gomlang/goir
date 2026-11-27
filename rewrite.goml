@@ -202,6 +202,7 @@ pub fn rewrite_verified(checked: VerifiedFunction, body: Vec[BlockData]) -> Resu
                 rewritten_edge(source, blocks, values, yes)?,
                 rewritten_edge(source, blocks, values, no)?,
             ),
+            Trap(code) => Terminator::Trap(code),
             Return(input) => {
                 if input.len() != source.outputs.len() {
                     return Result::Err(

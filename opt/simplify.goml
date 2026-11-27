@@ -134,6 +134,7 @@ fn resolve_term(
                 },
             }
         },
+        Trap(code) => Result::Ok(ir::Terminator::Trap(code)),
         Return(input) => {
             let output = Vec::new();
             for value in input {

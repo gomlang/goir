@@ -1,0 +1,43 @@
+package tests;
+
+use ecosystem::goir as ir;
+use ecosystem::goir::amd64;
+use ecosystem::goir::opt;
+use ecosystem::goir::reader;
+use std::testing;
+
+#[test]
+fn explicit_trap_codes_survive_roundtrip_and_optimization() -> () {
+    for code in Vec::from_array(
+        [
+            ir::TrapCode::Unreachable,
+            ir::TrapCode::IntegerOverflow,
+            ir::TrapCode::DivisionByZero,
+            ir::TrapCode::BoundsOutOfRange,
+            ir::TrapCode::NullDereference,
+        ],
+    ) {
+        let builder = testing::expect_ok(
+            ir::Builder::new("Stop", Vec::new(), Vec::new()),
+            "builder",
+        );
+        testing::assert_ok(builder.trap(code));
+        let source = testing::expect_ok(
+            ir::display(testing::expect_ok(builder.finish(), "trap")),
+            "display",
+        );
+        let function = testing::expect_ok(
+            opt::simplify(testing::expect_ok(reader::read(source), "parse")),
+            "optimize",
+        );
+        let failure = testing::expect_err(ir::interpret(function, Vec::new(), 10), "trap");
+        testing::assert_eq(failure.kind, ir::ErrorKind::ArithmeticTrap);
+        testing::assert_eq(failure.message, code.name());
+        testing::assert(
+            testing::expect_ok(amd64::emit(function), "allocate").assembly.contains("    UD2"),
+        );
+        testing::assert(
+            testing::expect_ok(amd64::emit_stack(function), "stack").assembly.contains("    UD2"),
+        );
+    }
+}

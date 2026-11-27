@@ -195,6 +195,7 @@ fn execute(
         }
         let term = block.terminator.ok_or(error(ErrorKind::ControlFlow, "missing terminator"))?;
         let edge = match term {
+            Trap(code) => return Result::Err(error(ErrorKind::ArithmeticTrap, code.name())),
             Return(results) => {
                 let output = Vec::new();
                 for position in 0..results.len() {

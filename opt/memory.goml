@@ -315,6 +315,7 @@ fn promote_slots(checked: ir::VerifiedFunction, budget: Ref[isize]) -> Result[
                 memory_edge(yes, blocks, values, outgoing[index], live, budget)?,
                 memory_edge(no, blocks, values, outgoing[index], live, budget)?,
             ),
+            Trap(code) => ir::Terminator::Trap(code),
             Return(results) => ir::Terminator::Return(mapped_values(values, results, budget)?),
         };
         let mut block = output[index];

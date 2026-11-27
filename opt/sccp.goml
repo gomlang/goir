@@ -179,7 +179,7 @@ fn propagate(function: ir::Function, budget: Ref[isize]) -> Result[
                 },
                 _ => (),
             },
-            Return(_) => (),
+            Return(_) | Trap(_) => (),
         }
     }
     Result::Ok(state.constants)
@@ -232,6 +232,7 @@ fn materialize_parameters(
                 constant_edge(yes, blocks, constants, budget)?,
                 constant_edge(no, blocks, constants, budget)?,
             ),
+            Trap(code) => ir::Terminator::Trap(code),
             Return(values) => ir::Terminator::Return(values),
         };
         output.push(
