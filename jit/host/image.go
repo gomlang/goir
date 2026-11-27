@@ -65,9 +65,9 @@ func Link(text []byte, words int, relocs []Relocation, symbols map[string]uintpt
 				return nil, errors.New("PC32 relocation out of range")
 			}
 			binary.LittleEndian.PutUint32(field, uint32(distance))
-		case 1:
+		case 1, 5:
 			if runtime.GOARCH != "arm64" || r.Offset&3 != 0 || distance&3 != 0 || distance < -(1<<27) || distance >= 1<<27 {
-				return nil, errors.New("CALL26 relocation out of range")
+				return nil, errors.New("ARM64 branch relocation out of range")
 			}
 			binary.LittleEndian.PutUint32(field, binary.LittleEndian.Uint32(field)&0xfc000000|uint32(distance>>2)&0x03ffffff)
 		case 3, 4:

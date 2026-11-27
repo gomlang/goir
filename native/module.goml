@@ -74,7 +74,7 @@ impl Encoder {
                 offset: self.code.text.len(),
                 symbol: name,
                 kind: if self.arm {
-                    RelocationKind::Call26
+                    RelocationKind::Jump26
                 } else {
                     RelocationKind::Pc32
                 },

@@ -71,6 +71,7 @@ fn elf64_impl(code: Code, rows: Option[Vec[FrameRow]]) -> Result[Vec[u8], ir::Er
         let kind = match r.kind {
             Pc32 => 2,
             Call26 => 283,
+            Jump26 => 282,
             Page21 => 275,
             PageOffset12 => 277,
             Abs64 => if arm {

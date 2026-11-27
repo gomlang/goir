@@ -45,7 +45,7 @@ fn implicit_addend(text: Vec[u8], r: Relocation, macho: bool) -> Result[(), ir::
             }
             patch(text, r.offset, word, 4);
         },
-        Call26 => {
+        Call26 | Jump26 => {
             if r.addend < -134217728 || r.addend >= 134217728 || r.addend % 4 != 0 {
                 return Err(invalid("branch addend out of range"))
             }
@@ -117,7 +117,7 @@ fn sections(code: Code, ids: HashMap[string, isize], macho: bool) -> Result[Vec[
                 let (pcrel, length, kind): (u64, u64, u64) = match r.kind {
                     Abs64 => (0, 3, 0),
                     Pc32 => (1, 2, 2),
-                    Call26 => (1, 2, 2),
+                    Call26 | Jump26 => (1, 2, 2),
                     Page21 => (1, 2, 3),
                     PageOffset12 => (0, 2, 4),
                 };
@@ -128,7 +128,7 @@ fn sections(code: Code, ids: HashMap[string, isize], macho: bool) -> Result[Vec[
                     reloc,
                     match r.kind {
                         Pc32 => 4,
-                        Call26 => 3,
+                        Call26 | Jump26 => 3,
                         Page21 => 4,
                         PageOffset12 => 6,
                         Abs64 => if code.architecture == mach::Architecture::Arm64 {
