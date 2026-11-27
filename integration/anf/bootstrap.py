@@ -8,6 +8,7 @@ from pathlib import Path
 import shlex
 import shutil
 import subprocess
+import tempfile
 
 adapter = Path(__file__).resolve().parent
 goir = adapter.parents[1]
@@ -81,10 +82,21 @@ def prepare_driver(source, stage):
 ''' + entry))
     compiler_target = stage / "toolchain"
     run(["goml", "build", "--jobs", "2", "--target-dir", str(compiler_target)], module)
-    prefix = stage / "prefix"
-    (prefix / "bin").mkdir(parents=True, exist_ok=True)
-    dest = prefix / "bin/gomlc"
-    shutil.copy2(compiler_target / "bin/cmd/gomlc/gomlc", dest)
+    return install_compiler(compiler_target / "bin/cmd/gomlc/gomlc", stage / "prefix", source)
+
+
+def install_compiler(executable, prefix, source):
+    bindir = prefix / "bin"
+    bindir.mkdir(parents=True, exist_ok=True)
+    dest = bindir / "gomlc"
+    # An active linker can still hold the previous executable open.
+    with tempfile.NamedTemporaryFile(dir=bindir, delete=False) as temp:
+        pending = Path(temp.name)
+    try:
+        shutil.copy2(executable, pending)
+        pending.replace(dest)
+    finally:
+        pending.unlink(missing_ok=True)
     library = prefix / "lib"
     if library.is_symlink():
         library.unlink()
@@ -93,7 +105,7 @@ def prepare_driver(source, stage):
         dest_lib = library / component
         if not dest_lib.exists():
             dest_lib.symlink_to(source / "lib" / component, target_is_directory=True)
-    run(["goml", "__toolchain-finalize", "--prefix", str(prefix)], module)
+    run(["goml", "__toolchain-finalize", "--prefix", str(prefix)], source / "gomlc")
     return dest
 
 
@@ -168,6 +180,10 @@ def main():
             alias.unlink(missing_ok=True)
             alias.symlink_to(program.relative_to(stage))
             qualify_compiler(program, compiler, stage)
+            # Build a separate compiler world with the newly linked native compiler.
+            native = install_compiler(program, stage / "native-rebuild-toolchain", source)
+            run(["goml", "build", "--jobs", "4", "--compiler", str(native),
+                 "--target-dir", str(stage / "native-rebuild")], project)
         return
     raise RuntimeError("link plan contains no entry " + args.entry)
 
