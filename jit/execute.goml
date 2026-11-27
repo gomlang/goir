@@ -1,0 +1,90 @@
+package jit;
+
+use ecosystem::goir as ir;
+use module::native;
+use module::target;
+use std::ffi;
+
+#[go_type("github.com/gomlang/goir/jit/host","Image")]
+extern type HostImage;
+
+#[go_ffi("github.com/gomlang/goir/jit/host","NewImage")]
+extern fn create_image(arch: string, os: string, text: MutSlice[u8], words: isize) -> (
+    ffi::Ptr[HostImage],
+    ffi::Error,
+);
+
+#[go_method("Run")]
+extern fn execute(image: ffi::Ptr[HostImage], words: MutSlice[u64]) -> (u64, ffi::Error);
+
+#[go_method("Close")]
+extern fn close_image(image: ffi::Ptr[HostImage]) -> ffi::Error;
+
+pub struct Image {
+    image: ffi::Ptr[HostImage],
+    words: isize,
+    inputs: isize,
+    outputs: isize,
+}
+
+fn checked(err: ffi::Error) -> Result[(), ir::Error] {
+    if let Some(reason) = ffi::NonNilError::from_error(err) {
+        return Err(
+            ir::error(ir::ErrorKind::InvalidState, reason.message().unwrap_or("JIT runtime failed")),
+        )
+    }
+    Ok(())
+}
+
+pub fn compile(f: ir::Function, isa: target::TargetIsa) -> Result[Image, ir::Error] {
+    let compiled = native::compile(f, isa)?;
+    let (image, err) = create_image(
+        isa.architecture.name(),
+        isa.operating_system.name(),
+        ffi::slice_shared(compiled.code.text),
+        compiled.workspace_words,
+    );
+    checked(err)?;
+    Ok(
+        Image {
+            image,
+            words: compiled.workspace_words,
+            inputs: compiled.parameters,
+            outputs: compiled.results,
+        },
+    )
+}
+
+impl Image {
+    pub fn run(self: Image, inputs: Vec[u64]) -> Result[Vec[u64], ir::Error] {
+        if inputs.len() != self.inputs {
+            return Err(ir::error(ir::ErrorKind::InvalidArgument, "JIT input arity mismatch"))
+        }
+        let work = inputs.copy();
+        while work.len() < self.words {
+            work.push(0);
+        }
+        let (status, err) = execute(self.image, ffi::slice_shared(work));
+        checked(err)?;
+        if status != 0 {
+            let trap = match status {
+                1 => ir::TrapCode::Unreachable,
+                2 => ir::TrapCode::IntegerOverflow,
+                3 => ir::TrapCode::DivisionByZero,
+                4 => ir::TrapCode::BoundsOutOfRange,
+                5 => ir::TrapCode::NullDereference,
+                _ => return Err(ir::error(ir::ErrorKind::InvalidState, "invalid JIT return status")),
+            };
+            return Err(ir::error(ir::ErrorKind::ArithmeticTrap, trap.name()))
+        }
+        let out = Vec::new();
+        for i in 0..self.outputs {
+            out.push(work[i]);
+        }
+        Ok(out)
+    }
+
+    pub fn close(self: Image) -> Result[(), ir::Error] {
+        checked(close_image(self.image))
+    }
+}

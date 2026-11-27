@@ -1,0 +1,79 @@
+package tests;
+
+use ecosystem::goir as ir;
+use ecosystem::goir::reader;
+use ecosystem::goir::jit;
+use ecosystem::goir::target;
+use std::testing;
+
+#[go_ffi("github.com/gomlang/goir/jit/host","Platform")]
+extern fn host_platform() -> (string, string);
+
+#[test]
+fn jit_compiled_branch_matches_interpreter() -> () {
+    let (os, arch) = host_platform();
+    let isa = target::TargetIsa::for_platform(
+        match os {
+            "windows" => target::OperatingSystem::Windows,
+            "darwin" => target::OperatingSystem::MacOS,
+            _ => target::OperatingSystem::Linux,
+        },
+        if arch == "arm64" {
+            target::Architecture::Arm64
+        } else {
+            target::Architecture::Amd64
+        },
+    );
+    let f = testing::expect_ok(
+        reader::read(
+            "function Choose(i64, i64) -> (i64) {\nblock0(v0: i64, v1: i64):\nv2: bool = icmp slt v0, v1\nbrif v2, block1(v0), block1(v1)\nblock1(v3: i64):\nv4: i64 = imul v3, v3\nreturn v4\n}\n",
+        ),
+        "read",
+    );
+    let compiled = testing::expect_ok(jit::compile(f, isa), "compile");
+    for x in -8..9 {
+        for y in -8..9 {
+            let expected = testing::expect_ok(
+                ir::interpret(
+                    f,
+                    Vec::from_array([ir::Datum::I64(x.to_i64()), ir::Datum::I64(y.to_i64())]),
+                    40,
+                ),
+                "interpret",
+            );
+            let result = testing::expect_ok(
+                compiled.run(Vec::from_array([x.to_u64(), y.to_u64()])),
+                "run",
+            );
+            testing::assert_eq(result[0], expected[0].bits().to_u64());
+        }
+    }
+    testing::assert_ok(compiled.close());
+    testing::assert_err(compiled.run(Vec::from_array([1, 2])));
+}
+
+#[test]
+fn explicit_jit_traps_return_to_caller() -> () {
+    let (os, arch) = host_platform();
+    let isa = target::TargetIsa::for_platform(
+        match os {
+            "windows" => target::OperatingSystem::Windows,
+            "darwin" => target::OperatingSystem::MacOS,
+            _ => target::OperatingSystem::Linux,
+        },
+        if arch == "arm64" {
+            target::Architecture::Arm64
+        } else {
+            target::Architecture::Amd64
+        },
+    );
+    let f = testing::expect_ok(
+        reader::read("function Stop() -> () {\nblock0():\ntrap bounds_out_of_range\n}\n"),
+        "parse",
+    );
+    let image = testing::expect_ok(jit::compile(f, isa), "compile");
+    let error = testing::expect_err(image.run(Vec::new()), "trap");
+    testing::assert_eq(error.kind, ir::ErrorKind::ArithmeticTrap);
+    testing::assert_eq(error.message, ir::TrapCode::BoundsOutOfRange.name());
+    testing::assert_ok(image.close());
+}
