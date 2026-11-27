@@ -98,18 +98,15 @@ impl CallGraph {
 fn cyclic_cfg(f: ir::Function, budget: Ref[isize]) -> Result[bool, ir::Error] {
     // Acyclic CFGs always terminate unless a contained operation or call diverges.
     // SSA blocks may appear in any order, so a backward block number is insufficient.
-    let edges: Vec[Vec[isize]] = Vec::new();
     let degree = Vec::new();
     for _ in 0..f.block_count() {
-        edges.push(Vec::new());
         degree.push(0);
     }
-    for block in f.blocks() {
-        for edge in ir::successors(terminator(block)?) {
+    for index in 0..f.block_count() {
+        let view = f.block_view(index)?;
+        for i in 0..view.successor_count() {
             spend(budget)?;
-            let target = edge.target.index();
-            degree[target] += 1;
-            edges[block.id.index()].push(target);
+            degree[view.successor_target(i)?.index()] += 1;
         }
     }
     let queue = Vec::new();
@@ -121,7 +118,9 @@ fn cyclic_cfg(f: ir::Function, budget: Ref[isize]) -> Result[bool, ir::Error] {
     let mut i = 0;
     while i < queue.len() {
         spend(budget)?;
-        for child in edges[queue[i]] {
+        let view = f.block_view(queue[i])?;
+        for pos in 0..view.successor_count() {
+            let child = view.successor_target(pos)?.index();
             degree[child] -= 1;
             if degree[child] == 0 {
                 queue.push(child);

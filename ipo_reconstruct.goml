@@ -313,6 +313,18 @@ pub fn inline_direct_call(
     Ok(pruned)
 }
 
+/// The inliner verifies the completed region before publishing it.
+pub fn inline_verified_call(
+    caller: VerifiedFunction,
+    callee: VerifiedFunction,
+    block_index: isize,
+    position: isize,
+    budget: Ref[isize],
+) -> Result[VerifiedFunction, Error] {
+    let function = inline_direct_call(caller, callee, block_index, position, budget)?;
+    Ok(VerifiedFunction { function_value: function })
+}
+
 pub fn eliminate_self_tail_calls(source: VerifiedFunction, target: FuncRef, budget: Ref[isize]) -> Result[
     Function,
     Error,

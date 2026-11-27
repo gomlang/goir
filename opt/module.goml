@@ -1,6 +1,7 @@
 package opt;
 
 use ecosystem::goir as ir;
+use ecosystem::goir::analysis;
 
 pub struct ModuleOptions {
     pub max_steps: isize,
@@ -31,6 +32,30 @@ fn private_frame(f: ir::Function) -> Result[bool, ir::Error] {
     Ok(true)
 }
 
+fn inline_weights(f: ir::Function, budget: Ref[isize]) -> Result[Vec[isize], ir::Error] {
+    let weights = Vec::with_capacity(f.block_count());
+    let mut backward = false;
+    let edges = Vec::with_capacity(f.block_count());
+    for block in 0..f.block_count() {
+        spend(budget)?;
+        weights.push(1);
+        let view = f.block_view(block)?;
+        let targets = Vec::with_capacity(view.successor_count());
+        for index in 0..view.successor_count() {
+            spend(budget)?;
+            let target = view.successor_target(index)?.index();
+            backward = backward || target <= block;
+            targets.push(target);
+        }
+        edges.push(targets);
+    }
+    if backward {
+        Ok(analysis::Graph::new(edges, budget)?.block_weights())
+    } else {
+        Ok(weights)
+    }
+}
+
 fn inline_function(
     input: ir::Function,
     definitions: Vec[Option[ir::Function]],
@@ -40,15 +65,16 @@ fn inline_function(
     budget: Ref[isize],
 ) -> Result[ir::Function, ir::Error] {
     let mut current = input;
+    let mut checked: Option[ir::VerifiedFunction] = None;
     let mut growth = options.max_inline_growth;
     while growth > 0 && options.inline_threshold > 0 {
-        let blocks = current.blocks();
-        let weights = graph_for_blocks(blocks, budget)?.block_weights();
+        let mut weights: Option[Vec[isize]] = None;
         let mut site: Option[InlineSite] = None;
-        for block in blocks {
-            for pos in 0..block.instructions.len() {
+        for index in 0..current.block_count() {
+            let block = current.block_view(index)?;
+            for pos in 0..block.instruction_count() {
                 spend(budget)?;
-                if let Call(target, _) = block.instructions[pos].operation {
+                if let Some(target) = block.direct_call(pos)? {
                     let id = target.index();
                     if target.is_imported() || graph.recursive(target)? || graph.indirect[id] {
                         continue
@@ -56,22 +82,30 @@ fn inline_function(
                     let body = definitions[id].ok_or(
                         ir::error(ir::ErrorKind::InvalidState, "missing inline definition"),
                     )?;
-                    if !private_frame(body)?
-                        || current.stack_slots().len() + body.stack_slots().len() > 4096
+                    let cost = sizes[id];
+                    if cost > 2 * options.inline_threshold || cost > growth || !private_frame(body)?
+                        || current.stack_slot_count() + body.stack_slot_count() > 4096
                         || current.local_bytes() + body.local_bytes() + 7 > 1048576 {
                         continue
                     }
-                    let cost = sizes[id];
-                    let hot = weights[block.id.index()] > 1;
-                    let factor = if hot || graph.sites[id] == 1 {
+                    let mut hot = graph.sites[id] == 1;
+                    if !hot {
+                        if weights.is_none() {
+                            weights = Some(inline_weights(current, budget)?);
+                        }
+                        if let Some(w) = weights {
+                            hot = w[index] > 1;
+                        }
+                    }
+                    let factor = if hot {
                         2
                     } else {
                         1
                     };
-                    if cost > options.inline_threshold * factor || cost > growth
+                    if cost > options.inline_threshold * factor
                         || current.block_count() + body.block_count() + 1
                             > current.limits().max_blocks
-                        || current.value_count() + body.value_count() + body.stack_slots().len()
+                        || current.value_count() + body.value_count() + body.stack_slot_count()
                             > current.limits().max_values {
                         continue
                     }
@@ -81,9 +115,7 @@ fn inline_function(
                             continue
                         }
                     }
-                    site = Some(
-                        InlineSite { block: block.id.index(), position: pos, target, cost, benefit },
-                    );
+                    site = Some(InlineSite { block: index, position: pos, target, cost, benefit });
                 }
             }
         }
@@ -91,13 +123,19 @@ fn inline_function(
             let callee = definitions[chosen.target.index()].ok_or(
                 ir::error(ir::ErrorKind::InvalidState, "missing inline definition"),
             )?;
-            current = ir::inline_direct_call(
-                ir::verified(current)?,
+            let caller = match checked {
+                Some(f) => f,
+                None => ir::verified(current)?,
+            };
+            let next = ir::inline_verified_call(
+                caller,
                 ir::verified(callee)?,
                 chosen.block,
                 chosen.position,
                 budget,
             )?;
+            current = next.function();
+            checked = Some(next);
             growth -= chosen.cost;
         } else {
             break
@@ -186,14 +224,28 @@ fn prune_internal(module: ir::Module, count: isize, budget: Ref[isize]) -> Resul
 }
 
 pub fn optimize_module(module: ir::Module, level: OptLevel) -> Result[ir::Module, ir::Error] {
-    optimize_module_with_options(module, level, ModuleOptions::standard())
+    let defaults = ModuleOptions::standard();
+    let mut steps = defaults.max_steps;
+    if level != OptLevel::O0 {
+        // The module-wide counter covers every function and every optimization pass.
+        // Saturate before multiplying so the estimate is safe on 32-bit hosts.
+        for function in module.functions() {
+            let units = function.block_count() + function.value_count() + 1;
+            if units >= (2000000000 - steps) / 1024 {
+                steps = 2000000000;
+                break
+            }
+            steps += units * 1024;
+        }
+    }
+    optimize_module_with_options(module, level, ModuleOptions { max_steps: steps, ..defaults })
 }
 
 pub fn optimize_module_with_options(module: ir::Module, level: OptLevel, options: ModuleOptions) -> Result[
     ir::Module,
     ir::Error,
 ] {
-    if options.max_steps < 1 || options.max_steps > 100000000 || options.inline_threshold < 0
+    if options.max_steps < 1 || options.max_steps > 2000000000 || options.inline_threshold < 0
         || options.inline_threshold > 1000000
         || options.max_inline_growth < 0
         || options.max_inline_growth > 1000000 {
@@ -234,9 +286,9 @@ pub fn optimize_module_with_options(module: ir::Module, level: OptLevel, options
                 definitions[id] = Some(current);
                 changes.push((target, Option::Some(current)));
                 let mut size = 0;
-                for b in current.blocks() {
+                for b in 0..current.block_count() {
                     spend(budget)?;
-                    size += 1 + b.instructions.len();
+                    size += 1 + current.block_view(b)?.instruction_count();
                 }
                 costs[id] = size;
             }

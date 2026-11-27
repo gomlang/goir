@@ -492,6 +492,10 @@ impl Function {
         copy_vec(self.outputs)
     }
 
+    pub fn stack_slot_count(self: Function) -> isize {
+        self.slots.len()
+    }
+
     pub fn stack_slots(self: Function) -> Vec[StackSlot] {
         let output = Vec::new();
         for index in 0..self.slots.len() {
@@ -582,6 +586,17 @@ impl BlockView {
 
     pub fn instruction_count(self: BlockView) -> isize {
         self.data.instructions.len()
+    }
+
+    /// Inspect a call site without copying its operand and result vectors.
+    pub fn direct_call(self: BlockView, index: isize) -> Result[Option[FuncRef], Error] {
+        if index < 0 || index >= self.instruction_count() {
+            return Err(error(ErrorKind::InvalidHandle, "instruction index outside block"))
+        }
+        match self.data.instructions[index].operation {
+            Call(target, _) => Ok(Some(target)),
+            _ => Ok(None),
+        }
     }
 
     pub fn instruction(self: BlockView, index: isize) -> Result[Instruction, Error] {
