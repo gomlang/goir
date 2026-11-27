@@ -136,7 +136,11 @@ fn collect_roots(
                         let mut found = false;
                         for slot in 0..allocation.stack_slots() {
                             let lane = allocation.register_count() + slot;
-                            if checker_contains(snapshot.cells[lane], interval.reg.index(), budget)? {
+                            if checker_contains(
+                                checker_cell(snapshot, lane),
+                                interval.reg.index(),
+                                budget,
+                            )? {
                                 found = true;
                                 if !roots.contains(slot) {
                                     roots.push(slot);

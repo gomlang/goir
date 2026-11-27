@@ -4,7 +4,7 @@ use ecosystem::goir as ir;
 use module::mach;
 
 struct SymbolState {
-    cells: Vec[Vec[isize]],
+    cells: HashMap[isize, Vec[isize]],
     locations: HashMap[isize, Vec[isize]],
 }
 
@@ -58,6 +58,21 @@ fn checker_copy_cell(input: Vec[isize], budget: Ref[isize]) -> Result[Vec[isize]
     Result::Ok(output)
 }
 
+fn checker_cell(state: SymbolState, lane: isize) -> Vec[isize] {
+    match state.cells.get(lane) {
+        Some(values) => values,
+        None => Vec::new(),
+    }
+}
+
+fn checker_set_cell(state: SymbolState, lane: isize, values: Vec[isize]) -> () {
+    if values.is_empty() {
+        state.cells.remove(lane);
+    } else {
+        state.cells.set(lane, values);
+    }
+}
+
 fn checker_lanes(state: SymbolState, reg: mach::Reg) -> Vec[isize] {
     match state.locations.get(reg.index()) {
         Some(lanes) => lanes,
@@ -76,7 +91,7 @@ fn checker_replace(state: SymbolState, lane: isize, values: Vec[isize], budget: 
     (),
     ir::Error,
 ] {
-    for reg in state.cells[lane] {
+    for reg in checker_cell(state, lane) {
         let owners = state.locations.get(reg).ok_or(checker_error("inconsistent symbol index"))?;
         for i in 0..owners.len() {
             spend(budget)?;
@@ -89,7 +104,7 @@ fn checker_replace(state: SymbolState, lane: isize, values: Vec[isize], budget: 
             state.locations.remove(reg);
         }
     }
-    state.cells[lane] = values;
+    checker_set_cell(state, lane, values);
     for reg in values {
         spend(budget)?;
         checker_add_location(state, reg, lane);
@@ -99,11 +114,10 @@ fn checker_replace(state: SymbolState, lane: isize, values: Vec[isize], budget: 
 
 fn checker_copy_state(input: SymbolState, budget: Ref[isize]) -> Result[SymbolState, ir::Error] {
     // Cells are immutable after publication. Each transfer owns its reverse index and outer vector.
-    let out = SymbolState { cells: Vec::new(), locations: HashMap::new() };
-    for i in 0..input.cells.len() {
+    let out = SymbolState { cells: HashMap::new(), locations: HashMap::new() };
+    for (i, cell) in input.cells.entries() {
         spend(budget)?;
-        let cell = input.cells[i];
-        out.cells.push(cell);
+        out.cells.set(i, cell);
         for reg in cell {
             spend(budget)?;
             checker_add_location(out, reg, i);
@@ -122,7 +136,7 @@ fn checker_read(
     spend(budget)?;
     allocation.function().register_type(reg)?;
     let lane = checker_lane(allocation, location)?;
-    if !checker_contains(state.cells[lane], reg.index(), budget)? {
+    if !checker_contains(checker_cell(state, lane), reg.index(), budget)? {
         return Result::Err(checker_error(f"{reg.debug()} is unavailable in {location.debug()}"))
     }
     Result::Ok(())
@@ -132,13 +146,13 @@ fn checker_forget(state: SymbolState, reg: mach::Reg, budget: Ref[isize]) -> Res
     for lane in checker_lanes(state, reg) {
         spend(budget)?;
         let next = Vec::new();
-        for value in state.cells[lane] {
+        for value in checker_cell(state, lane) {
             spend(budget)?;
             if value != reg.index() {
                 next.push(value);
             }
         }
-        state.cells[lane] = next;
+        checker_set_cell(state, lane, next);
     }
     state.locations.remove(reg.index());
     Result::Ok(())
@@ -181,10 +195,10 @@ fn checker_edits(
         }
         let source = checker_lane(allocation, edit.source)?;
         let destination = checker_lane(allocation, edit.destination)?;
-        if state.cells[source].is_empty() {
+        if state.cells.get(source).is_none() {
             return Result::Err(checker_error("edit copies an uninitialized location"))
         }
-        checker_replace(state, destination, state.cells[source], budget)?;
+        checker_replace(state, destination, checker_cell(state, source), budget)?;
     }
     Result::Ok(())
 }
@@ -517,9 +531,9 @@ fn checker_edge(
             allocation,
             allocation.entry_location(edge.edge.target, copy.destination)?,
         )?;
-        let cell = checker_copy_cell(output.cells[lane], budget)?;
+        let cell = checker_copy_cell(checker_cell(output, lane), budget)?;
         cell.push(copy.destination.index());
-        output.cells[lane] = cell;
+        output.cells.set(lane, cell);
         checker_add_location(output, copy.destination.index(), lane);
     }
     Result::Ok(output)
@@ -530,17 +544,18 @@ fn checker_meet(destination: SymbolState, source: SymbolState, budget: Ref[isize
     ir::Error,
 ] {
     let mut changed = false;
-    for index in 0..destination.cells.len() {
+    for (index, cell) in destination.cells.entries() {
         spend(budget)?;
         let retained = Vec::new();
-        for value in destination.cells[index] {
-            if checker_contains(source.cells[index], value, budget)? {
+        let other = checker_cell(source, index);
+        for value in cell {
+            if checker_contains(other, value, budget)? {
                 retained.push(value);
             } else {
                 changed = true;
             }
         }
-        if retained.len() != destination.cells[index].len() {
+        if retained.len() != cell.len() {
             checker_replace(destination, index, retained, budget)?;
         }
     }
@@ -606,24 +621,14 @@ fn check_plan(allocation: Allocation, budget: Ref[isize], roots: Option[Vec[Safe
             }
         }
     }
-    let lanes = allocation.register_count() + allocation.stack_slots() + 6;
-    if lanes < 6 || blocks.len() > 1048576 / lanes {
-        return Result::Err(
-            ir::error(ir::ErrorKind::LimitExceeded, "allocation checker state limit exceeded"),
-        )
-    }
-    let entry = SymbolState { cells: Vec::new(), locations: HashMap::new() };
-    for _ in 0..lanes {
-        spend(budget)?;
-        entry.cells.push(Vec::new());
-    }
+    let entry = SymbolState { cells: HashMap::new(), locations: HashMap::new() };
     for parameter in machine[0].parameters {
         let location = allocation.entry_location(0, parameter)?;
         let lane = checker_lane(allocation, location)?;
-        if !entry.cells[lane].is_empty() {
+        if entry.cells.get(lane).is_some() {
             return Result::Err(checker_error("entry parameters share a location"))
         }
-        entry.cells[lane].push(parameter.index());
+        entry.cells.set(lane, Vec::from_array([parameter.index()]));
         checker_add_location(entry, parameter.index(), lane);
     }
     let incoming: Vec[Option[SymbolState]] = Vec::new();
@@ -635,6 +640,7 @@ fn check_plan(allocation: Allocation, budget: Ref[isize], roots: Option[Vec[Safe
     }
     incoming[0] = Option::Some(entry);
     queued[0] = true;
+    let mut stored_cells = entry.cells.len();
     let queue = Vec::from_array([0]);
     let mut cursor = 0;
     while cursor < queue.len() {
@@ -674,8 +680,22 @@ fn check_plan(allocation: Allocation, budget: Ref[isize], roots: Option[Vec[Safe
             let next = checker_edge(allocation, state, edge, constants, budget)?;
             let target = edge.edge.target;
             let changed = match incoming[target] {
-                Option::Some(previous) => checker_meet(previous, next, budget)?,
+                Option::Some(previous) => {
+                    let before = previous.cells.len();
+                    let changed = checker_meet(previous, next, budget)?;
+                    stored_cells -= before - previous.cells.len();
+                    changed
+                },
                 Option::None => {
+                    stored_cells += next.cells.len();
+                    if stored_cells > 1048576 {
+                        return Err(
+                            ir::error(
+                                ir::ErrorKind::LimitExceeded,
+                                "allocation checker state limit exceeded",
+                            ),
+                        )
+                    }
                     incoming[target] = Option::Some(next);
                     true
                 },
