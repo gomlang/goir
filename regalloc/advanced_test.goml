@@ -190,3 +190,30 @@ fn cold_weights_propagate_through_trap_only_edges() -> () {
     testing::assert_eq(weights[slow.index()], 0);
     testing::assert_eq(weights[trap.index()], 0);
 }
+
+#[test]
+fn sparse_block_liveness_charges_for_present_values() -> () {
+    let types = Vec::from_array([ir::Type::I64]);
+    let b = testing::expect_ok(ir::Builder::new("SparseChain", types, types), "builder");
+    let mut current = b.entry();
+    for _ in 0..384 {
+        let parameter = testing::expect_ok(b.parameters(current), "parameter")[0];
+        let one = testing::expect_ok(b.iconst(1), "one");
+        let sum = testing::expect_ok(b.binary(ir::BinaryOp::Add, parameter, one), "sum");
+        let next = testing::expect_ok(b.append_block(types), "next");
+        testing::assert_ok(b.jump(next, Vec::from_array([sum])));
+        testing::assert_ok(b.switch_to(next));
+        current = next;
+    }
+    testing::assert_ok(b.ret(testing::expect_ok(b.parameters(current), "result")));
+    let m = testing::expect_ok(mach::lower(testing::expect_ok(b.finish(), "function")), "machine");
+    let live = testing::expect_ok(analyze_with_budget(m, Ref::new(40000)), "sparse liveness work");
+    testing::assert(live.intervals().len() == m.register_count());
+    for block in m.blocks() {
+        let ranges = live.local_ranges[block.index];
+        testing::assert(!ranges.is_empty());
+        for r in ranges {
+            testing::assert(r.start <= r.end);
+        }
+    }
+}

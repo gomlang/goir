@@ -2,6 +2,7 @@ package regalloc;
 
 use ecosystem::goir as ir;
 use module::mach;
+use std::math::bits;
 
 pub struct Interval {
     pub reg: mach::Reg,
@@ -90,9 +91,12 @@ fn live_values(function: mach::Function, rows: Vec[Vec[u64]], block: isize) -> R
         return Result::Err(ir::error(ir::ErrorKind::InvalidHandle, "invalid liveness block"))
     }
     let output = Vec::new();
-    for index in 0..function.register_count() {
-        if bit_has(rows[block], index) {
+    for w in 0..rows[block].len() {
+        let mut members = rows[block][w];
+        while members != 0 {
+            let index = w * 64 + bits::trailing_zeros64(members);
             output.push(function.register(index)?);
+            members &= members - 1;
         }
     }
     Result::Ok(output)
@@ -191,22 +195,43 @@ fn analyze_with_workspace(function: mach::Function, budget: Ref[isize], workspac
         incoming.push(bit_row(words));
         outgoing.push(bit_row(words));
     }
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for reverse in 0..blocks.len() {
-            let block = blocks.len() - reverse - 1;
-            for word in 0..words {
-                spend(budget)?;
-                let mut after: u64 = 0;
-                for target in targets[block] {
-                    after = after | incoming[target][word];
-                }
-                let before = uses[block][word] | (after & ~definitions[block][word]);
-                if outgoing[block][word] != after || incoming[block][word] != before {
-                    outgoing[block][word] = after;
-                    incoming[block][word] = before;
-                    changed = true;
+    let predecessors: Vec[Vec[isize]] = Vec::new();
+    let queued = Vec::new();
+    let work = Vec::new();
+    for i in 0..blocks.len() {
+        predecessors.push(Vec::new());
+        queued.push(true);
+        work.push(blocks.len() - i - 1);
+    }
+    for b in 0..targets.len() {
+        for dst in targets[b] {
+            predecessors[dst].push(b);
+        }
+    }
+    let mut cursor = 0;
+    while cursor < work.len() {
+        let block = work[cursor];
+        cursor += 1;
+        queued[block] = false;
+        let mut changed = false;
+        for word in 0..words {
+            spend(budget)?;
+            let mut after: u64 = 0;
+            for dst in targets[block] {
+                after |= incoming[dst][word];
+            }
+            let before = uses[block][word] | (after & ~definitions[block][word]);
+            outgoing[block][word] = after;
+            if incoming[block][word] != before {
+                incoming[block][word] = before;
+                changed = true;
+            }
+        }
+        if changed {
+            for pred in predecessors[block] {
+                if !queued[pred] {
+                    queued[pred] = true;
+                    work.push(pred);
                 }
             }
         }
@@ -216,16 +241,16 @@ fn analyze_with_workspace(function: mach::Function, budget: Ref[isize], workspac
         pieces.push(Vec::new());
     }
     let local_ranges = Vec::new();
+    let local_starts = workspace.local_starts;
+    let local_ends = workspace.local_ends;
+    local_starts.clear();
+    local_ends.clear();
+    for _ in 0..count {
+        local_starts.push(-1);
+        local_ends.push(-1);
+    }
     for block in blocks {
         let local = Vec::new();
-        let local_starts = workspace.local_starts;
-        let local_ends = workspace.local_ends;
-        local_starts.clear();
-        local_ends.clear();
-        for _ in 0..count {
-            local_starts.push(-1);
-            local_ends.push(-1);
-        }
         let mut at = block_starts[block.index];
         for parameter in block.parameters {
             touch(local_starts, local_ends, parameter, at);
@@ -244,20 +269,27 @@ fn analyze_with_workspace(function: mach::Function, budget: Ref[isize], workspac
         for reg in block.terminator.uses() {
             touch(local_starts, local_ends, reg, at);
         }
-        for index in 0..count {
-            spend(budget)?;
-            let reg = function.register(index)?;
-            if bit_has(incoming[block.index], index) {
-                touch(starts, ends, reg, block_starts[block.index]);
-                touch(local_starts, local_ends, reg, block_starts[block.index]);
-            }
-            if bit_has(outgoing[block.index], index) {
-                touch(starts, ends, reg, block_ends[block.index]);
-                touch(local_starts, local_ends, reg, block_ends[block.index]);
-            }
-            if local_starts[index] >= 0 {
+        for word in 0..words {
+            let mut members = uses[block.index][word] | definitions[block.index][word]
+                | incoming[block.index][word]
+                | outgoing[block.index][word];
+            while members != 0 {
+                let index = word * 64 + bits::trailing_zeros64(members);
+                members &= members - 1;
+                spend(budget)?;
+                let reg = function.register(index)?;
+                if bit_has(incoming[block.index], index) {
+                    touch(starts, ends, reg, block_starts[block.index]);
+                    touch(local_starts, local_ends, reg, block_starts[block.index]);
+                }
+                if bit_has(outgoing[block.index], index) {
+                    touch(starts, ends, reg, block_ends[block.index]);
+                    touch(local_starts, local_ends, reg, block_ends[block.index]);
+                }
                 pieces[index].push(Segment { start: local_starts[index], end: local_ends[index] });
                 local.push(Interval { reg, start: local_starts[index], end: local_ends[index] });
+                local_starts[index] = -1;
+                local_ends[index] = -1;
             }
         }
         local_ranges.push(local);
