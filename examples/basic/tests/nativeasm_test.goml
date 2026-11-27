@@ -130,3 +130,71 @@ fn nativeasm_instruction_bytes_match_go_tool_asm_for_typed_corpus() -> () {
         let _ = run_go(dir, Vec::from_array(["run", "oracle.go", arch.name()]));
     }
 }
+
+#[test]
+fn nativeasm_complete_go_packages_match_go_tool_asm() -> () {
+    let dir = "_artifact/nativeasm-packages";
+    testing::assert_ok(fs::create_dir_all(dir));
+    let prefix = if fs::is_dir("examples/basic") {
+        "examples/basic/"
+    } else {
+        ""
+    };
+    testing::assert_ok(
+        fs::write_file_structured(
+            dir + "/oracle.go",
+            testing::expect_ok(
+                fs::read_file_structured(prefix + "tests/data/nativeasm_package_oracle.go.txt"),
+                "package oracle",
+            ),
+        ),
+    );
+    let b = ir::ModuleBuilder::new();
+    for item in typed_corpus() {
+        let r = testing::expect_ok(
+            b.declare(item.function.name(), item.function.signature()),
+            "declare",
+        );
+        testing::assert_ok(b.define(r, item.function));
+    }
+    let corpus = testing::expect_ok(b.finish(), "finish");
+    for arch in Vec::from_array([mach::Architecture::Amd64, mach::Architecture::Arm64]) {
+        for os in Vec::from_array(
+            [
+                abi::OperatingSystem::Linux,
+                abi::OperatingSystem::MacOS,
+                abi::OperatingSystem::Windows,
+            ],
+        ) {
+            let profile = target::TargetIsa::for_platform(os, arch);
+            let sources = Vec::new();
+            let expect = Vec::new();
+            for m in Vec::from_array([corpus, calls_module(false)]) {
+                let pkg = testing::expect_ok(
+                    isa::emit_module(
+                        "generated",
+                        m,
+                        profile,
+                        regalloc::Options::uniform(7),
+                        regalloc::Algorithm::Global,
+                    ),
+                    "emitting",
+                );
+                sources.push(pkg.assembly);
+                let assembled = testing::expect_ok(
+                    nativeasm::assemble_package(profile, pkg.assembly),
+                    "native package encoding",
+                );
+                for f in assembled.functions {
+                    expect.push(
+                        f.code.symbol + " " + hex::encode(bytes::Bytes::from_vec(f.code.text)),
+                    );
+                }
+            }
+            let base = dir + "/" + os.name() + "-" + arch.name();
+            testing::assert_ok(fs::write_file_structured(base + ".s", sources.join("\n") + "\n"));
+            testing::assert_ok(fs::write_file_structured(base + ".txt", expect.join("\n") + "\n"));
+            let _ = run_go(dir, Vec::from_array(["run", "oracle.go", os.name(), arch.name()]));
+        }
+    }
+}

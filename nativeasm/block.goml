@@ -1,0 +1,423 @@
+package nativeasm;
+
+use ecosystem::goir as ir;
+use module::native;
+use module::mach;
+
+struct Jump {
+    op: string,
+    args: Vec[string],
+    target: string,
+}
+
+struct Fragment {
+    label: Option[string],
+    code: Vec[u8],
+    jump: Option[Jump],
+    align: isize,
+    relocations: Vec[native::Relocation],
+    loc: Option[ir::SourcePoint],
+}
+
+fn branch_op(arch: mach::Architecture, op: string) -> bool {
+    if arch == mach::Architecture::Amd64 {
+        return op.starts_with("J")
+    }
+    op == "B" || op == "JMP" || op == "CBZ" || op == "CBNZ" || op == "TBZ" || op == "TBNZ"
+        || (op.starts_with("B") && op.len() == 3)
+}
+
+fn addrel(
+    relocs: Vec[native::Relocation],
+    at: isize,
+    kind: native::RelocationKind,
+    name: string,
+    a: i64,
+) -> () {
+    relocs.push(native::Relocation { offset: at, kind, symbol: name, addend: a });
+}
+
+fn symbol(s: string) -> Result[(string, i64), ir::Error] {
+    if !s.ends_with("(SB)") {
+        return Err(invalid(s))
+    }
+    let mut name = s.byte_slice(
+        if s.starts_with("$") {
+            1
+        } else {
+            0
+        },
+        s.len() - 4,
+    );
+    if name.starts_with("·") {
+        name = name.byte_slice("·".len(), name.len());
+    }
+    name = name.replace("·", ".");
+    let plus = first_byte(name, 43);
+    if plus >= 0 {
+        return Ok((name.byte_slice(0, plus), number(name.byte_slice(plus + 1, name.len()))?))
+    }
+    Ok((name, 0))
+}
+
+fn fragment(arch: mach::Architecture, line: string, loc: Option[ir::SourcePoint]) -> Result[
+    Fragment,
+    ir::Error,
+] {
+    let mut f = Fragment {
+        label: None,
+        code: Vec::new(),
+        jump: None,
+        align: 0,
+        relocations: Vec::new(),
+        loc,
+    };
+    if line.ends_with(":") {
+        return Ok(Fragment { label: Some(line.byte_slice(0, line.len() - 1)), ..f })
+    }
+    let (op, args) = mnemonic(line);
+    if op == "PCALIGN" && args.len() == 1 {
+        let a = number(args[0])?.to_isize();
+        if a <= 0 || a > 2048 || a & (a - 1) != 0 {
+            return Err(invalid("PCALIGN"))
+        }
+        return Ok(Fragment { align: a, ..f })
+    }
+    if args.len() > 0 && args[0].ends_with("(SB)") {
+        let (name, addend) = symbol(args[0])?;
+        if op == "CALL" || op == "JMP" || op == "B" {
+            if arch == mach::Architecture::Amd64 {
+                f.code.push(
+                    if op == "CALL" {
+                        0xe8
+                    } else {
+                        0xe9
+                    },
+                );
+                put(f.code, 0, 4);
+                addrel(f.relocations, 1, native::RelocationKind::Pc32, name, addend - 4);
+            } else {
+                word(
+                    f.code,
+                    if op == "CALL" {
+                        0x94000000
+                    } else {
+                        0x14000000
+                    },
+                );
+                addrel(
+                    f.relocations,
+                    0,
+                    if op == "CALL" {
+                        native::RelocationKind::Call26
+                    } else {
+                        native::RelocationKind::Jump26
+                    },
+                    name,
+                    addend,
+                );
+            }
+        } else if arch == mach::Architecture::Amd64 && op == "LEAQ" && args.len() == 2 {
+            let r = xreg(args[1])?;
+            f.code.push((0x48 | ((r >> 3) << 2)).to_u8());
+            f.code.push(0x8d);
+            f.code.push((((r & 7) << 3) | 5).to_u8());
+            put(f.code, 0, 4);
+            addrel(f.relocations, 3, native::RelocationKind::Pc32, name, addend - 4);
+        } else if arch == mach::Architecture::Arm64 && op == "MOVD" && args.len() == 2
+            && args[0].starts_with("$") {
+            let r = armreg(args[1])?;
+            word(f.code, 0x90000000 | r);
+            word(f.code, 0x91000000 | (r << 5) | r);
+            addrel(f.relocations, 0, native::RelocationKind::Page21, name, addend);
+            addrel(f.relocations, 4, native::RelocationKind::PageOffset12, name, addend);
+        } else {
+            return Err(invalid(line))
+        }
+        return Ok(f)
+    }
+    if branch_op(arch, op) && !args.is_empty() {
+        let dst = args[args.len() - 1];
+        if !dst.starts_with("(") && !(arch == mach::Architecture::Amd64 && xreg(dst).is_ok()) {
+            f = Fragment { jump: Some(Jump { op, args, target: dst }), ..f };
+            return Ok(f)
+        }
+    }
+    Ok(Fragment { code: encode_instruction(arch, line)?, ..f })
+}
+
+fn branch_bytes(
+    arch: mach::Architecture,
+    out: Vec[u8],
+    j: Jump,
+    start: isize,
+    dest: isize,
+    size: isize,
+) -> Result[(), ir::Error] {
+    if arch == mach::Architecture::Amd64 {
+        let d = dest - start - size;
+        if size == 2 {
+            out.push(
+                if j.op == "JMP" {
+                    0xeb
+                } else {
+                    0x70 | xcc(j.op.byte_slice(1, j.op.len())).ok_or(invalid(j.op))?
+                },
+            );
+            out.push(d.to_u8());
+        } else {
+            if j.op == "JMP" {
+                out.push(0xe9);
+            } else {
+                out.push(0x0f);
+                out.push(0x80 | xcc(j.op.byte_slice(1, j.op.len())).ok_or(invalid(j.op))?);
+            }
+            put(out, d.to_u64(), 4);
+        }
+        return Ok(())
+    }
+    let delta = dest - start;
+    let disp = delta / 4;
+    let (code, bits, shift): (u32, isize, isize) = match j.op {
+        "B" | "JMP" => (0x14000000, 26, 0),
+        "CBZ" | "CBNZ" => {
+            if j.args.len() != 2 {
+                return Err(invalid(j.op))
+            };
+            (
+                (if j.op == "CBZ" {
+                    0xb4000000
+                } else {
+                    0xb5000000
+                })
+                    | armreg(j.args[0])?,
+                19,
+                5,
+            )
+        },
+        "TBZ" | "TBNZ" => {
+            if j.args.len() != 3 {
+                return Err(invalid(j.op))
+            }
+            let bit = number(j.args[0])?;
+            if bit < 0 || bit >= 64 {
+                return Err(invalid("test bit"))
+            };
+            (
+                (if j.op == "TBZ" {
+                    0x36000000
+                } else {
+                    0x37000000
+                })
+                    | ((bit.to_u32() & 32) << 26)
+                    | ((bit.to_u32() & 31) << 19)
+                    | armreg(j.args[1])?,
+                14,
+                5,
+            )
+        },
+        _ => (0x54000000 | condition(j.op.byte_slice(1, j.op.len()))?, 19, 5),
+    };
+    let limit = 1 << (bits - 1);
+    if delta % 4 != 0 || disp < -limit || disp >= limit {
+        return Err(invalid("arm64 branch is out of range"))
+    }
+    word(out, code | ((disp.to_u32() & bitmask(bits).to_u32()) << shift));
+    Ok(())
+}
+
+fn padding(out: Vec[u8], n: isize, arch: mach::Architecture) -> () {
+    if arch == mach::Architecture::Arm64 {
+        for _ in 0..n / 4 {
+            word(out, 0xd503201f);
+        }
+        return
+    }
+    let nops: Vec[Vec[u8]] = Vec::from_array(
+        [
+            Vec::from_array([0x90]),
+            Vec::from_array([0x66, 0x90]),
+            Vec::from_array([0x0f, 0x1f, 0]),
+            Vec::from_array([0x0f, 0x1f, 0x40, 0]),
+            Vec::from_array([0x0f, 0x1f, 0x44, 0, 0]),
+            Vec::from_array([0x66, 0x0f, 0x1f, 0x44, 0, 0]),
+            Vec::from_array([0x0f, 0x1f, 0x80, 0, 0, 0, 0]),
+            Vec::from_array([0x0f, 0x1f, 0x84, 0, 0, 0, 0, 0]),
+            Vec::from_array([0x66, 0x0f, 0x1f, 0x84, 0, 0, 0, 0, 0]),
+        ],
+    );
+    let mut left = n;
+    while left > 0 {
+        let m = if left > 9 {
+            9
+        } else {
+            left
+        };
+        out.extend(nops[m - 1]);
+        left -= m;
+    }
+}
+
+fn emit_fragments(
+    arch: mach::Architecture,
+    name: string,
+    frags: Vec[Fragment],
+    frame_bytes: isize,
+    positions: Vec[isize],
+) -> Result[native::Code, ir::Error] {
+    let labels: HashMap[string, isize] = HashMap::new();
+    let starts = Vec::new();
+    let sizes = Vec::new();
+    for i in 0..frags.len() {
+        let f = frags[i];
+        if let Some(label) = f.label {
+            if labels.get(label).is_some() {
+                return Err(invalid("duplicate label " + label))
+            }
+            labels.insert(label, i);
+        }
+        starts.push(0);
+        sizes.push(
+            if f.jump.is_some() {
+                if arch == mach::Architecture::Arm64 {
+                    4
+                } else {
+                    2
+                }
+            } else {
+                f.code.len()
+            },
+        );
+    }
+    // cmd/asm redirects branches targeting an unconditional branch to its final destination.
+    for i in 0..frags.len(){
+        if let Some(j)=frags[i].jump{
+            let mut target=j.target;
+            let visited:HashMap[string,bool]=HashMap::new();
+            while visited.get(target).is_none(){
+                visited.insert(target,true);
+                let mut k=labels.get(target).ok_or(invalid("unknown label "+target))?;
+                while k<frags.len() && frags[k].label.is_some(){k+=1;}
+                if k>=frags.len(){break}
+                if let Some(next)=frags[k].jump{
+                    if next.op=="JMP" || next.op=="B"{target=next.target;continue;}
+                }
+                break;
+            }
+            frags[i]=Fragment{jump:Some(Jump{target,..j}),..frags[i]};
+        }
+    }
+    let mut passes = 0;
+    while true {
+        let mut offset = 0;
+        for i in 0..frags.len() {
+            starts[i] = offset;
+            if frags[i].align > 0 {
+                sizes[i] = (-offset) & (frags[i].align - 1);
+            }
+            offset += sizes[i];
+            if offset > 16777216 {
+                return Err(invalid("function exceeds 16 MiB"))
+            }
+        }
+        let mut changed = false;
+        for i in 0..frags.len() {
+            if let Some(j) = frags[i].jump {
+                let dst = labels.get(j.target).ok_or(invalid("unknown label " + j.target))?;
+                let d = starts[dst] - starts[i] - sizes[i];
+                if arch == mach::Architecture::Amd64 && sizes[i] == 2 && (d < -128 || d > 127) {
+                    sizes[i] = if j.op == "JMP" {
+                        5
+                    } else {
+                        6
+                    };
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+        passes += 1;
+        if passes > frags.len() {
+            return Err(invalid("unstable branch layout"))
+        }
+    }
+    let out = native::Code {
+        architecture: arch,
+        symbol: name,
+        text: Vec::new(),
+        relocations: Vec::new(),
+        lines: Vec::new(),
+        frame_bytes,
+    };
+    let mut last_file = "";
+    let mut last_line: u32 = 0;
+    for i in 0..frags.len() {
+        let f = frags[i];
+        let at = starts[i];
+        positions.push(at);
+        if let Some(point) = f.loc {
+            if sizes[i] > 0 && (last_file != point.file || last_line != point.line) {
+                out.lines.push(native::Line { offset: at, source: point });
+                last_file = point.file;
+                last_line = point.line;
+            }
+        }
+        if f.align > 0 {
+            padding(out.text, sizes[i], arch);
+        } else if let Some(j) = f.jump {
+            branch_bytes(arch, out.text, j, at, starts[labels.get(j.target).unwrap_or(0)], sizes[i])?;
+        } else {
+            out.text.extend(f.code);
+            for r in f.relocations {
+                out.relocations.push(native::Relocation { offset: r.offset + at, ..r });
+            }
+        }
+    }
+    Ok(out)
+}
+
+// Assemble explicit instruction bodies. Symbol and source relocations remain
+// available to the object writers and linker without an external assembler.
+pub fn assemble_block(arch: mach::Architecture, name: string, source: string) -> Result[
+    native::Code,
+    ir::Error,
+] {
+    let items = Vec::new();
+    let mut loc: Option[ir::SourcePoint] = None;
+    for raw in source.split("\n") {
+        let s = raw.trim();
+        if s.starts_with("#line ") {
+            let first = first_byte(s, 34);
+            if first < 7 || !s.ends_with("\"") {
+                return Err(invalid(s))
+            }
+            let n = number(s.byte_slice(6, first).trim())?;
+            if n <= 0 || n > 4294967295 {
+                return Err(invalid("source line"))
+            }
+            loc = Some(
+                ir::SourcePoint {
+                    file: s.byte_slice(first + 1, s.len() - 1),
+                    line: n.to_u32(),
+                    column: 0,
+                    inlined_at: None,
+                },
+            );
+            continue;
+        }
+        if s == "" || s.starts_with("//") {
+            continue
+        }
+        if s.starts_with("REP;") {
+            items.push(fragment(arch, s, loc)?);
+            continue
+        }
+        for part in s.split(";") {
+            items.push(fragment(arch, part.trim(), loc)?);
+        }
+    }
+    emit_fragments(arch, name, items, 0, Vec::new())
+}
+

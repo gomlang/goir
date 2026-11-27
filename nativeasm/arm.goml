@@ -110,6 +110,7 @@ fn arm_memory(out: Vec[u8], op: string, src: string, dst: string) -> Result[(), 
                 0xf9000000
             },
         ),
+        "FMOVS" => (4,if load{0xbd400000}else{0xbd000000}),
         "FMOVD" => (
             8,
             if load {
@@ -248,7 +249,16 @@ fn arm(out: Vec[u8], op: string, a: Vec[string]) -> Result[(), ir::Error] {
             return Ok(())
         }
         if op == "CMP" {
-            word(out, (if a[1]=="RSP"{0xeb20601f}else{0xeb00001f}) | (rm << 16) | (rd << 5));
+            word(
+                out,
+                (if a[1] == "RSP" {
+                    0xeb20601f
+                } else {
+                    0xeb00001f
+                })
+                    | (rm << 16)
+                    | (rd << 5),
+            );
             return Ok(())
         }
         if op == "NEG" {

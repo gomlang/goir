@@ -4,87 +4,138 @@ use ecosystem::goir as ir;
 use module::mach;
 use std::num;
 
-fn invalid(message:string)->ir::Error { ir::error(ir::ErrorKind::InvalidArgument,"native assembly: "+message) }
-
-fn number(input:string)->Result[i64,ir::Error] {
-    let s=if input.starts_with("$"){input.byte_slice(1,input.len())}else{input};
-    if s.starts_with("0x") {
-        return Ok(num::parse_uint_bits(s.byte_slice(2,s.len()),16,64).map_err(|_|invalid(input))?.to_i64())
-    }
-    num::parse_int_bits(s,10,64).map_err(|_|invalid(input))
+fn invalid(message: string) -> ir::Error {
+    ir::error(ir::ErrorKind::InvalidArgument, "native assembly: " + message)
 }
 
-fn first_byte(s:string,byte:u8)->isize {
-    for i in 0..s.len(){if s.byte_get(i)==byte{return i}}
+fn number(input: string) -> Result[i64, ir::Error] {
+    let s = if input.starts_with("$") {
+        input.byte_slice(1, input.len())
+    } else {
+        input
+    };
+    if s.starts_with("0x") {
+        return Ok(
+            num::parse_uint_bits(s.byte_slice(2, s.len()), 16, 64).map_err(|_| invalid(input))?.to_i64(),
+        )
+    }
+    num::parse_int_bits(s, 10, 64).map_err(|_| invalid(input))
+}
+
+fn first_byte(s: string, byte: u8) -> isize {
+    for i in 0..s.len() {
+        if s.byte_get(i) == byte {
+            return i
+        }
+    }
     return -1
 }
 
-fn mnemonic(line:string)->(string,Vec[string]) {
-    let s=line.trim();
+fn mnemonic(line: string) -> (string, Vec[string]) {
+    let s = line.trim();
     for i in 0..s.len() {
-        if s.byte_get(i)==32 || s.byte_get(i)==9 {
-            let args=Vec::new();
-            for part in s.byte_slice(i+1,s.len()).trim().split(","){args.push(part.trim());}
-            return (s.byte_slice(0,i),args)
+        if s.byte_get(i) == 32 || s.byte_get(i) == 9 {
+            let args = Vec::new();
+            for part in s.byte_slice(i + 1, s.len()).trim().split(",") {
+                args.push(part.trim());
+            }
+            return (s.byte_slice(0, i), args)
         }
     }
-    return (s,Vec::new())
+    return (s, Vec::new())
 }
 
-fn regnum(s:string,prefix:string,limit:isize)->Option[isize] {
-    if !s.starts_with(prefix)||s.len()<=prefix.len(){return None}
-    let n=num::parse_int_structured(s.byte_slice(prefix.len(),s.len())).unwrap_or(-1);
-    if n>=0 && n<limit {Some(n)}else{None}
-}
-
-fn armreg(s:string)->Result[u32,ir::Error] {
-    if s=="ZR"||s=="RSP" {return Ok(31)}
-    if let Some(v)=regnum(s,"R",31){return Ok(v.to_u32())}
-    if let Some(v)=regnum(s,"F",32){return Ok(v.to_u32())}
-    if s.starts_with("V") {
-        let fields=s.split(".");
-        if let Some(v)=regnum(fields[0],"V",32){return Ok(v.to_u32())}
+fn regnum(s: string, prefix: string, limit: isize) -> Option[isize] {
+    if !s.starts_with(prefix) || s.len() <= prefix.len() {
+        return None
     }
-    Err(invalid("arm64 register "+s))
+    let n = num::parse_int_structured(s.byte_slice(prefix.len(), s.len())).unwrap_or(-1);
+    if n >= 0 && n < limit {
+        Some(n)
+    } else {
+        None
+    }
+}
+
+fn armreg(s: string) -> Result[u32, ir::Error] {
+    if s == "ZR" || s == "RSP" {
+        return Ok(31)
+    }
+    if let Some(v) = regnum(s, "R", 31) {
+        return Ok(v.to_u32())
+    }
+    if let Some(v) = regnum(s, "F", 32) {
+        return Ok(v.to_u32())
+    }
+    if s.starts_with("V") {
+        let fields = s.split(".");
+        if let Some(v) = regnum(fields[0], "V", 32) {
+            return Ok(v.to_u32())
+        }
+    }
+    Err(invalid("arm64 register " + s))
 }
 
 struct Memory {
-    base:string,
-    index:Option[string],
-    scale:isize,
-    displacement:i64,
+    base: string,
+    index: Option[string],
+    scale: isize,
+    displacement: i64,
 }
 
 // Decode the Plan 9 displacement(base)(index*scale) spelling.
-fn memory(s:string)->Result[Memory,ir::Error] {
-    let i=first_byte(s,40);
-    let j=first_byte(s,41);
-    if i<0 || j<=i || !s.ends_with(")"){return Err(invalid("memory operand "+s))}
-    let disp=if i==0 {0}else{number(s.byte_slice(0,i))?};
-    let base=s.byte_slice(i+1,j);
-    let mut index:Option[string]=None;
-    let mut scale=1;
-    if j+1<s.len(){
-        if s.byte_get(j+1)!=40{return Err(invalid(s))}
-        let fields=s.byte_slice(j+2,s.len()-1).split("*");
-        if fields.len()!=2{return Err(invalid(s))}
-        scale=number(fields[1])?.to_isize();
-        if scale!=1 && scale!=2 && scale!=4 && scale!=8{return Err(invalid(s))}
-        index=Some(fields[0]);
+fn memory(s: string) -> Result[Memory, ir::Error] {
+    let i = first_byte(s, 40);
+    let j = first_byte(s, 41);
+    if i < 0 || j <= i || !s.ends_with(")") {
+        return Err(invalid("memory operand " + s))
     }
-    Ok(Memory {base,index,scale,displacement:disp})
+    let disp = if i == 0 {
+        0
+    } else {
+        number(s.byte_slice(0, i))?
+    };
+    let base = s.byte_slice(i + 1, j);
+    let mut index: Option[string] = None;
+    let mut scale = 1;
+    if j + 1 < s.len() {
+        if s.byte_get(j + 1) != 40 {
+            return Err(invalid(s))
+        }
+        let fields = s.byte_slice(j + 2, s.len() - 1).split("*");
+        if fields.len() != 2 {
+            return Err(invalid(s))
+        }
+        scale = number(fields[1])?.to_isize();
+        if scale != 1 && scale != 2 && scale != 4 && scale != 8 {
+            return Err(invalid(s))
+        }
+        index = Some(fields[0]);
+    }
+    Ok(Memory { base, index, scale, displacement: disp })
 }
 
-fn put(out:Vec[u8],n:u64,width:isize)->() {
-    for i in 0..width{out.push((n>>(i*8)).to_u8());}
+fn put(out: Vec[u8], n: u64, width: isize) -> () {
+    for i in 0..width {
+        out.push((n >> (i * 8)).to_u8());
+    }
 }
 
-fn word(out:Vec[u8],n:u32)->(){put(out,n.to_u64(),4)}
+fn word(out: Vec[u8], n: u32) -> () {
+    put(out, n.to_u64(), 4)
+}
 
-pub fn encode_instruction(arch:mach::Architecture,line:string)->Result[Vec[u8],ir::Error] {
-    let (op,args)=mnemonic(line);
-    if op=="" || args.len()>4{return Err(invalid(line))}
-    let out=Vec::new();
-    if arch==mach::Architecture::Arm64{arm(out,op,args)?;}else{x86(out,op,args)?;}
+pub fn encode_instruction(arch: mach::Architecture, line: string) -> Result[Vec[u8], ir::Error] {
+    let (op, args) = mnemonic(line);
+    if op == "" || args.len() > 4 {
+        return Err(invalid(line))
+    }
+    let out = Vec::new();
+    if arch == mach::Architecture::Arm64 {
+        arm(out, op, args)?;
+    } else {
+        x86(out, op, args)?;
+    }
     Ok(out)
 }
+

@@ -1,0 +1,97 @@
+package main
+
+import (
+	"bytes"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strconv"
+	"strings"
+)
+
+func main() {
+	platform, arch := os.Args[1], os.Args[2]
+	base := platform + "-" + arch
+	asm, err := os.ReadFile(base + ".s")
+	if err != nil {
+		panic(err)
+	}
+	lines := strings.Split(string(asm), "\n")
+	seen := map[string]bool{}
+	for i, s := range lines {
+		if strings.HasPrefix(s, "#include ") {
+			if seen[s] {
+				lines[i] = ""
+			}
+			seen[s] = true
+		}
+	}
+	if err = os.WriteFile(base+"-unit.s", []byte(strings.Join(lines, "\n")), 0600); err != nil {
+		panic(err)
+	}
+	cmd := exec.Command("go", "tool", "asm", "-I", filepath.Join(runtime.GOROOT(), "pkg", "include"), "-p", "generated", "-S", "-o", base+".o", base+"-unit.s")
+	cmd.Env = append(os.Environ(), "GOOS="+platform, "GOARCH="+arch)
+	listing, err := cmd.CombinedOutput()
+	if err != nil {
+		panic(string(listing))
+	}
+	if err = os.WriteFile(base+".listing", listing, 0600); err != nil {
+		panic(err)
+	}
+	dump := regexp.MustCompile(`^\s+0x[0-9a-f]+ ((?:[0-9a-f]{2} ){1,16}) `)
+	tls := regexp.MustCompile(`^\s+rel (\d+)\+4 t=R_TLS_LE`)
+	raw := map[string][]byte{}
+	name := ""
+	for _, line := range strings.Split(string(listing), "\n") {
+		if line != "" && line[0] != '\t' && line[0] != ' ' {
+			fields := strings.Fields(line)
+			name = ""
+			if len(fields) >= 2 && fields[1] == "STEXT" {
+				name = strings.TrimPrefix(fields[0], "generated.")
+			}
+		} else if m := dump.FindStringSubmatch(line); name != "" && m != nil {
+			b, err := hex.DecodeString(strings.ReplaceAll(m[1], " ", ""))
+			if err != nil {
+				panic(err)
+			}
+			raw[name] = append(raw[name], b...)
+		} else if m := tls.FindStringSubmatch(line); name != "" && m != nil {
+			at, _ := strconv.Atoi(m[1])
+			v := []byte{0xf8, 0xff, 0xff, 0xff}
+			if platform == "darwin" {
+				v = []byte{0x30, 0, 0, 0}
+			}
+			copy(raw[name][at:], v)
+		}
+	}
+	expect, err := os.ReadFile(base + ".txt")
+	if err != nil {
+		panic(err)
+	}
+	var diffs []string
+	for _, row := range strings.FieldsFunc(string(expect), func(r rune) bool { return r == '\n' }) {
+		name, h, ok := strings.Cut(row, " ")
+		if !ok {
+			panic(row)
+		}
+		want, err := hex.DecodeString(h)
+		if err != nil {
+			panic(err)
+		}
+		got := raw[strings.TrimSuffix(name, "<>")]
+		if !bytes.Equal(got, want) {
+			i := 0
+			for i < len(got) && i < len(want) && got[i] == want[i] {
+				i++
+			}
+			diffs = append(diffs, fmt.Sprintf("%s at %#x asm[%d]=%x encoder[%d]=%x", name, i, len(got), got[i:min(len(got), i+32)], len(want), want[i:min(len(want), i+32)]))
+		}
+	}
+	if len(diffs) > 0 {
+		panic(strings.Join(diffs[:min(12, len(diffs))], "\n"))
+	}
+}

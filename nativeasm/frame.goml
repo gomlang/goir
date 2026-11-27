@@ -1,0 +1,353 @@
+package nativeasm;
+
+use ecosystem::goir as ir;
+use module::target;
+use module::mach;
+use module::native;
+
+struct Frame {
+    arch: mach::Architecture,
+    parts: Vec[Fragment],
+    rows: Vec[native::FrameRow],
+    metadata: Vec[Metadata],
+    frame: isize,
+    leaf: bool,
+    os: target::OperatingSystem,
+}
+
+impl Frame {
+    fn ins(self: Frame, s: string) -> Result[(), ir::Error] {
+        self.parts.push(fragment(self.arch, s, None)?);
+        Ok(())
+    }
+
+    fn mark(self: Frame, cfa: isize, saved: Option[isize]) -> () {
+        self.rows.push(
+            native::FrameRow {
+                pc: self.parts.len(),
+                cfa_register: if self.arch == mach::Architecture::Arm64 {
+                    31
+                } else {
+                    7
+                },
+                cfa_offset: cfa,
+                saved_return_address: saved,
+            },
+        );
+    }
+
+    fn body_state(self: Frame) -> () {
+        if self.arch == mach::Architecture::Amd64 {
+            self.mark(self.frame + 8, Some(-8));
+        } else {
+            self.mark(
+                self.frame,
+                if self.frame == 0 {
+                    None
+                } else {
+                    Some(-self.frame)
+                },
+            );
+        }
+    }
+
+    fn raw(self: Frame, data: Vec[u8]) -> () {
+        self.parts.push(
+            Fragment {
+                label: None,
+                code: data,
+                jump: None,
+                align: 0,
+                relocations: Vec::new(),
+                loc: None,
+            },
+        );
+    }
+
+    fn guard(self: Frame) -> Result[(), ir::Error] {
+        self.ins("@stackguard:")?;
+        let n = self.frame - 128;
+        if self.arch == mach::Architecture::Arm64 {
+            self.ins("MOVD 16(R28), R16")?;
+            if n <= 0 {
+                self.ins("CMP R16, RSP")?;
+            } else {
+                self.ins(
+                    (if self.frame <= 4096 {
+                        "SUB"
+                    } else {
+                        "SUBS"
+                    })
+                        + f" ${n}, RSP, R17",
+                )?;
+                if self.frame > 4096 {
+                    self.ins("BLO @morestack")?;
+                }
+                self.ins("CMP R16, R17")?;
+            }
+            self.ins("BLS @morestack")?;
+        } else {
+            match self.os {
+                Windows => {
+                    let at = self.parts.len();
+                    self.raw(
+                        Vec::from_array(
+                            [0x4c, 0x8b, 0x35, 0, 0, 0, 0, 0x65, 0x4d, 0x8b, 0x36, 0x4d, 0x8b, 0x36],
+                        ),
+                    );
+                    addrel(
+                        self.parts[at].relocations,
+                        3,
+                        native::RelocationKind::Pc32,
+                        "runtime.tls_g",
+                        -4,
+                    );
+                },
+                Linux => self.raw(
+                    Vec::from_array([0x64, 0x4c, 0x8b, 0x34, 0x25, 0xf8, 0xff, 0xff, 0xff]),
+                ),
+                MacOS => self.raw(Vec::from_array([0x65, 0x4c, 0x8b, 0x34, 0x25, 0x30, 0, 0, 0])),
+            }
+            if n <= 0 {
+                self.ins("CMPQ SP, 16(R14)")?;
+            } else {
+                if self.frame <= 4096 {
+                    self.ins(f"LEAQ -{n}(SP), R12")?;
+                } else {
+                    self.ins("MOVQ SP, R12")?;
+                    self.ins(f"SUBQ ${n}, R12")?;
+                    self.ins("JCS @morestack")?;
+                }
+                self.ins("CMPQ R12, 16(R14)")?;
+            }
+            self.ins("JLS @morestack")?;
+        }
+        Ok(())
+    }
+
+    fn enter(self: Frame) -> Result[(), ir::Error] {
+        let n = self.frame;
+        if n == 0 {
+            return Ok(())
+        }
+        if self.arch == mach::Architecture::Amd64 {
+            self.raw(Vec::from_array([0x55]));
+            self.mark(16, Some(-8));
+            self.ins("MOVQ SP, BP")?;
+            if n > 8 {
+                self.ins(if n==136{"ADDQ $-128, SP"}else{f"SUBQ ${n-8}, SP"})?;
+                self.body_state();
+            }
+        } else {
+            if n <= 240 {
+                self.ins(f"MOVD.W R30, -{n}(RSP)")?;
+                self.body_state();
+                self.ins("MOVD R29, -8(RSP)")?;
+            } else {
+                self.ins(f"SUB ${n}, RSP, R20")?;
+                self.raw(Vec::from_array([0x9d, 0xfa, 0x3f, 0xa9]));
+                self.ins("MOVD R20, RSP")?;
+                self.body_state();
+            }
+            self.ins("SUB $8, RSP, R29")?;
+        }
+        Ok(())
+    }
+
+    fn leave(self: Frame) -> Result[(), ir::Error] {
+        let n = self.frame;
+        if n > 0 {
+            if self.arch == mach::Architecture::Amd64 {
+                if n > 8 {
+                    self.ins(if n==136{"SUBQ $-128, SP"}else{f"ADDQ ${n-8}, SP"})?;
+                    self.mark(16, Some(-8));
+                }
+                self.raw(Vec::from_array([0x5d]));
+                self.mark(8, Some(-8));
+            } else {
+                if self.leaf {
+                    self.ins(f"ADD ${n-8}, RSP, R29")?;
+                    self.ins(f"ADD ${n}, RSP")?;
+                } else if n <= 240 {
+                    self.ins("MOVD -8(RSP), R29")?;
+                    self.ins(f"MOVD.P {n}(RSP), R30")?;
+                } else {
+                    self.raw(Vec::from_array([0xfd, 0xfb, 0x7f, 0xa9]));
+                    self.mark(n, None);
+                    self.ins(f"ADD ${n}, RSP")?;
+                }
+                self.mark(0, None);
+            }
+        }
+        self.ins("RET")?;
+        self.body_state();
+        Ok(())
+    }
+}
+
+fn resolve_fp(line: string, frame: Frame) -> Result[string, ir::Error] {
+    if !line.contains("(FP)") {
+        return Ok(line)
+    }
+    let (op, args) = mnemonic(line);
+    for i in 0..args.len() {
+        let a = args[i];
+        if a.ends_with("(FP)") {
+            let plus = first_byte(a, 43);
+            let off = if plus < 0 {
+                0
+            } else {
+                number(a.byte_slice(plus + 1, a.len() - 4))?.to_isize()
+            };
+            args[i] = (off + frame.frame + 8).to_string()
+                + (if frame.arch == mach::Architecture::Arm64 {
+                    "(RSP)"
+                } else {
+                    "(SP)"
+                });
+        }
+    }
+    Ok(op + " " + args.join(", "))
+}
+
+fn make_function(isa: target::TargetIsa, header: string, body: Vec[string]) -> Result[
+    Function,
+    ir::Error,
+] {
+    let (_, args) = mnemonic(header);
+    if args.len() < 2 || args.len() > 3 {
+        return Err(invalid(header))
+    }
+    let (name, _) = symbol(args[0])?;
+    let sizes = args[args.len() - 1].split("-");
+    if sizes.len() != 2 {
+        return Err(invalid(header))
+    }
+    let locals = number(sizes[0])?.to_isize();
+    let arguments = number(sizes[1])?.to_isize();
+    if locals < 0 || locals % 8 != 0 || locals > 16777216 || arguments < 0 {
+        return Err(invalid(header))
+    }
+    let flags = if args.len() == 3 {
+        args[1]
+    } else {
+        ""
+    };
+    let mut leaf = true;
+    for line in body {
+        if line.starts_with("CALL ") {
+            leaf = false;
+        }
+    }
+    let arm = isa.architecture == mach::Architecture::Arm64;
+    let noframe = flags.contains("NOFRAME") || (leaf && locals == 0);
+    if noframe && locals != 0 {
+        return Err(invalid(header))
+    }
+    let n = if noframe {
+        0
+    } else if arm {
+        (locals + 8) / 16 * 16 + 16
+    } else {
+        locals + 8
+    };
+    let frame = Frame {
+        arch: isa.architecture,
+        parts: Vec::new(),
+        rows: Vec::new(),
+        metadata: Vec::new(),
+        frame: n,
+        leaf,
+        os: isa.operating_system,
+    };
+    frame.mark(
+        if arm {
+            0
+        } else {
+            8
+        },
+        if arm {
+            None
+        } else {
+            Some(-8)
+        },
+    );
+    let split = !flags.contains("NOSPLIT") && !(leaf && n < 128);
+    if split {
+        frame.guard()?;
+    }
+    frame.enter()?;
+    let mut loc: Option[ir::SourcePoint] = None;
+    for line in body {
+        if line.starts_with("#line ") {
+            let q = first_byte(line, 34);
+            if q < 7 || !line.ends_with("\"") {
+                return Err(invalid(line))
+            }
+            loc = Some(
+                ir::SourcePoint {
+                    file: line.byte_slice(q + 1, line.len() - 1),
+                    line: number(line.byte_slice(6, q).trim())?.to_u32(),
+                    column: 0,
+                    inlined_at: None,
+                },
+            );
+        } else if line.starts_with("FUNCDATA ") || line.starts_with("PCDATA ")
+            || line == "NO_LOCAL_POINTERS"
+            || line == "GO_ARGS"
+            || line == "GO_RESULTS_INITIALIZED" {
+            frame.metadata.push(Metadata { offset: frame.parts.len(), directive: line });
+        } else if line == "RET" {
+            let at = frame.parts.len();
+            frame.leave()?;
+            frame.parts[at] = Fragment { loc, ..frame.parts[at] };
+        } else {
+            frame.parts.push(fragment(frame.arch, resolve_fp(line, frame)?, loc)?);
+        }
+    }
+    if split {
+        frame.ins("@morestack:")?;
+        frame.mark(
+            if arm {
+                0
+            } else {
+                8
+            },
+            if arm {
+                None
+            } else {
+                Some(-8)
+            },
+        );
+        if arm {
+            frame.ins("MOVD R30, R3")?;
+        }
+        frame.ins("CALL runtime·morestack_noctxt(SB)")?;
+        frame.ins("JMP @stackguard")?;
+    }
+    let positions = Vec::new();
+    let code = emit_fragments(frame.arch, name, frame.parts, n, positions)?;
+    positions.push(code.text.len());
+    if arm {
+        while code.text.len() % 16 != 0 {
+            code.text.push(0);
+        }
+    }
+    let unwind: Vec[native::FrameRow] = Vec::new();
+    for row in frame.rows {
+        let pc = positions[row.pc];
+        if pc < code.text.len() {
+            let r = native::FrameRow { pc, ..row };
+            if !unwind.is_empty() && unwind[unwind.len() - 1].pc == pc {
+                unwind[unwind.len() - 1] = r;
+            } else {
+                unwind.push(r);
+            }
+        }
+    }
+    for i in 0..frame.metadata.len() {
+        let item = frame.metadata[i];
+        frame.metadata[i] = Metadata { offset: positions[item.offset], ..item };
+    }
+    Ok(Function { code, unwind, argument_bytes: arguments, metadata: frame.metadata })
+}

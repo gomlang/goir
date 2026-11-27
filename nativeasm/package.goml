@@ -1,0 +1,151 @@
+package nativeasm;
+
+use module::native;
+use ecosystem::goir as ir;
+use module::target;
+
+pub struct Metadata {
+    pub offset: isize,
+    pub directive: string,
+}
+
+pub struct Function {
+    pub code: native::Code,
+    pub argument_bytes: isize,
+    pub unwind: Vec[native::FrameRow],
+    pub metadata: Vec[Metadata],
+}
+
+pub struct Data {
+    pub symbol: string,
+    pub align: isize,
+    pub flags: string,
+    pub bytes: Vec[u8],
+    pub relocations: Vec[native::Relocation],
+}
+
+pub struct Package {
+    pub functions: Vec[Function],
+    pub data: Vec[Data],
+}
+
+fn parse_data(pkg: Package, ids: HashMap[string, isize], seen: HashMap[string, bool], s: string) -> Result[
+    (),
+    ir::Error,
+] {
+    let (op, items) = mnemonic(s);
+    if items.len() < 2 {
+        return Err(invalid(s))
+    }
+    let parts = items[0].split("/");
+    let (id, off) = symbol(parts[0])?;
+    let index = match ids.get(id) {
+        Some(n) => n,
+        None => {
+            let n = pkg.data.len();
+            ids.insert(id, n);
+            pkg.data.push(
+                Data { symbol: id, flags: "", align: 1, bytes: Vec::new(), relocations: Vec::new() },
+            );
+            n
+        },
+    };
+    let d = pkg.data[index];
+    if op == "GLOBL" {
+        if seen.get(id).is_some() {
+            return Err(invalid("duplicate GLOBL " + id))
+        }
+        let size = number(items[items.len() - 1])?.to_isize();
+        if size < d.bytes.len() || size > 16777216 || off != 0 || items.len() > 3 {
+            return Err(invalid(s))
+        }
+        while d.bytes.len() < size {
+            d.bytes.push(0);
+        }
+        let mut align = 1;
+        while align < 8 && size % (align * 2) == 0 && size > 0 {
+            align *= 2;
+        }
+        pkg.data[index] = Data {
+            flags: if items.len() == 3 {
+                items[1]
+            } else {
+                ""
+            },
+            align,
+            ..d,
+        };
+        seen.insert(id, true);
+    } else {
+        if parts.len() != 2 || items.len() != 2 {
+            return Err(invalid(s))
+        }
+        let width = number(parts[1])?.to_isize();
+        if (width != 1 && width != 2 && width != 4 && width != 8) || off < 0
+            || off > 16777216 - width.to_i64() {
+            return Err(invalid(s))
+        }
+        let end = off.to_isize() + width;
+        if seen.get(id).is_some() && end > d.bytes.len() {
+            return Err(invalid(s))
+        }
+        while d.bytes.len() < end {
+            d.bytes.push(0);
+        }
+        if items[1].ends_with("(SB)") {
+            if width != 8 {
+                return Err(invalid(s))
+            }
+            let (target, addend) = symbol(items[1])?;
+            addrel(d.relocations, off.to_isize(), native::RelocationKind::Abs64, target, addend);
+        } else {
+            let val = number(items[1])?.to_u64();
+            for i in 0..width {
+                d.bytes[off.to_isize() + i] = (val >> (8 * i)).to_u8();
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn assemble_package(isa: target::TargetIsa, assembly: string) -> Result[Package, ir::Error] {
+    let pkg = Package { functions: Vec::new(), data: Vec::new() };
+    let ids = HashMap::new();
+    let seen = HashMap::new();
+    let mut head = "";
+    let mut body: Vec[string] = Vec::new();
+    for raw in assembly.split("\n") {
+        let s = raw.split("//")[0].trim();
+        if s == "" || (s.starts_with("#") && !s.starts_with("#line ")) {
+            continue
+        }
+        if s.starts_with("TEXT ") {
+            if head != "" {
+                pkg.functions.push(make_function(isa, head, body)?);
+            }
+            head = s;
+            body = Vec::new();
+        } else if s.starts_with("DATA ") || s.starts_with("GLOBL ") {
+            parse_data(pkg, ids, seen, s)?;
+        } else if head == "" {
+            return Err(invalid(s))
+        } else if s.starts_with("REP;") {
+            body.push(s);
+        } else {
+            for line in s.split(";") {
+                if line.trim() != "" {
+                    body.push(line.trim());
+                }
+            }
+        }
+    }
+    if head != "" {
+        pkg.functions.push(make_function(isa, head, body)?);
+    }
+    for d in pkg.data {
+        if seen.get(d.symbol).is_none() {
+            return Err(invalid("missing GLOBL " + d.symbol))
+        }
+    }
+    Ok(pkg)
+}
