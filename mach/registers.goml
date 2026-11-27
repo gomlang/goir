@@ -1,0 +1,93 @@
+package mach;
+
+// Stable machine register numbers use separate 32-register integer and float banks.
+
+#[derive(PartialEq, Eq, Hash)]
+pub struct PReg {
+    number: u8,
+}
+
+impl PReg {
+    pub fn new(number: u8) -> PReg {
+        PReg { number }
+    }
+
+    pub fn number(self: PReg) -> u8 {
+        self.number
+    }
+
+    pub fn class(self: PReg) -> RegClass {
+        if self.number < 32 {
+            RegClass::Integer
+        } else {
+            RegClass::Float
+        }
+    }
+
+    pub fn scratch_index(self: PReg) -> Option[isize] {
+        let n = self.number.to_isize();
+        if n < 3 {
+            Some(n)
+        } else if n >= 32 && n < 35 {
+            Some(n - 29)
+        } else {
+            None
+        }
+    }
+
+    pub fn allocatable(lane: isize) -> PReg {
+        PReg::new(
+            if lane < 7 {
+                (3 + lane).to_u8()
+            } else {
+                (35 + lane - 7).to_u8()
+            },
+        )
+    }
+}
+
+impl Debug for PReg {
+    fn debug(self: PReg) -> string {
+        f"p{self.number}"
+    }
+}
+
+impl Architecture {
+    pub fn register_name(self: Architecture, reg: PReg) -> string {
+        let n = reg.number().to_isize();
+        if reg.class() == RegClass::Float {
+            return (if self == Architecture::Arm64 {
+                "F"
+            } else {
+                "X"
+            })
+                + (n - 32).to_string()
+        }
+        if self == Architecture::Arm64 {
+            return f"R{n}"
+        }
+        if n >= 16 {
+            return "invalid"
+        }
+        Vec::from_array(
+            [
+                "AX",
+                "CX",
+                "DX",
+                "BX",
+                "SI",
+                "DI",
+                "R8",
+                "R9",
+                "R10",
+                "R11",
+                "R12",
+                "R13",
+                "R14",
+                "R15",
+                "BP",
+                "SP",
+            ],
+        )[n]
+    }
+}

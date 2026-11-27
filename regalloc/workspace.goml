@@ -79,12 +79,7 @@ fn location_class(location: Location) -> Option[mach::RegClass] {
                 mach::RegClass::Float
             },
         ),
-        Fixed(register) => Option::Some(
-            match register {
-                AX | CX | DX => mach::RegClass::Integer,
-                _ => mach::RegClass::Float,
-            },
-        ),
+        Fixed(register) => Some(register.class()),
         Rematerialized { reg, .. } => Option::Some(reg.class()),
         Stack(_) => Option::None,
     }
@@ -93,8 +88,8 @@ fn location_class(location: Location) -> Option[mach::RegClass] {
 fn scratch(class: mach::RegClass) -> Location {
     Location::Fixed(
         match class {
-            Integer => mach::FixedReg::AX,
-            Float => mach::FixedReg::X0,
+            Integer => mach::PReg::new(0),
+            Float => mach::PReg::new(32),
         },
     )
 }

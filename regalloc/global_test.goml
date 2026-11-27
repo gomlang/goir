@@ -175,7 +175,7 @@ fn split_edge_checker_rejects_missing_transfer_and_wrong_target_home() -> () {
     testing::assert_ok(check(allocation));
     let entry = allocation.placements[1];
     let original = entry[0];
-    entry[0] = Placement { reg: original.reg, location: Location::Fixed(mach::FixedReg::AX) };
+    entry[0] = Placement { reg: original.reg, location: Location::Fixed(mach::PReg::new(0)) };
     testing::assert_err(check(allocation));
     entry[0] = original;
     testing::assert_ok(check(allocation));

@@ -27,14 +27,7 @@ fn checker_lane(allocation: Allocation, location: Location) -> Result[isize, ir:
         },
         Fixed(register) => Result::Ok(
             allocation.register_count() + allocation.stack_slots()
-                + match register {
-                    AX => 0,
-                    CX => 1,
-                    DX => 2,
-                    X0 => 3,
-                    X1 => 4,
-                    X2 => 5,
-                },
+                + register.scratch_index().ok_or(checker_error("invalid fixed register"))?,
         ),
         Rematerialized { .. } => Result::Err(
             checker_error("constant recipe is not a physical location"),

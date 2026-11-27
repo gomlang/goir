@@ -62,8 +62,8 @@ fn division_semantics_wrap_overflow_and_report_zero_traps() -> () {
             );
             let machine = testing::expect_ok(mach::lower(function), "lower division");
             let operands = machine.blocks()[0].instructions[0].operands();
-            testing::assert_eq(operands[0].constraint, mach::Constraint::Fixed(mach::FixedReg::AX));
-            testing::assert_eq(operands[1].constraint, mach::Constraint::Fixed(mach::FixedReg::CX));
+            testing::assert_eq(operands[0].constraint, mach::Constraint::Fixed(mach::PReg::new(0)));
+            testing::assert_eq(operands[1].constraint, mach::Constraint::Fixed(mach::PReg::new(1)));
             for registers in Vec::from_array([0, 1, 7]) {
                 let allocation = testing::expect_ok(
                     regalloc::allocate_with_options(machine, regalloc::Options::uniform(registers)),

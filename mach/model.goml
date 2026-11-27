@@ -32,16 +32,6 @@ impl Debug for Reg {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub enum FixedReg {
-    AX,
-    CX,
-    DX,
-    X0,
-    X1,
-    X2,
-}
-
-#[derive(Debug, PartialEq, Eq)]
 pub enum OperandKind {
     Use,
     Def,
@@ -57,7 +47,7 @@ pub enum OperandPosition {
 pub enum Constraint {
     Any,
     Register,
-    Fixed(FixedReg),
+    Fixed(PReg),
     Reuse(isize),
 }
 
@@ -72,7 +62,7 @@ pub struct Operand {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Clobber {
     Register(isize),
-    Fixed(FixedReg),
+    Fixed(PReg),
     Flags,
 }
 
@@ -284,24 +274,24 @@ impl Instruction {
     pub fn operands(self: Instruction) -> Vec[Operand] {
         let uses = self.uses();
         let constraints = match self {
-            Load { .. } => Vec::from_array([Constraint::Fixed(FixedReg::AX)]),
-            Store { .. } => Vec::from_array([Constraint::Fixed(FixedReg::AX), Constraint::Any]),
+            Load { .. } => Vec::from_array([Constraint::Fixed(PReg::new(0))]),
+            Store { .. } => Vec::from_array([Constraint::Fixed(PReg::new(0)), Constraint::Any]),
             FunctionAddr { .. } | StackAddress { .. } | GlobalAddress { .. } | Immediate { .. } | FloatImmediate {
                 ..,
             } | StackLoad { .. } => Vec::new(),
             Divide { .. } => Vec::from_array(
-                [Constraint::Fixed(FixedReg::AX), Constraint::Fixed(FixedReg::CX)],
+                [Constraint::Fixed(PReg::new(0)), Constraint::Fixed(PReg::new(1))],
             ),
             CheckedShift { .. } => Vec::from_array(
-                [Constraint::Register, Constraint::Fixed(FixedReg::CX)],
+                [Constraint::Register, Constraint::Fixed(PReg::new(1))],
             ),
             BinaryStack { .. } | FloatBinaryStack { .. } => Vec::from_array([Constraint::Register]),
             Binary { op, .. } => Vec::from_array(
                 [
                     Constraint::Register,
                     match op {
-                        Shl | ShrU | ShrS | Rotl | Rotr => Constraint::Fixed(FixedReg::CX),
-                        Smin | Smax | Umin | Umax => Constraint::Fixed(FixedReg::CX),
+                        Shl | ShrU | ShrS | Rotl | Rotr => Constraint::Fixed(PReg::new(1)),
+                        Smin | Smax | Umin | Umax => Constraint::Fixed(PReg::new(1)),
                         _ => Constraint::Any,
                     },
                 ],
@@ -314,20 +304,28 @@ impl Instruction {
                 [Constraint::Any, Constraint::Register, Constraint::Any],
             ),
             FloatCompare { .. } => Vec::from_array(
-                [Constraint::Fixed(FixedReg::X0), Constraint::Fixed(FixedReg::X1)],
+                [Constraint::Fixed(PReg::new(32)), Constraint::Fixed(PReg::new(33))],
             ),
             CountBits { .. } => Vec::from_array([Constraint::Any]),
             RoundFloat { .. } => Vec::from_array([Constraint::Register]),
             VariableShift { .. } => Vec::from_array([Constraint::Any, Constraint::Register]),
             FloatBinary3 { .. } => Vec::from_array([Constraint::Register, Constraint::Any]),
             FloatBlend { .. } => Vec::from_array(
-                [Constraint::Any, Constraint::Fixed(FixedReg::X1), Constraint::Fixed(FixedReg::X2)],
+                [
+                    Constraint::Any,
+                    Constraint::Fixed(PReg::new(33)),
+                    Constraint::Fixed(PReg::new(34)),
+                ],
             ),
             FloatSelect { .. } => Vec::from_array(
-                [Constraint::Any, Constraint::Fixed(FixedReg::X0), Constraint::Fixed(FixedReg::X1)],
+                [
+                    Constraint::Any,
+                    Constraint::Fixed(PReg::new(32)),
+                    Constraint::Fixed(PReg::new(33)),
+                ],
             ),
-            FloatUnary { .. } => Vec::from_array([Constraint::Fixed(FixedReg::X0)]),
-            Unary { .. } => Vec::from_array([Constraint::Fixed(FixedReg::AX)]),
+            FloatUnary { .. } => Vec::from_array([Constraint::Fixed(PReg::new(32))]),
+            Unary { .. } => Vec::from_array([Constraint::Fixed(PReg::new(0))]),
             Convert { .. } | StackStore { .. } => Vec::from_array([Constraint::Any]),
             Bulk { .. } | CallIndirect { .. } | Call { .. } => {
                 let constraints = Vec::new();
@@ -354,16 +352,16 @@ impl Instruction {
             } | FloatBinaryStack { .. } => Constraint::Reuse(0),
             Divide { op, .. } => Constraint::Fixed(
                 if op == ir::BinaryOp::RemS || op == ir::BinaryOp::RemU {
-                    FixedReg::DX
+                    PReg::new(2)
                 } else {
-                    FixedReg::AX
+                    PReg::new(0)
                 },
             ),
-            Unary { .. } | Compare { .. } | FloatCompare { .. } => Constraint::Fixed(FixedReg::AX),
+            Unary { .. } | Compare { .. } | FloatCompare { .. } => Constraint::Fixed(PReg::new(0)),
             Select { .. } => Constraint::Reuse(1),
-            FloatBlend { .. } => Constraint::Fixed(FixedReg::X2),
+            FloatBlend { .. } => Constraint::Fixed(PReg::new(34)),
             RoundFloat { .. } => Constraint::Reuse(0),
-            FloatUnary { .. } | FloatSelect { .. } => Constraint::Fixed(FixedReg::X0),
+            FloatUnary { .. } | FloatSelect { .. } => Constraint::Fixed(PReg::new(32)),
             CallIndirect { .. } | Call { .. } => Constraint::Any,
             _ => Constraint::Register,
         };
@@ -378,7 +376,7 @@ impl Instruction {
     pub fn clobbers(self: Instruction) -> Vec[Clobber] {
         match self {
             Store { .. } | Load { .. } => Vec::from_array(
-                [Clobber::Fixed(FixedReg::CX), Clobber::Flags],
+                [Clobber::Fixed(PReg::new(1)), Clobber::Flags],
             ),
             Convert { op: ir::IntConversion::FloatToSintSat(_), .. } | Convert {
                 op: ir::IntConversion::FloatToUintSat(_),
@@ -389,20 +387,20 @@ impl Instruction {
             } => Vec::from_array(
                 [
                     Clobber::Flags,
-                    Clobber::Fixed(FixedReg::CX),
-                    Clobber::Fixed(FixedReg::X0),
-                    Clobber::Fixed(FixedReg::X1),
+                    Clobber::Fixed(PReg::new(1)),
+                    Clobber::Fixed(PReg::new(32)),
+                    Clobber::Fixed(PReg::new(33)),
                 ],
             ),
             Convert { op: ir::IntConversion::UintToFloat, .. } | Convert {
                 op: ir::IntConversion::UintToFloat32,
                 ..,
             } => Vec::from_array(
-                [Clobber::Flags, Clobber::Fixed(FixedReg::AX), Clobber::Fixed(FixedReg::CX)],
+                [Clobber::Flags, Clobber::Fixed(PReg::new(0)), Clobber::Fixed(PReg::new(1))],
             ),
             VariableShift { .. } | FloatBinary3 { .. } => Vec::new(),
             FloatBlend { .. } => Vec::from_array(
-                [Clobber::Flags, Clobber::Fixed(FixedReg::AX), Clobber::Fixed(FixedReg::X0)],
+                [Clobber::Flags, Clobber::Fixed(PReg::new(0)), Clobber::Fixed(PReg::new(32))],
             ),
             FunctionAddr { .. } | StackAddress { .. } | GlobalAddress { .. } | Immediate { .. } | Lea {
                 ..,
@@ -410,33 +408,33 @@ impl Instruction {
             FloatUnary { .. } => Vec::from_array(
                 [
                     Clobber::Flags,
-                    Clobber::Fixed(FixedReg::AX),
-                    Clobber::Fixed(FixedReg::DX),
-                    Clobber::Fixed(FixedReg::X1),
+                    Clobber::Fixed(PReg::new(0)),
+                    Clobber::Fixed(PReg::new(2)),
+                    Clobber::Fixed(PReg::new(33)),
                 ],
             ),
             Unary { op: ir::UnaryOp::DivideBy(_, _), .. } => Vec::from_array(
                 [
                     Clobber::Flags,
-                    Clobber::Fixed(FixedReg::CX),
-                    Clobber::Fixed(FixedReg::DX),
-                    Clobber::Fixed(FixedReg::X0),
-                    Clobber::Fixed(FixedReg::X1),
+                    Clobber::Fixed(PReg::new(1)),
+                    Clobber::Fixed(PReg::new(2)),
+                    Clobber::Fixed(PReg::new(32)),
+                    Clobber::Fixed(PReg::new(33)),
                 ],
             ),
             Unary { .. } => Vec::from_array(
-                [Clobber::Flags, Clobber::Fixed(FixedReg::CX), Clobber::Fixed(FixedReg::DX)],
+                [Clobber::Flags, Clobber::Fixed(PReg::new(1)), Clobber::Fixed(PReg::new(2))],
             ),
-            StackStore { .. } => Vec::from_array([Clobber::Fixed(FixedReg::AX)]),
-            FloatImmediate { .. } => Vec::from_array([Clobber::Fixed(FixedReg::AX)]),
+            StackStore { .. } => Vec::from_array([Clobber::Fixed(PReg::new(0))]),
+            FloatImmediate { .. } => Vec::from_array([Clobber::Fixed(PReg::new(0))]),
             FloatBinary { op, .. } | FloatBinaryStack { op, .. } => match op {
-                Fmin | Fmax => Vec::from_array([Clobber::Flags, Clobber::Fixed(FixedReg::AX)]),
+                Fmin | Fmax => Vec::from_array([Clobber::Flags, Clobber::Fixed(PReg::new(0))]),
                 _ => Vec::new(),
             },
             Divide { .. } => Vec::from_array(
-                [Clobber::Flags, Clobber::Fixed(FixedReg::AX), Clobber::Fixed(FixedReg::DX)],
+                [Clobber::Flags, Clobber::Fixed(PReg::new(0)), Clobber::Fixed(PReg::new(2))],
             ),
-            FloatCompare { .. } => Vec::from_array([Clobber::Flags, Clobber::Fixed(FixedReg::DX)]),
+            FloatCompare { .. } => Vec::from_array([Clobber::Flags, Clobber::Fixed(PReg::new(2))]),
             Bulk { .. } | CallIndirect { .. } | Call { .. } => {
                 let output = Vec::new();
                 for index in 0..14 {
@@ -444,12 +442,12 @@ impl Instruction {
                 }
                 for register in Vec::from_array(
                     [
-                        FixedReg::AX,
-                        FixedReg::CX,
-                        FixedReg::DX,
-                        FixedReg::X0,
-                        FixedReg::X1,
-                        FixedReg::X2,
+                        PReg::new(0),
+                        PReg::new(1),
+                        PReg::new(2),
+                        PReg::new(32),
+                        PReg::new(33),
+                        PReg::new(34),
                     ],
                 ) {
                     output.push(Clobber::Fixed(register));

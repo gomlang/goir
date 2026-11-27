@@ -1,0 +1,33 @@
+package isa;
+
+use ecosystem::goir as ir;
+use module::target as profile;
+use module::amd64;
+use module::arm64;
+use module::abi;
+use module::mach;
+use module::regalloc;
+pub use module::target::{TargetIsa, CpuFeature, CpuLevel, CallingConvention};
+
+pub fn emit_module(
+    name: string,
+    module: ir::Module,
+    target: profile::TargetIsa,
+    options: regalloc::Options,
+    algorithm: regalloc::Algorithm,
+) -> Result[abi::Package, ir::Error] {
+    target.validate_options(options)?;
+    match target.architecture {
+        Arm64 => arm64::emit_module_with_algorithm(name, module, options, algorithm),
+        Amd64 => {
+            let out = amd64::emit_module_for_target_with_algorithm(
+                name,
+                module,
+                amd64::Target::from_isa(target),
+                options,
+                algorithm,
+            )?;
+            Ok(abi::Package { assembly: out.assembly, declarations: out.declarations })
+        },
+    }
+}

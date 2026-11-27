@@ -12,7 +12,7 @@ fn move_value(edits: Vec[Edit], source: Location, destination: Location) -> () {
             Stack(_) => true,
             _ => location_class(destination) == Option::Some(mach::RegClass::Float),
         } {
-            let temporary = Location::Fixed(mach::FixedReg::AX);
+            let temporary = Location::Fixed(mach::PReg::new(0));
             edits.push(Edit { source, destination: temporary });
             edits.push(Edit { source: temporary, destination });
             return
@@ -20,7 +20,7 @@ fn move_value(edits: Vec[Edit], source: Location, destination: Location) -> () {
     }
     match (source, destination) {
         (Stack(_), Stack(_)) => {
-            let temporary = Location::Fixed(mach::FixedReg::AX);
+            let temporary = Location::Fixed(mach::PReg::new(0));
             edits.push(Edit { source, destination: temporary });
             edits.push(Edit { source: temporary, destination });
         },
@@ -68,7 +68,7 @@ fn parallel_edits(input: Vec[Edit], budget: Ref[isize]) -> Result[Vec[Edit], ir:
             let _ = pending.remove(ready);
         } else {
             let source = pending[0].source;
-            let temporary = Location::Fixed(mach::FixedReg::DX);
+            let temporary = Location::Fixed(mach::PReg::new(2));
             if source == temporary {
                 return Result::Err(ir::error(ir::ErrorKind::InvalidState, "unresolved copy cycle"))
             }

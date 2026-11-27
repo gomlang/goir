@@ -9,7 +9,7 @@ use std::time;
 pub enum Location {
     Register(isize),
     Stack(isize),
-    Fixed(mach::FixedReg),
+    Fixed(mach::PReg),
     Rematerialized {
         reg: mach::Reg,
         bits: i64,

@@ -56,7 +56,7 @@ fn target_cpu_selection_reaches_cli_snapshots_and_context() -> () {
                     function,
                     false,
                     regalloc::Options::uniform(quota),
-                    request.target,
+                    amd64::Target::from_isa(request.target),
                     algorithm,
                 ),
                 "profile",

@@ -43,11 +43,11 @@ fn fixed_shift_and_two_address_constraints_preserve_live_inputs() -> () {
         let shift = allocation.blocks()[0].instructions[0];
         testing::assert_eq(
             shift.operands[1].location,
-            regalloc::Location::Fixed(mach::FixedReg::CX),
+            regalloc::Location::Fixed(mach::PReg::new(1)),
         );
         testing::assert_eq(
             shift.operands[1].operand.constraint,
-            mach::Constraint::Fixed(mach::FixedReg::CX),
+            mach::Constraint::Fixed(mach::PReg::new(1)),
         );
         testing::assert_eq(shift.operands[0].location, shift.operands[2].location);
         testing::assert_eq(shift.operands[2].operand.constraint, mach::Constraint::Reuse(0));
@@ -145,7 +145,7 @@ fn call_clobbers_split_and_preserve_values_live_across_calls() -> () {
         }
         testing::assert(saved);
     }
-    testing::assert(call.instruction.clobbers().contains(mach::Clobber::Fixed(mach::FixedReg::AX)));
+    testing::assert(call.instruction.clobbers().contains(mach::Clobber::Fixed(mach::PReg::new(0))));
     testing::assert(call.instruction.clobbers().contains(mach::Clobber::Register(0)));
     testing::assert(allocation.stack_slots() >= 2);
 }

@@ -127,7 +127,7 @@ fn machine_filetests_expose_constraints_edits_and_expected_text_checks() -> () {
     testing::assert_ok(
         filetest::assert_output(
             lower,
-            Vec::from_array(["ishl", "Fixed(FixedReg::CX)", "Reuse(0)"]),
+            Vec::from_array(["ishl", "Fixed(p1)", "Reuse(0)"]),
             Vec::from_array(["call"]),
         ),
     );
@@ -138,7 +138,7 @@ fn machine_filetests_expose_constraints_edits_and_expected_text_checks() -> () {
     testing::assert_ok(
         filetest::assert_output(
             allocated,
-            Vec::from_array(["before edit", " @ ", "Fixed(FixedReg::CX)"]),
+            Vec::from_array(["before edit", " @ ", "Fixed(p1)"]),
             Vec::new(),
         ),
     );

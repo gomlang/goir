@@ -6,55 +6,8 @@ use module::arm64;
 use module::regalloc;
 pub use module::abi::{OperatingSystem};
 pub use module::mach::{Architecture};
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum CallingConvention {
-    ABI0,
-    ABIInternal,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum CpuFeature {
-    SSE2,
-    AVX,
-    SSE41,
-    POPCNT,
-    LZCNT,
-    BMI1,
-    BMI2,
-    AVX2,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum CpuLevel {
-    V1,
-    V2,
-    V3,
-}
-
-impl CpuLevel {
-    pub fn features(self: CpuLevel) -> Vec[CpuFeature] {
-        let features = Vec::from_array([CpuFeature::SSE2]);
-        if self != CpuLevel::V1 {
-            features.push(CpuFeature::POPCNT);
-            features.push(CpuFeature::SSE41);
-        }
-        if self == CpuLevel::V3 {
-            features.extend(
-                Vec::from_array(
-                    [
-                        CpuFeature::AVX,
-                        CpuFeature::AVX2,
-                        CpuFeature::LZCNT,
-                        CpuFeature::BMI1,
-                        CpuFeature::BMI2,
-                    ],
-                ),
-            );
-        }
-        features
-    }
-}
+use module::target as profile;
+pub use module::target::{CallingConvention, CpuFeature, CpuLevel};
 
 pub struct Target {
     pub operating_system: OperatingSystem,
@@ -69,126 +22,52 @@ pub struct Target {
 
 impl Target {
     pub fn standard() -> Target {
+        Target::from_isa(profile::TargetIsa::standard())
+    }
+
+    pub fn from_isa(isa: profile::TargetIsa) -> Target {
         Target {
-            operating_system: OperatingSystem::Linux,
-            architecture: Architecture::Amd64,
-            calling_convention: CallingConvention::ABI0,
-            go_major: 1,
-            go_minor: 26,
-            cpu_features: Vec::from_array([CpuFeature::SSE2]),
-            integer_registers: 7,
-            float_registers: 7,
+            operating_system: isa.operating_system,
+            architecture: isa.architecture,
+            calling_convention: isa.calling_convention,
+            go_major: isa.go_major,
+            go_minor: isa.go_minor,
+            cpu_features: isa.cpu_features,
+            integer_registers: isa.integer_registers,
+            float_registers: isa.float_registers,
+        }
+    }
+
+    pub fn isa(self: Target) -> profile::TargetIsa {
+        profile::TargetIsa {
+            operating_system: self.operating_system,
+            architecture: self.architecture,
+            calling_convention: self.calling_convention,
+            go_major: self.go_major,
+            go_minor: self.go_minor,
+            cpu_features: self.cpu_features,
+            integer_registers: self.integer_registers,
+            float_registers: self.float_registers,
         }
     }
 
     pub fn validate(self: Target) -> Result[(), ir::Error] {
-        if self.calling_convention != CallingConvention::ABI0 {
-            return Result::Err(ir::error(ir::ErrorKind::Unsupported, "target requires Go ABI0"))
-        }
-        if self.go_major != 1 || self.go_minor != 26 {
-            return Result::Err(ir::error(ir::ErrorKind::Unsupported, "target requires Go 1.26"))
-        }
-        if self.integer_registers < 0 || self.integer_registers > 7 || self.float_registers < 0
-            || self.float_registers > 7 {
-            return Result::Err(
-                ir::error(
-                    ir::ErrorKind::InvalidArgument,
-                    "target register pools require 0..7 registers",
-                ),
-            )
-        }
-        if self.architecture == Architecture::Arm64 {
-            if !self.cpu_features.is_empty() {
-                return Err(
-                    ir::error(ir::ErrorKind::Unsupported, "arm64 requires the armv8-a profile"),
-                )
-            }
-            return Ok(())
-        }
-        if !self.cpu_features.contains(CpuFeature::SSE2) {
-            return Result::Err(
-                ir::error(ir::ErrorKind::Unsupported, "amd64 scalar float backend requires SSE2"),
-            )
-        }
-        if self.cpu_features.contains(CpuFeature::AVX2)
-            && !self.cpu_features.contains(CpuFeature::AVX) {
-            return Result::Err(ir::error(ir::ErrorKind::InvalidArgument, "AVX2 requires AVX"))
-        }
-        let seen = Vec::new();
-        for feature in self.cpu_features {
-            if seen.contains(feature) {
-                return Result::Err(
-                    ir::error(ir::ErrorKind::InvalidArgument, "duplicate target CPU feature"),
-                )
-            }
-            seen.push(feature);
-        }
-        Result::Ok(())
+        self.isa().validate()
     }
 
     pub fn validate_options(self: Target, options: regalloc::Options) -> Result[(), ir::Error] {
-        self.validate()?;
-        if options.max_steps < 1 || options.max_steps > 100000000 {
-            return Result::Err(
-                ir::error(ir::ErrorKind::InvalidArgument, "invalid allocator work budget"),
-            )
-        }
-        if options.integer_registers < 0 || options.integer_registers > self.integer_registers
-            || options.float_registers < 0
-            || options.float_registers > self.float_registers {
-            return Result::Err(
-                ir::error(
-                    ir::ErrorKind::InvalidArgument,
-                    "allocator register count exceeds target register pool",
-                ),
-            )
-        }
-        Result::Ok(())
+        self.isa().validate_options(options)
     }
 
     pub fn lower_verified(self: Target, function: ir::VerifiedFunction) -> Result[
         mach::Function,
         ir::Error,
     ] {
-        self.validate()?;
-        if self.architecture == Architecture::Arm64 {
-            return mach::lower_for_arm64(function)
-        }
-        let features = self.cpu_features;
-        mach::lower_for_x86(
-            function,
-            mach::X86Features {
-                popcnt: features.contains(CpuFeature::POPCNT),
-                sse41: features.contains(CpuFeature::SSE41),
-                bmi1: features.contains(CpuFeature::BMI1),
-                bmi2: features.contains(CpuFeature::BMI2),
-                avx: features.contains(CpuFeature::AVX),
-                lzcnt: features.contains(CpuFeature::LZCNT),
-            },
-        )
+        self.isa().lower_verified(function)
     }
 
     pub fn register_pool(self: Target, class: mach::RegClass) -> Result[Vec[string], ir::Error] {
-        self.validate()?;
-        let (base, count) = match class {
-            Integer => (0, self.integer_registers),
-            Float => (7, self.float_registers),
-        };
-        let output = Vec::new();
-        for index in 0..count {
-            output.push(
-                if self.architecture == Architecture::Arm64 {
-                    if base == 0 {
-                        f"R{index+3}"
-                    } else {
-                        f"F{index+3}"
-                    }
-                } else {
-                    physical(base + index)
-                },
-            );
-        }
-        Result::Ok(output)
+        self.isa().register_pool(class)
     }
 }
 

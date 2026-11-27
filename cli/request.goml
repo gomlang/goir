@@ -2,7 +2,9 @@ package cli;
 
 use ecosystem::goir::reader;
 use ecosystem::goir as ir;
-use module::amd64;
+use module::target as profile;
+use module::abi;
+use module::mach;
 use module::filetest;
 use module::regalloc;
 use std::num;
@@ -33,7 +35,7 @@ pub struct Request {
     pub stage: filetest::Stage,
     pub options: regalloc::Options,
     pub algorithm: regalloc::Algorithm,
-    pub target: amd64::Target,
+    pub target: profile::TargetIsa,
 }
 
 pub fn help() -> string {
@@ -170,7 +172,7 @@ pub fn parse(arguments: Vec[string]) -> Result[Request, ir::Error] {
         stage: filetest::Stage::Verify,
         options: regalloc::Options::standard(),
         algorithm: regalloc::Algorithm::Global,
-        target: amd64::Target::standard(),
+        target: profile::TargetIsa::standard(),
     };
     if arguments.is_empty() || arguments == Vec::from_array(["--help"])
         || arguments == Vec::from_array(["help"]) {
@@ -271,28 +273,28 @@ pub fn parse(arguments: Vec[string]) -> Result[Request, ir::Error] {
             "--target" => {
                 let (os, arch) = match value {
                     "linux-amd64-go1.26-abi0" => (
-                        amd64::OperatingSystem::Linux,
-                        amd64::Architecture::Amd64,
+                        abi::OperatingSystem::Linux,
+                        mach::Architecture::Amd64,
                     ),
                     "linux-arm64-go1.26-abi0" => (
-                        amd64::OperatingSystem::Linux,
-                        amd64::Architecture::Arm64,
+                        abi::OperatingSystem::Linux,
+                        mach::Architecture::Arm64,
                     ),
                     "darwin-amd64-go1.26-abi0" => (
-                        amd64::OperatingSystem::MacOS,
-                        amd64::Architecture::Amd64,
+                        abi::OperatingSystem::MacOS,
+                        mach::Architecture::Amd64,
                     ),
                     "darwin-arm64-go1.26-abi0" => (
-                        amd64::OperatingSystem::MacOS,
-                        amd64::Architecture::Arm64,
+                        abi::OperatingSystem::MacOS,
+                        mach::Architecture::Arm64,
                     ),
                     "windows-amd64-go1.26-abi0" => (
-                        amd64::OperatingSystem::Windows,
-                        amd64::Architecture::Amd64,
+                        abi::OperatingSystem::Windows,
+                        mach::Architecture::Amd64,
                     ),
                     "windows-arm64-go1.26-abi0" => (
-                        amd64::OperatingSystem::Windows,
-                        amd64::Architecture::Arm64,
+                        abi::OperatingSystem::Windows,
+                        mach::Architecture::Arm64,
                     ),
                     _ => return Err(
                         ir::error(
@@ -301,25 +303,27 @@ pub fn parse(arguments: Vec[string]) -> Result[Request, ir::Error] {
                         ),
                     ),
                 };
-                request.target = amd64::Target {
+                request.target = profile::TargetIsa {
                     operating_system: os,
                     architecture: arch,
                     ..request.target,
                 };
             },
             "--cpu" => {
-                request.target = amd64::Target {
+                request.target = profile::TargetIsa {
                     cpu_features: match value {
                         "armv8-a" => Vec::new(),
-                        "sse2" | "x86-64-v1" => amd64::CpuLevel::V1.features(),
-                        "x86-64-v2" => amd64::CpuLevel::V2.features(),
-                        "x86-64-v3" => amd64::CpuLevel::V3.features(),
-                        "avx" => Vec::from_array([amd64::CpuFeature::SSE2, amd64::CpuFeature::AVX]),
+                        "sse2" | "x86-64-v1" => profile::CpuLevel::V1.features(),
+                        "x86-64-v2" => profile::CpuLevel::V2.features(),
+                        "x86-64-v3" => profile::CpuLevel::V3.features(),
+                        "avx" => Vec::from_array(
+                            [profile::CpuFeature::SSE2, profile::CpuFeature::AVX],
+                        ),
                         "avx2" => Vec::from_array(
                             [
-                                amd64::CpuFeature::SSE2,
-                                amd64::CpuFeature::AVX,
-                                amd64::CpuFeature::AVX2,
+                                profile::CpuFeature::SSE2,
+                                profile::CpuFeature::AVX,
+                                profile::CpuFeature::AVX2,
                             ],
                         ),
                         _ => return Result::Err(invalid("unknown CPU feature profile")),
@@ -339,8 +343,8 @@ pub fn parse(arguments: Vec[string]) -> Result[Request, ir::Error] {
         && request.output == "" {
         return Result::Err(invalid("compile and fuzz require --out DIR"))
     }
-    if request.target.architecture == amd64::Architecture::Arm64 && !seen.contains("--cpu") {
-        request.target = amd64::Target { cpu_features: Vec::new(), ..request.target };
+    if request.target.architecture == mach::Architecture::Arm64 && !seen.contains("--cpu") {
+        request.target = profile::TargetIsa { cpu_features: Vec::new(), ..request.target };
     }
     request.target.validate_options(request.options)?;
     Result::Ok(request)

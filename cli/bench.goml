@@ -55,7 +55,7 @@ fn benchmark(request: Request, module: ir::Module) -> Result[Output, ir::Error] 
                     function,
                     request.optimize,
                     request.options,
-                    request.target,
+                    amd64::Target::from_isa(request.target),
                     algorithm,
                 )?;
                 let t = result.timings;

@@ -6,22 +6,13 @@ use module::mach;
 use module::regalloc;
 
 fn physical(index: isize) -> string {
-    Vec::from_array(
-        ["BX", "SI", "DI", "R8", "R9", "R10", "R11", "X3", "X4", "X5", "X6", "X7", "X8", "X9"],
-    )[index]
+    mach::Architecture::Amd64.register_name(mach::PReg::allocatable(index))
 }
 
 fn place_at(location: regalloc::Location, base: isize) -> string {
     match location {
         Register(index) => physical(index),
-        Fixed(register) => match register {
-            AX => "AX",
-            CX => "CX",
-            DX => "DX",
-            X0 => "X0",
-            X1 => "X1",
-            X2 => "X2",
-        },
+        Fixed(register) => mach::Architecture::Amd64.register_name(register),
         Stack(index) => (base + index * 8).to_string() + "(SP)",
         Rematerialized { bits, .. } => "$" + bits.to_string(),
     }

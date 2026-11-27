@@ -52,7 +52,7 @@ fn cli_checks_modules_runs_typed_inputs_and_dumps_complete_phases() -> () {
     testing::assert(dump.contains("algorithm Algorithm::Global"));
     testing::assert(dump.contains("home r"));
     testing::assert(dump.contains("compare_branch"));
-    testing::assert(dump.contains("Fixed(FixedReg::AX)"));
+    testing::assert(dump.contains("Fixed(p0)"));
     let request = testing::expect_ok(
         cli::parse(
             Vec::from_array(

@@ -6,19 +6,8 @@ use ecosystem::goir as ir;
 
 fn place(location: regalloc::Location, base: isize) -> string {
     match location {
-        Register(index) => if index < 7 {
-            f"R{index + 3}"
-        } else {
-            f"F{index - 4}"
-        },
-        Fixed(reg) => match reg {
-            AX => "R0",
-            CX => "R1",
-            DX => "R2",
-            X0 => "F0",
-            X1 => "F1",
-            X2 => "F2",
-        },
+        Register(index) => mach::Architecture::Arm64.register_name(mach::PReg::allocatable(index)),
+        Fixed(reg) => mach::Architecture::Arm64.register_name(reg),
         Stack(slot) => f"{base + slot * 8}(RSP)",
         Rematerialized { bits, .. } => f"${bits}",
     }
