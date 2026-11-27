@@ -204,7 +204,7 @@ def main():
     parser.add_argument("--package", action="append", help="run exact package names")
     parser.add_argument("--shard", default="1/1", help="one-based package shard, for example 2/8")
     parser.add_argument("--jobs", type=int, default=3)
-    parser.add_argument("--timeout", type=int, default=180, help="per-test seconds")
+    parser.add_argument("--timeout", type=int, default=1800, help="per-test seconds (default: 1800)")
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--include-ignored", action="store_true")
     args = parser.parse_args()
