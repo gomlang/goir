@@ -69,7 +69,7 @@ fn instruction(
             } else {
                 "AX"
             };
-            memory_load(lines, ty, width, ext, offset, dst);
+            memory_load(lines, ty, width, ext, f"{offset}(AX)", dst);
             save(lines, value.results[0], dst, base);
             return Ok(())
         },
@@ -82,7 +82,7 @@ fn instruction(
         Store { ptr, value: input, offset, width, .. } => {
             load(lines, ptr, "AX", base);
             load(lines, input, "CX", base);
-            memory_store(lines, width, offset, "CX");
+            memory_store(lines, width, f"{offset}(AX)", "CX");
             return Ok(())
         },
         MemoryCopy(a, b, n) | MemoryFill(a, b, n) => {

@@ -183,18 +183,20 @@ fn checker_same_instruction(left: mach::Instruction, right: mach::Instruction) -
             && x == y
             && p == q,
         (GlobalAddress { dst: a, id: x }, GlobalAddress { dst: b, id: y }) => a == b && x == y,
+        (EffectiveAddress { dst: a, address: b }, EffectiveAddress { dst: c, address: d }) => a == c
+            && b == d,
         (
-            Load { dst: a, ptr: p, offset: o, width: w, ext: e },
-            Load { dst: b, ptr: q, offset: n, width: z, ext: f },
-        ) => a == b && p == q && o == n && w == z && e == f,
+            Load { dst: a, address: p, width: w, ext: e },
+            Load { dst: b, address: q, width: z, ext: f },
+        ) => a == b && p == q && w == z && e == f,
+        (Store { value: a, address: p, width: w }, Store { value: b, address: q, width: z }) => a
+            == b
+            && p == q
+            && w == z,
         (
             StoreGcRef { base_obj: a, offset: x, new_ref: p },
             StoreGcRef { base_obj: b, offset: y, new_ref: q },
         ) => a == b && x == y && p == q,
-        (
-            Store { value: a, ptr: p, offset: o, width: w },
-            Store { value: b, ptr: q, offset: n, width: z },
-        ) => a == b && p == q && o == n && w == z,
         (
             Bulk { fill: f, dest: a, src: b, length: c, small: s },
             Bulk { fill: g, dest: d, src: e, length: h, small: t },
@@ -251,7 +253,10 @@ fn checker_same_instruction(left: mach::Instruction, right: mach::Instruction) -
             && x == y
             && p == r
             && q == s,
-        (DivRem{quotient:a,remainder:b,left:c,right:d,signed:e},DivRem{quotient:f,remainder:g,left:h,right:i,signed:j})=>a==f && b==g && c==h && d==i && e==j,
+        (
+            DivRem { quotient: a, remainder: b, left: c, right: d, signed: e },
+            DivRem { quotient: f, remainder: g, left: h, right: i, signed: j },
+        ) => a == f && b == g && c == h && d == i && e == j,
         (Divide { dst: a, op: x, left: p, right: q }, Divide { dst: b, op: y, left: r, right: s }) | (
             CheckedShift { dst: a, op: x, left: p, right: q },
             CheckedShift { dst: b, op: y, left: r, right: s },

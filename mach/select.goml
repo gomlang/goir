@@ -100,6 +100,9 @@ fn match_private_stack_load(previous: Instruction, instruction: Instruction, use
                         return Option::Some(Instruction::BinaryStack { dst, op, left: right, slot })
                     }
                 },
+                Compare{dst,cc,left,right:CompareInput::Value(r)}=> {
+                    if r==loaded{return Some(Instruction::Compare{dst,cc,left,right:CompareInput::Local(slot)})}
+                },
                 FloatBinary { dst, op, left, right } => {
                     if right == loaded {
                         return Option::Some(Instruction::FloatBinaryStack { dst, op, left, slot })
@@ -132,13 +135,24 @@ fn fold_private_stack_loads(block: Block, uses: Vec[isize]) -> Block {
         }
         locations.push(block.locations[pos]);
     }
+    let mut term=block.terminator;
+    if let Terminator::CompareBranch {left,right:CompareInput::Value(r),cc,yes,no}=term {
+        if !output.is_empty() && uses[r.slot]==1 {
+            if let Instruction::StackLoad {dst,slot}=output[output.len()-1] {
+                if dst==r {
+                    let _=output.pop();let _=locations.pop();
+                    term=Terminator::CompareBranch{left,right:CompareInput::Local(slot),cc,yes,no};
+                }
+            }
+        }
+    }
     Block {
         locations,
         terminator_location: block.terminator_location,
         index: block.index,
         parameters: block.parameters,
         instructions: output,
-        terminator: block.terminator,
+        terminator: term,
     }
 }
 

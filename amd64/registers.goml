@@ -60,24 +60,28 @@ fn allocated_instruction(
     emit_edits(lines, instruction.before, base)?;
     let operands = instruction.operands;
     match instruction.instruction {
-        Load { dst, offset, width, ext, .. } => memory_load(
+        EffectiveAddress { address, .. } => lines.push(
+            "    LEAQ " + indexed_operand(address) + ", "
+                + place_at(operands[operands.len() - 1].location, base),
+        ),
+        Load { dst, address, width, ext } => memory_load(
             lines,
             function.register_type(dst)?,
             width,
             ext,
-            offset,
-            place_at(operands[1].location, base),
+            indexed_operand(address),
+            place_at(operands[operands.len() - 1].location, base),
         ),
         StoreGcRef { offset, .. } => {
             move_operand(lines, place_at(operands[0].location, base), "AX");
             move_operand(lines, place_at(operands[1].location, base), "CX");
             gc_write(lines, offset, function.source().name(), serial);
         },
-        Store { offset, width, .. } => memory_store(
+        Store { address, width, .. } => memory_store(
             lines,
             width,
-            offset,
-            place_at(operands[1].location, base),
+            indexed_operand(address),
+            place_at(operands[operands.len() - 1].location, base),
         ),
         StackAddress { slot, offset, .. } => {
             let address = locals + function.source().stack_descriptor(slot)?.offset
@@ -108,14 +112,23 @@ fn allocated_instruction(
             place_at(operands[1].location, base),
             place_at(operands[2].location, base),
         ),
-        DivRem {quotient,signed,..}=>{
-            let ty=function.register_type(quotient)?;
-            move_operand(lines,place_at(operands[0].location,base),"AX");
-            move_operand(lines,place_at(operands[1].location,base),"CX");
-            emit_division(lines,if signed {ir::BinaryOp::DivS}else{ir::BinaryOp::DivU},ty,serial);
-            normalize_small(lines,ty,"DX");
-            move_operand(lines,"AX",place_at(operands[2].location,base));
-            move_operand(lines,"DX",place_at(operands[3].location,base));
+        DivRem { quotient, signed, .. } => {
+            let ty = function.register_type(quotient)?;
+            move_operand(lines, place_at(operands[0].location, base), "AX");
+            move_operand(lines, place_at(operands[1].location, base), "CX");
+            emit_division(
+                lines,
+                if signed {
+                    ir::BinaryOp::DivS
+                } else {
+                    ir::BinaryOp::DivU
+                },
+                ty,
+                serial,
+            );
+            normalize_small(lines, ty, "DX");
+            move_operand(lines, "AX", place_at(operands[2].location, base));
+            move_operand(lines, "DX", place_at(operands[3].location, base));
         },
         Divide { op, dst, .. } => emit_division(lines, op, function.register_type(dst)?, serial),
         CheckedShift { op, dst, .. } => emit_checked_shift(
@@ -165,12 +178,12 @@ fn allocated_instruction(
                     + place_at(operands[1].location, base),
             );
         },
-        Compare { cc, left, .. } => {
+        Compare { cc, left, right, .. } => {
             lines.push(
                 "    " + compare_width(function.register_type(left)?) + " "
                     + place_at(operands[0].location, base)
                     + ", "
-                    + place_at(operands[1].location, base),
+                    + compare_rhs(right, function.source(), locals, operands, base)?,
             );
             lines.push("    " + comparison_opcode(cc) + " AL");
             lines.push("    MOVBQZX AL, AX");
@@ -594,13 +607,12 @@ fn emit_allocated_lines(allocation: regalloc::Allocation, header: bool, lines: V
                 lines.push(f"edge_yes{index}:");
                 emit_allocated_edge(lines, block.edges[0], base, index + 1)?;
             },
-            CompareBranch { cc, left, .. } => {
+            CompareBranch { cc, left, right, .. } => {
                 let a = block.terminator_operands[0].location;
-                let b = block.terminator_operands[1].location;
+                let b = compare_rhs(right, function, locals, block.terminator_operands, base)?;
                 move_operand(lines, place_at(a, base), "AX");
                 lines.push(
-                    "    " + compare_width(allocation.function().register_type(left)?) + " AX, "
-                        + place_at(b, base),
+                    "    " + compare_width(allocation.function().register_type(left)?) + " AX, " + b,
                 );
                 lines.push("    " + branch_opcode(cc) + f" edge_yes{index}");
                 emit_allocated_edge(lines, block.edges[1], base, -1)?;
@@ -773,5 +785,21 @@ fn emit_target_module(
             target,
             mach::CallContracts::for_module(module)?,
         )?,
+    )
+}
+
+fn compare_rhs(
+    input: mach::CompareInput,
+    f: ir::Function,
+    locals: isize,
+    operands: Vec[regalloc::Binding],
+    base: isize,
+) -> Result[string, ir::Error] {
+    Ok(
+        match input {
+            Immediate(k) => f"${k}",
+            Local(slot) => f"{locals+f.stack_descriptor(slot)?.offset}(SP)",
+            Value(_) => place_at(operands[1].location, base),
+        },
     )
 }

@@ -67,7 +67,17 @@ pub enum Clobber {
 }
 
 pub enum Instruction {
-    DivRem {quotient:Reg,remainder:Reg,left:Reg,right:Reg,signed:bool},
+    EffectiveAddress {
+        dst: Reg,
+        address: Address,
+    },
+    DivRem {
+        quotient: Reg,
+        remainder: Reg,
+        left: Reg,
+        right: Reg,
+        signed: bool,
+    },
     Bulk {
         fill: bool,
         dest: Reg,
@@ -77,8 +87,7 @@ pub enum Instruction {
     },
     Load {
         dst: Reg,
-        ptr: Reg,
-        offset: i32,
+        address: Address,
         width: isize,
         ext: ir::MemExtend,
     },
@@ -88,9 +97,8 @@ pub enum Instruction {
         new_ref: Reg,
     },
     Store {
-        ptr: Reg,
+        address: Address,
         value: Reg,
-        offset: i32,
         width: isize,
     },
     StackAddress {
@@ -155,7 +163,7 @@ pub enum Instruction {
         dst: Reg,
         cc: ir::IntCC,
         left: Reg,
-        right: Reg,
+        right: CompareInput,
     },
     Select {
         dst: Reg,
@@ -271,8 +279,8 @@ impl Instruction {
                 dst,
                 ..,
             } | Convert { dst, .. } | StackLoad { dst, .. } => Vec::from_array([dst]),
-            DivRem{quotient,remainder,..}=> Vec::from_array([quotient,remainder]),
-            Load { dst, .. } => Vec::from_array([dst]),
+            DivRem { quotient, remainder, .. } => Vec::from_array([quotient, remainder]),
+            EffectiveAddress { dst, .. } | Load { dst, .. } => Vec::from_array([dst]),
             StoreGcRef { .. } | Bulk { .. } | Store { .. } | StackStore { .. } => Vec::new(),
             CallIndirect { results, .. } | Call { results, .. } => copy_vec(results),
         }
@@ -281,9 +289,13 @@ impl Instruction {
     pub fn operands(self: Instruction) -> Vec[Operand] {
         let uses = self.uses();
         let constraints = match self {
-            DivRem {..} => Vec::from_array([Constraint::Any,Constraint::Any]),
-            Load { .. } => Vec::from_array([Constraint::Fixed(PReg::new(0))]),
-            Store { .. } => Vec::from_array([Constraint::Fixed(PReg::new(0)), Constraint::Any]),
+            DivRem { .. } => Vec::from_array([Constraint::Any, Constraint::Any]),
+            EffectiveAddress { address, .. } | Load { address, .. } => address_constraints(address),
+            Store { address, .. } => {
+                let c = address_constraints(address);
+                c.push(Constraint::Any);
+                c
+            },
             FunctionAddr { .. } | StackAddress { .. } | GlobalAddress { .. } | Immediate { .. } | FloatImmediate {
                 ..,
             } | StackLoad { .. } => Vec::new(),
@@ -305,9 +317,12 @@ impl Instruction {
                 ],
             ),
             BinaryImmediate { .. } | Lea { .. } => Vec::from_array([Constraint::Register]),
-            Compare { .. } | FloatBinary { .. } => Vec::from_array(
-                [Constraint::Register, Constraint::Any],
-            ),
+            Compare { right, .. } => match right {
+                Value(_) => Vec::from_array([Constraint::Register, Constraint::Any]),
+                Local(_) => Vec::from_array([Constraint::Register]),
+                Immediate(_) => Vec::from_array([Constraint::Any]),
+            },
+            FloatBinary { .. } => Vec::from_array([Constraint::Register, Constraint::Any]),
             Select { .. } => Vec::from_array(
                 [Constraint::Any, Constraint::Register, Constraint::Any],
             ),
@@ -370,7 +385,7 @@ impl Instruction {
             FloatBlend { .. } => Constraint::Fixed(PReg::new(34)),
             RoundFloat { .. } => Constraint::Reuse(0),
             FloatUnary { .. } | FloatSelect { .. } => Constraint::Fixed(PReg::new(32)),
-            DivRem {..} | CallIndirect { .. } | Call { .. } => Constraint::Any,
+            DivRem { .. } | CallIndirect { .. } | Call { .. } => Constraint::Any,
             _ => Constraint::Register,
         };
         for reg in self.definitions() {
@@ -383,6 +398,7 @@ impl Instruction {
 
     pub fn clobbers(self: Instruction) -> Vec[Clobber] {
         match self {
+            EffectiveAddress { .. } => Vec::new(),
             Store { .. } | Load { .. } => Vec::from_array(
                 [Clobber::Fixed(PReg::new(1)), Clobber::Flags],
             ),
@@ -439,7 +455,14 @@ impl Instruction {
                 Fmin | Fmax => Vec::from_array([Clobber::Flags, Clobber::Fixed(PReg::new(0))]),
                 _ => Vec::new(),
             },
-            DivRem {..} =>Vec::from_array([Clobber::Flags,Clobber::Fixed(PReg::new(0)),Clobber::Fixed(PReg::new(1)),Clobber::Fixed(PReg::new(2))]),
+            DivRem { .. } => Vec::from_array(
+                [
+                    Clobber::Flags,
+                    Clobber::Fixed(PReg::new(0)),
+                    Clobber::Fixed(PReg::new(1)),
+                    Clobber::Fixed(PReg::new(2)),
+                ],
+            ),
             Divide { .. } => Vec::from_array(
                 [Clobber::Flags, Clobber::Fixed(PReg::new(0)), Clobber::Fixed(PReg::new(2))],
             ),
@@ -470,11 +493,16 @@ impl Instruction {
 
     pub fn uses(self: Instruction) -> Vec[Reg] {
         match self {
-            DivRem {left,right,..} =>Vec::from_array([left,right]),
+            Compare { left, right, .. } => right.uses(left),
+            DivRem { left, right, .. } => Vec::from_array([left, right]),
             Bulk { dest, src, length, .. } => Vec::from_array([dest, src, length]),
-            Load { ptr, .. } => Vec::from_array([ptr]),
             StoreGcRef { base_obj, new_ref, .. } => Vec::from_array([base_obj, new_ref]),
-            Store { ptr, value, .. } => Vec::from_array([ptr, value]),
+            EffectiveAddress { address, .. } | Load { address, .. } => address.uses(),
+            Store { address, value, .. } => {
+                let regs = address.uses();
+                regs.push(value);
+                regs
+            },
             FunctionAddr { .. } | StackAddress { .. } | GlobalAddress { .. } | Immediate { .. } | FloatImmediate {
                 ..,
             } | StackLoad { .. } => Vec::new(),
@@ -482,13 +510,11 @@ impl Instruction {
                 left,
                 right,
                 ..,
-            } | Divide { left, right, .. } | CheckedShift { left, right, .. } | Compare {
+            } | Divide { left, right, .. } | CheckedShift { left, right, .. } | FloatBinary {
                 left,
                 right,
                 ..,
-            } | FloatBinary { left, right, .. } | FloatCompare { left, right, .. } => Vec::from_array(
-                [left, right],
-            ),
+            } | FloatCompare { left, right, .. } => Vec::from_array([left, right]),
             BinaryImmediate { left, .. } | BinaryStack { left, .. } | FloatBinaryStack { left, .. } => Vec::from_array(
                 [left],
             ),
@@ -542,7 +568,7 @@ pub enum Terminator {
     CompareBranch {
         cc: ir::IntCC,
         left: Reg,
-        right: Reg,
+        right: CompareInput,
         yes: Edge,
         no: Edge,
     },
@@ -580,9 +606,8 @@ impl Terminator {
             Branch { condition, .. } | BrTable { index: condition, .. } => Vec::from_array(
                 [condition],
             ),
-            FloatCompareBranch { left, right, .. } | CompareBranch { left, right, .. } => Vec::from_array(
-                [left, right],
-            ),
+            CompareBranch { left, right, .. } => right.uses(left),
+            FloatCompareBranch { left, right, .. } => Vec::from_array([left, right]),
             _ => Vec::new(),
         };
         for edge in self.successors() {

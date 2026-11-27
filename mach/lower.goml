@@ -186,9 +186,8 @@ fn lower_for_arch(checked: ir::VerifiedFunction, arch: Architecture, features: X
                 Store { ptr, value, offset, width, .. } => {
                     instructions.push(
                         Instruction::Store {
-                            ptr: reg(identity, ptr, source)?,
+                            address: address_mode(identity, source, definitions, ptr, offset)?,
                             value: reg(identity, value, source)?,
-                            offset,
                             width,
                         },
                     );
@@ -247,7 +246,7 @@ fn lower_for_arch(checked: ir::VerifiedFunction, arch: Architecture, features: X
                         dst,
                         cc,
                         left: reg(identity, left, source)?,
-                        right: reg(identity, right, source)?,
+                        right: compare_input(arch, identity, source, definitions, right)?,
                     },
                     Select(condition, yes, no) => if types[dst.slot].is_float() {
                         Instruction::FloatSelect {
@@ -294,16 +293,19 @@ fn lower_for_arch(checked: ir::VerifiedFunction, arch: Architecture, features: X
                     FunctionAddr(target) => Instruction::FunctionAddr { dst, target },
                     StackAddr(slot, offset) => Instruction::StackAddress { dst, slot, offset },
                     GlobalAddr(id) => Instruction::GlobalAddress { dst, id },
-                    PtrAdd(a, b) => Instruction::Binary {
+                    PtrAdd(_, _) => Instruction::EffectiveAddress {
                         dst,
-                        op: ir::BinaryOp::Add,
-                        left: reg(identity, a, source)?,
-                        right: reg(identity, b, source)?,
+                        address: address_mode(
+                            identity,
+                            source,
+                            definitions,
+                            instruction.results[0],
+                            0,
+                        )?,
                     },
                     Load { ptr, offset, width, ext, .. } => Instruction::Load {
                         dst,
-                        ptr: reg(identity, ptr, source)?,
-                        offset,
+                        address: address_mode(identity, source, definitions, ptr, offset)?,
                         width,
                         ext,
                     },
@@ -338,7 +340,7 @@ fn lower_for_arch(checked: ir::VerifiedFunction, arch: Architecture, features: X
                     Some((_, cc, left, right)) => Terminator::CompareBranch {
                         cc,
                         left: reg(identity, left, source)?,
-                        right: reg(identity, right, source)?,
+                        right: compare_input(arch, identity, source, definitions, right)?,
                         yes,
                         no,
                     },
@@ -458,8 +460,12 @@ fn map_instruction(instruction: Instruction, mapping: Vec[isize]) -> Instruction
             left: map_reg(left, mapping),
             right: map_reg(right, mapping),
         },
-        DivRem {quotient,remainder,left,right,signed}=>Instruction::DivRem{
-            quotient:map_reg(quotient,mapping),remainder:map_reg(remainder,mapping),left:map_reg(left,mapping),right:map_reg(right,mapping),signed
+        DivRem { quotient, remainder, left, right, signed } => Instruction::DivRem {
+            quotient: map_reg(quotient, mapping),
+            remainder: map_reg(remainder, mapping),
+            left: map_reg(left, mapping),
+            right: map_reg(right, mapping),
+            signed,
         },
         Divide { dst, op, left, right } => Instruction::Divide {
             dst: map_reg(dst, mapping),
@@ -500,7 +506,7 @@ fn map_instruction(instruction: Instruction, mapping: Vec[isize]) -> Instruction
             dst: map_reg(dst, mapping),
             cc,
             left: map_reg(left, mapping),
-            right: map_reg(right, mapping),
+            right: right.remap(mapping),
         },
         Select { dst, condition, yes, no } => Instruction::Select {
             dst: map_reg(dst, mapping),
@@ -567,10 +573,13 @@ fn map_instruction(instruction: Instruction, mapping: Vec[isize]) -> Instruction
             dst: map_reg(dst, mapping),
             target,
         },
-        Load { dst, ptr, offset, width, ext } => Instruction::Load {
+        EffectiveAddress { dst, address } => Instruction::EffectiveAddress {
             dst: map_reg(dst, mapping),
-            ptr: map_reg(ptr, mapping),
-            offset,
+            address: map_address(address, mapping),
+        },
+        Load { dst, address, width, ext } => Instruction::Load {
+            dst: map_reg(dst, mapping),
+            address: map_address(address, mapping),
             width,
             ext,
         },
@@ -579,10 +588,9 @@ fn map_instruction(instruction: Instruction, mapping: Vec[isize]) -> Instruction
             offset,
             new_ref: map_reg(new_ref, mapping),
         },
-        Store { ptr, value, offset, width } => Instruction::Store {
-            ptr: map_reg(ptr, mapping),
+        Store { address, value, width } => Instruction::Store {
+            address: map_address(address, mapping),
             value: map_reg(value, mapping),
-            offset,
             width,
         },
         Bulk { fill, dest, src, length, small } => Instruction::Bulk {
@@ -612,19 +620,54 @@ fn map_instruction(instruction: Instruction, mapping: Vec[isize]) -> Instruction
 }
 
 fn compact(function: Function) -> Result[Function, ir::Error] {
-    let used = Vec::new();
+    let counts = Vec::new();
+    let discardable: Vec[Option[Instruction]] = Vec::new();
     for _ in function.types {
-        used.push(false);
+        counts.push(0);
+        discardable.push(None);
     }
     for block in function.body {
-        for instruction in block.instructions {
-            for reg in instruction.uses() {
-                used[reg.slot] = true;
+        for inst in block.instructions {
+            for r in inst.uses() {
+                counts[r.slot] = counts[r.slot] + 1;
+            }
+            match inst {
+                Immediate { dst, .. } | FloatImmediate { dst, .. } | EffectiveAddress { dst, .. } | Lea {
+                    dst,
+                    ..,
+                } | Unary { dst, op: ir::UnaryOp::ScalePow2(_), .. } => {
+                    discardable[dst.slot] = Some(inst);
+                },
+                Binary { dst, op, .. } | BinaryImmediate { dst, op, .. } => match op {
+                    Add | Mul | Shl => {
+                        discardable[dst.slot] = Some(inst);
+                    },
+                    _ => (),
+                },
+                _ => (),
             }
         }
-        for reg in block.terminator.uses() {
-            used[reg.slot] = true;
+        for r in block.terminator.uses() {
+            counts[r.slot] = counts[r.slot] + 1;
         }
+    }
+    let unused = Vec::new();
+    for i in 0..counts.len() {
+        if counts[i] == 0 && discardable[i].is_some() {
+            unused.push(i);
+        }
+    }
+    let mut i = 0;
+    while i < unused.len() {
+        if let Some(inst) = discardable[unused[i]] {
+            for r in inst.uses() {
+                counts[r.slot] = counts[r.slot] - 1;
+                if counts[r.slot] == 0 && discardable[r.slot].is_some() {
+                    unused.push(r.slot);
+                }
+            }
+        }
+        i += 1;
     }
     let kept = Vec::new();
     for _ in function.types {
@@ -639,10 +682,9 @@ fn compact(function: Function) -> Result[Function, ir::Error] {
         let locations = Vec::new();
         for pos in 0..block.instructions.len() {
             let instruction = block.instructions[pos];
-            let remove = match instruction {
-                Immediate { dst, .. } | FloatImmediate { dst, .. } => !used[dst.slot],
-                _ => false,
-            };
+            let defs = instruction.definitions();
+            let remove = defs.len() == 1 && counts[defs[0].slot] == 0
+                && discardable[defs[0].slot].is_some();
             if !remove {
                 locations.push(block.locations[pos]);
                 for reg in instruction.definitions() {
@@ -702,7 +744,7 @@ fn compact(function: Function) -> Result[Function, ir::Error] {
             CompareBranch { cc, left, right, yes, no } => Terminator::CompareBranch {
                 cc,
                 left: map_reg(left, mapping),
-                right: map_reg(right, mapping),
+                right: right.remap(mapping),
                 yes: map_edge(yes, mapping),
                 no: map_edge(no, mapping),
             },

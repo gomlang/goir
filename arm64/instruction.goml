@@ -156,8 +156,17 @@ fn emit_instruction(
         ),
         GlobalAddress { id, .. } => lines.push("    MOVD $·" + id.name() + "(SB), " + dst),
         FunctionAddr { target, .. } => lines.push("    MOVD $·" + target.name() + "(SB), " + dst),
-        Load { dst: reg, offset, width, ext, .. } => {
-            let ptr = value_reg(lines, list, 0, frame);
+        EffectiveAddress { address, .. } => {
+            let ptr = indexed_base(lines, list, frame, address);
+            if address.displacement == 0 {
+                move_bits(lines, ptr, dst);
+            } else {
+                lines.push(f"    ADD ${address.displacement}, {ptr}, {dst}");
+            }
+        },
+        Load { dst: reg, address, width, ext } => {
+            let ptr = indexed_base(lines, list, frame, address);
+            let offset = address.displacement;
             let ty = function.register_type(reg)?;
             let signed = ext == ir::MemExtend::Signed
                 || (ext == ir::MemExtend::Exact && ty.integer_width() != 0);
@@ -185,9 +194,10 @@ fn emit_instruction(
             lines.push(f"gc_done{label}:");
             lines.push("    PCDATA $PCDATA_UnsafePoint, $-1");
         },
-        Store { offset, width, .. } => {
-            let ptr = value_reg(lines, list, 0, frame);
-            let value = value_reg(lines, list, 1, frame);
+        Store { address, width, .. } => {
+            let ptr = indexed_base(lines, list, frame, address);
+            let offset = address.displacement;
+            let value = value_reg(lines, list, list.len() - 1, frame);
             move_bits(lines, value, "R13");
             lines.push("    " + memory_opcode(width, false) + f" R13, {offset}({ptr})");
         },
@@ -262,4 +272,14 @@ fn float_condition(cc: ir::FloatCC) -> string {
         Less => "MI",
         LessEqual => "LS",
     }
+}
+
+fn indexed_base(lines: Vec[string], list: Vec[regalloc::Binding], frame: Frame, addr: mach::Address) -> string {
+    let ptr = value_reg(lines, list, 0, frame);
+    if addr.index.is_some() {
+        let idx = value_reg(lines, list, 1, frame);
+        lines.push(f"    ADD {idx}<<{addr.shift}, {ptr}, R14");
+        return "R14"
+    }
+    ptr
 }

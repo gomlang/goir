@@ -8,9 +8,10 @@ fn machine_text(instruction: mach::Instruction) -> string {
     match instruction {
         StackAddress { dst, slot, offset } => f"{dst.debug()} = stack_addr slot{slot.index()}, {offset}",
         GlobalAddress { dst, id } => f"{dst.debug()} = global_addr {id.name()}",
-        Load { dst, ptr, offset, width, ext } => f"{dst.debug()} = load {width} {ext.text()} {ptr.debug()}, {offset}",
         StoreGcRef { base_obj, offset, new_ref } => f"store_gc_ref {new_ref.debug()}, {base_obj.debug()}, {offset}",
-        Store { ptr, value, offset, width } => f"store {width} {value.debug()}, {ptr.debug()}, {offset}",
+        EffectiveAddress { dst, address } => f"{dst.debug()} = address {address.text()}",
+        Load { dst, address, width, ext } => f"{dst.debug()} = load {width} {ext.text()} {address.text()}",
+        Store { address, value, width } => f"store {width} {value.debug()}, {address.text()}",
         Bulk { fill, dest, src, length, .. } => (if fill {
             "memory_fill "
         } else {
@@ -20,13 +21,13 @@ fn machine_text(instruction: mach::Instruction) -> string {
         Immediate { dst, value } => f"{dst.debug()} = immediate {value}",
         FloatImmediate { dst, bits } => f"{dst.debug()} = float_bits {bits.to_u64()}",
         Binary { dst, op, left, right } => f"{dst.debug()} = {op.name()} {left.debug()}, {right.debug()}",
-        DivRem {quotient,remainder,left,right,signed}=>f"{quotient.debug()}, {remainder.debug()} = divrem signed={signed} {left.debug()}, {right.debug()}",
+        DivRem { quotient, remainder, left, right, signed } => f"{quotient.debug()}, {remainder.debug()} = divrem signed={signed} {left.debug()}, {right.debug()}",
         Divide { dst, op, left, right } | CheckedShift { dst, op, left, right } => f"{dst.debug()} = {op.name()} {left.debug()}, {right.debug()}",
         BinaryStack { dst, op, left, slot } => f"{dst.debug()} = {op.name()}_stack {left.debug()}, slot{slot.index()}",
         FloatBinaryStack { dst, op, left, slot } => f"{dst.debug()} = {op.name()}_stack {left.debug()}, slot{slot.index()}",
         BinaryImmediate { dst, op, left, value } => f"{dst.debug()} = {op.name()}_immediate {left.debug()}, {value}",
         Lea { dst, value, scale } => f"{dst.debug()} = lea {value.debug()} * {scale}",
-        Compare { dst, cc, left, right } => f"{dst.debug()} = icmp {cc.name()} {left.debug()}, {right.debug()}",
+        Compare { dst, cc, left, right } => f"{dst.debug()} = icmp {cc.name()} {left.debug()}, {right.text()}",
         Select { dst, condition, yes, no } => f"{dst.debug()} = select {condition.debug()}, {yes.debug()}, {no.debug()}",
         FloatBinary { dst, op, left, right } => f"{dst.debug()} = {op.name()} {left.debug()}, {right.debug()}",
         FloatCompare { dst, cc, left, right } => f"{dst.debug()} = fcmp {cc.name()} {left.debug()}, {right.debug()}",
@@ -63,7 +64,7 @@ fn terminator_text(term: mach::Terminator) -> string {
             f"br_table {index.debug()}, " + names.join(", ")
         },
         Branch { condition, yes, no } => f"branch {condition.debug()}, block{yes.target}, block{no.target}",
-        CompareBranch { cc, left, right, yes, no } => f"compare_branch {cc.name()} {left.debug()}, {right.debug()}, block{yes.target}, block{no.target}",
+        CompareBranch { cc, left, right, yes, no } => f"compare_branch {cc.name()} {left.debug()}, {right.text()}, block{yes.target}, block{no.target}",
         FloatCompareBranch { cc, left, right, yes, no } => f"fcmp_branch {cc.name()} {left.debug()}, {right.debug()}, block{yes.target}, block{no.target}",
         Trap(code) => "trap " + code.name(),
         Return(values) => {

@@ -1,6 +1,7 @@
 package tests;
 
 use ecosystem::goir as ir;
+use ecosystem::goir::amd64;
 use std::testing;
 
 fn fused_cases() -> Vec[TypedCases] {
@@ -86,4 +87,65 @@ fn fused_cases() -> Vec[TypedCases] {
         }
     }
     cases
+}
+
+fn indexed_memory_case() -> TypedCases {
+    let b = testing::expect_ok(
+        ir::Builder::new(
+            "IndexedMemory",
+            Vec::from_array([ir::Type::I64, ir::Type::I64]),
+            Vec::from_array([ir::Type::I64, ir::Type::Bool, ir::Type::Bool]),
+        ),
+        "builder",
+    );
+    let args = testing::expect_ok(b.parameters(b.entry()), "args");
+    let data = testing::expect_ok(b.addressable_slot(48, 8), "array");
+    let saved = testing::expect_ok(b.stack_slot(ir::Type::I64), "local");
+    testing::assert_ok(b.stack_store(saved, args[1]));
+    let base = testing::expect_ok(b.stack_addr(data, 0), "base");
+    let mask = testing::expect_ok(b.iconst(3), "mask");
+    let index = testing::expect_ok(b.binary(ir::BinaryOp::And, args[0], mask), "index");
+    let eight = testing::expect_ok(b.iconst(8), "stride");
+    let scaled = testing::expect_ok(b.binary(ir::BinaryOp::Mul, index, eight), "scale index");
+    let ptr = testing::expect_ok(b.ptr_add(base, scaled), "address");
+    testing::assert_ok(b.store(args[1], ptr, 5, 4, ir::MemFlags::standard()));
+    let left = testing::expect_ok(
+        b.load(ir::Type::I64, ptr, 5, 4, ir::MemExtend::Signed, ir::MemFlags::standard()),
+        "load",
+    );
+    let local = testing::expect_ok(b.stack_load(saved), "local");
+    let cmp = testing::expect_ok(b.icmp(ir::IntCC::Equal, left, local), "compare local");
+    let k = testing::expect_ok(b.iconst(13), "immediate");
+    let small = testing::expect_ok(b.icmp(ir::IntCC::SignedLess, left, k), "compare immediate");
+    testing::assert_ok(b.ret(Vec::from_array([left, cmp, small])));
+    let cases = Vec::new();
+    for i in 0..4 {
+        for value in Vec::from_array([-9223372036854775808, -123, 13, 99, 9223372036854775807]) {
+            cases.push(Vec::from_array([ir::Datum::I64(i.to_i64()), ir::Datum::I64(value)]));
+        }
+    }
+    TypedCases { function: testing::expect_ok(b.finish(), "finish"), cases }
+}
+
+#[test]
+fn amd64_selection_emits_scaled_address_and_fused_comparisons() -> () {
+    let pkg = testing::expect_ok(amd64::emit(indexed_memory_case().function), "select address");
+    testing::assert(pkg.assembly.contains("5(AX)(DX*8)"));
+    testing::assert(pkg.assembly.contains(", $13"));
+    testing::assert(!pkg.assembly.contains("IMULQ"));
+    for item in fused_cases() {
+        let out = testing::expect_ok(amd64::emit(item.function), "fused arithmetic");
+        if item.function.name().starts_with("CombinedDivide") {
+            let mut instructions = 0;
+            for line in out.assembly.split("\n") {
+                if line.trim().starts_with("DIV") || line.trim().starts_with("IDIV") {
+                    instructions += 1;
+                }
+            }
+            testing::assert_eq(instructions, 2);
+        } else {
+            testing::assert(out.assembly.contains("UCOMIS"));
+            testing::assert(!out.assembly.contains("SET"));
+        }
+    }
 }

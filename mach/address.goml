@@ -1,0 +1,130 @@
+package mach;
+
+use ecosystem::goir as ir;
+
+#[derive(PartialEq,Eq)]
+pub struct Address {
+    pub base: Reg,
+    pub index: Option[Reg],
+    pub shift: isize,
+    pub displacement: i32,
+}
+
+impl Address {
+    pub fn uses(self: Address) -> Vec[Reg] {
+        let regs = Vec::from_array([self.base]);
+        if let Some(r) = self.index {
+            regs.push(r);
+        }
+        regs
+    }
+
+    pub fn text(self: Address) -> string {
+        if let Some(r) = self.index {
+            return f"{self.base.debug()} + {r.debug()} * {1<<self.shift}, {self.displacement}"
+        }
+        f"{self.base.debug()}, {self.displacement}"
+    }
+}
+
+fn index_scale(defs: Vec[Option[ir::Operation]], v: ir::Value) -> (ir::Value, isize) {
+    match defs[v.index()] {
+        Some(ir::Operation::Unary(ir::UnaryOp::ScalePow2(k), i)) => if k <= 3 {
+            return (i, k)
+        },
+        Some(ir::Operation::Binary(ir::BinaryOp::Shl, i, k)) => {
+            if let Some(n) = integer_constant(defs[k.index()]) {
+                if n >= 0 && n <= 3 {
+                    return (i, n.to_isize())
+                }
+            }
+        },
+        Some(ir::Operation::Binary(ir::BinaryOp::Mul, left, right)) => {
+            for (i, k) in Vec::from_array([(left, right), (right, left)]) {
+                if let Some(n) = integer_constant(defs[k.index()]) {
+                    match n {
+                        1 => return (i, 0),
+                        2 => return (i, 1),
+                        4 => return (i, 2),
+                        8 => return (i, 3),
+                        _ => (),
+                    }
+                }
+            }
+        },
+        _ => (),
+    };
+    (v, 0)
+}
+
+fn displacement(old: i64, delta: i64) -> Option[i64] {
+    if delta < -2147483648 - old || delta > 2147483647 - old {
+        None
+    } else {
+        Some(old + delta)
+    }
+}
+
+fn address_mode(
+    owner: Ref[()],
+    f: ir::Function,
+    defs: Vec[Option[ir::Operation]],
+    ptr: ir::Value,
+    offset: i32,
+) -> Result[Address, ir::Error] {
+    let mut base = ptr;
+    let mut index: Option[Reg] = None;
+    let mut shift = 0;
+    let mut disp = offset.to_i64();
+    // Bound compile time even for a long chain of pointer arithmetic.
+    for _ in 0..4 {
+        if let Some(ir::Operation::PtrAdd(prev, delta)) = defs[base.index()] {
+            if let Some(k) = integer_constant(defs[delta.index()]) {
+                if let Some(next) = displacement(disp, k) {
+                    disp = next;
+                    base = prev;
+                    continue;
+                }
+                break;
+            }
+            if index.is_some() {
+                break;
+            }
+            let mut v = delta;
+            if let Some(ir::Operation::Binary(ir::BinaryOp::Add, l, r)) = defs[v.index()] {
+                for (a, b) in Vec::from_array([(l, r), (r, l)]) {
+                    if let Some(k) = integer_constant(defs[b.index()]) {
+                        if let Some(next) = displacement(disp, k) {
+                            disp = next;
+                            v = a;
+                            break;
+                        }
+                    }
+                }
+            }
+            let (i, s) = index_scale(defs, v);
+            index = Some(reg(owner, i, f)?);
+            shift = s;
+            base = prev;
+        } else {
+            break;
+        }
+    }
+    Ok(Address { base: reg(owner, base, f)?, index, shift, displacement: disp.to_i32() })
+}
+
+fn map_address(addr: Address, mapping: Vec[isize]) -> Address {
+    Address {
+        base: map_reg(addr.base, mapping),
+        index: addr.index.map(|r| map_reg(r, mapping)),
+        ..addr,
+    }
+}
+
+fn address_constraints(addr: Address) -> Vec[Constraint] {
+    let c = Vec::from_array([Constraint::Fixed(PReg::new(0))]);
+    if addr.index.is_some() {
+        c.push(Constraint::Fixed(PReg::new(2)));
+    }
+    c
+}

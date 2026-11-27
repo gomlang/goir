@@ -1,17 +1,18 @@
 package amd64;
 
 use ecosystem::goir as ir;
+use module::mach;
 
 fn memory_load(
     lines: Vec[string],
     ty: ir::Type,
     width: isize,
     ext: ir::MemExtend,
-    offset: i32,
+    address: string,
     dst: string,
 ) -> () {
     if ty == ir::Type::Bool {
-        lines.push(f"    CMPB {offset}(AX), $0");
+        lines.push(f"    CMPB {address}, $0");
         lines.push("    SETNE CL");
         lines.push("    MOVBQZX CL, " + dst);
         return
@@ -43,10 +44,10 @@ fn memory_load(
     } else {
         "MOVQ"
     };
-    lines.push(f"    {opcode} {offset}(AX), {dst}");
+    lines.push(f"    {opcode} {address}, {dst}");
 }
 
-fn memory_store(lines: Vec[string], width: isize, offset: i32, src: string) -> () {
+fn memory_store(lines: Vec[string], width: isize, address: string, src: string) -> () {
     move_operand(lines, src, "CX");
     let opcode = match width {
         1 => "MOVB",
@@ -54,5 +55,12 @@ fn memory_store(lines: Vec[string], width: isize, offset: i32, src: string) -> (
         4 => "MOVL",
         _ => "MOVQ",
     };
-    lines.push(f"    {opcode} CX, {offset}(AX)");
+    lines.push(f"    {opcode} CX, {address}");
+}
+
+fn indexed_operand(addr: mach::Address) -> string {
+    if addr.index.is_some() {
+        return f"{addr.displacement}(AX)(DX*{1<<addr.shift})"
+    }
+    f"{addr.displacement}(AX)"
 }

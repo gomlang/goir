@@ -1,0 +1,52 @@
+package mach;
+
+use ecosystem::goir as ir;
+
+#[derive(PartialEq,Eq)]
+pub enum CompareInput {
+    Value(Reg),
+    Immediate(i64),
+    Local(ir::StackSlot),
+}
+
+impl CompareInput {
+    pub fn text(self: CompareInput) -> string {
+        match self {
+            Value(r) => r.debug(),
+            Immediate(n) => f"${n}",
+            Local(s) => f"slot{s.index()}",
+        }
+    }
+
+    fn uses(self: CompareInput, left: Reg) -> Vec[Reg] {
+        let regs = Vec::from_array([left]);
+        if let Value(r) = self {
+            regs.push(r);
+        }
+        regs
+    }
+
+    fn remap(self: CompareInput, mapping: Vec[isize]) -> CompareInput {
+        match self {
+            Value(r) => CompareInput::Value(map_reg(r, mapping)),
+            _ => self,
+        }
+    }
+}
+
+fn compare_input(
+    arch: Architecture,
+    owner: Ref[()],
+    f: ir::Function,
+    defs: Vec[Option[ir::Operation]],
+    r: ir::Value,
+) -> Result[CompareInput, ir::Error] {
+    if arch == Architecture::Amd64 {
+        if let Some(k) = integer_constant(defs[r.index()]) {
+            if k >= -2147483648 && k <= 2147483647 {
+                return Ok(CompareInput::Immediate(k))
+            }
+        }
+    }
+    Ok(CompareInput::Value(reg(owner, r, f)?))
+}
