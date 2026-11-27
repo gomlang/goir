@@ -1,25 +1,8 @@
 # goir
 
-`ecosystem::goir` is a GoML SSA library and an initial native code generator for
-the Go runtime. The amd64 backend targets Linux, macOS and Windows using Go 1.26 and
-the Go assembler's ABI0 convention. It emits assembly function bodies and Go
-declarations that the ordinary Go toolchain assembles and links.
+GoIR is a GoML library for constructing, optimizing, interpreting and compiling typed SSA. The Go assembly backends target amd64 and arm64 on Linux, macOS and Windows. Go 1.26 ABI0 packages build with the ordinary Go toolchain. A versioned ABIInternal integration supplies register calling conventions, closure environments, pointer stack maps and write barriers.
 
-The library implements typed SSA construction, block parameters, a verifier,
-a fuel-bounded interpreter with explicit call frames, scalar function modules,
-IR and module printing/reading, shared CFG/dominance/loop/use-def analysis,
-executable-edge SCCP, dominance-safe GVN, private-slot mem2reg and bounded LICM,
-integer and floating-point operations, private scalar stack slots, automatic SSA
-construction from variables, target instruction selection, and constrained
-global register allocation with an independent dataflow checker. A reusable compilation
-context caches analysis and reports phase timings. The CLI runs phase snapshots,
-seeded corpus generation and allocator comparisons. There are no native adapters, cgo requirements
-or ecosystem dependencies.
-
-The design draws on [Cranelift](https://github.com/bytecodealliance/wasmtime/tree/main/cranelift):
-a small typed IR, explicit control flow, independently testable ABI lowering,
-fast compilation and differential validation. This is an independent
-implementation, with a deliberately smaller initial scope.
+The core compiler runs in memory. Both register allocators share an independent dataflow checker. The interpreter checks virtual memory access and consumes a bounded supply of fuel. The optional JIT uses a small Go and assembly runtime to publish executable mappings. The GoML compiler integration consumes the production compiler's ANF representation.
 
 ## Build a function
 
@@ -60,7 +43,7 @@ registry dependencies track the repository default branch. Sources use `.goml`.
 
 | Area | Supported API |
 | --- | --- |
-| Types | `Type::I8`, `Type::I16`, `Type::I32`, `Type::I64`, `Type::F32`, `Type::F64`, `Type::Bool` |
+| Types | `Type::I8`, `Type::I16`, `Type::I32`, `Type::I64`, `Type::F32`, `Type::F64`, `Type::Bool`, `Type::Ptr`, `Type::GcRef`, `Type::FuncPtr(signature)` |
 | Handles | Function-specific `Value`, `Block` and `StackSlot`, with `index()` |
 | Constants | `iconst`, `i8const`, `i16const`, `i32const`, `fconst`, `bconst`, `Operation::Constant` |
 | Integer operations | `Add`, `Sub`, `Mul`, `And`, `Or`, `Xor`, masked `Shl`/`ShrU`/`ShrS`, rotations `Rotl`/`Rotr`, checked `ShlChecked`/`ShrUChecked`/`ShrSChecked`, `DivS`/`DivU`/`RemS`/`RemU` |
@@ -68,6 +51,8 @@ registry dependencies track the repository default branch. Sources use `.goml`.
 | Integer conversions | `convert_to(op, value, target)` supports every widening and narrowing pair via `SignExtend`, `ZeroExtend` and `Truncate`. |
 | Floating-point operations | `fbinary`: `FloatOp::Add`, `Sub`, `Mul`, `Div`, `Fmin`, `Fmax`; `fcmp`: `FloatCC::Equal`, `NotEqual`, `Less`, `LessEqual` |
 | Private memory | `stack_slot(type)`, `stack_load(slot)`, `stack_store(slot, value)` |
+| Addressable memory | `addressable_slot`, `stack_addr`, `global_addr`, `ptr_add`, typed `load` and `store`, `memory_copy`, `memory_fill` |
+| Source locations | Intern a `SourcePoint` with file, line, column and optional inline caller. `set_source` applies the location to subsequent instructions and terminators. |
 | Selection | `select(condition, yes, no)` for values of the same supported type |
 | Control flow | `jump`, `branch`, `br_table(index, default, targets)`, `trap`, `ret`. Edges carry block arguments. |
 | Construction | `new`, `with_limits`, `entry`, `parameters`, `append_block`, `switch_to`, `ins`, `terminate`, `finish` |
@@ -707,7 +692,7 @@ From the sibling verification checkout, run:
 just ecosystem-test goir
 ```
 
-## Source map and next steps
+## Implementation
 
 | Files | Responsibility |
 | --- | --- |
@@ -724,13 +709,17 @@ just ecosystem-test goir
 | `reader/`, `filetest/`, `cli/`, `fuzz/` | Text IR, phase snapshots, command logic, seeded modules and reducers |
 | `amd64/emit.goml`, `amd64/metrics.goml` | Reference stack backend and source-code metrics |
 | `examples/basic/` | Consumer example and native differential validation |
+| `target/`, `isa/`, `arm64/` | Target descriptions, architecture dispatch and arm64 Go assembly |
+| `native/`, `jit/` | Native code images, relocations, object formats, unwind descriptions and executable mappings |
+| `integration/anf/` | Production ANF lowering and compiler integration tests |
+| `qa/dashboard.py` | Compile throughput, peak RSS, executable text size and native runtime reports |
 
-The current work stays within the independent goir library. GoML compiler/ANF
-integration is deferred. Further native work can add richer pattern-selection
-rules, per-class allocation requests and broader measured global-allocation
-strategies. Arbitrary memory requires a new aliasing and effect contract beyond
-the current private slots.
-Managed references require a separate runtime-aware design for safepoints, stack maps,
-stack movement and write barriers. ABIInternal and Go object emission should
-be introduced with a pinned toolchain profile and independent ABI conformance
-tests before adding JIT loading.
+## Object files and JIT execution
+
+`native::Code` carries text bytes, named relocations and source positions. Pass a code image to `native::elf64`, `native::macho64` or `native::coff` to obtain a relocatable object in memory. ELF output includes a DWARF line program for annotated code. An emitter with changing stack state can supply CFA and return-address transitions to `elf64_with_unwind`.
+
+`jit::compile(function, target)` returns a host image. Call `image.run(words)` with one word per input and close the image after use. `jit::compile_module(module, entry, target, frames)` links direct calls, including recursion, with an explicit frame limit. This entry point uses a separate word-array calling convention for unmanaged code. Unsupported IR returns a compilation error. The runtime applies relocations to writable pages, flushes the instruction cache and switches the mapping to read/execute before publication.
+
+## Persistent IR
+
+`reader::versioned_module_text` writes a module with the header `goir 1`. `read_module` also accepts the original headerless text fixtures. `snapshot` and `restore` wrap canonical module text in the version-one binary format. Its 16-byte header contains the ASCII magic `GOIR` followed by little-endian version, payload length and IEEE CRC32 fields.
