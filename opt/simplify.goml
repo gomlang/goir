@@ -208,6 +208,24 @@ fn progress_size(function: ir::Function) -> isize {
     count
 }
 
+fn fold_roundtrip(operation: ir::Operation, definitions: Vec[Option[ir::Operation]]) -> Option[
+    ir::Value,
+] {
+    match operation {
+        Unary(ir::UnaryOp::Bswap, value) => match definitions[value.index()] {
+            Some(ir::Operation::Unary(ir::UnaryOp::Bswap, source)) => Some(source),
+            _ => None,
+        },
+        Convert(ir::IntConversion::Truncate, value) => match definitions[value.index()] {
+            Some(ir::Operation::Convert(ir::IntConversion::SignExtend, source)) | Some(ir::Operation::Convert(ir::IntConversion::ZeroExtend, source)) => Some(
+                source,
+            ),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 fn simplify_once(checked: ir::VerifiedFunction, budget: Ref[isize]) -> Result[
     ir::VerifiedFunction,
     ir::Error,
@@ -215,10 +233,20 @@ fn simplify_once(checked: ir::VerifiedFunction, budget: Ref[isize]) -> Result[
     let function = checked.function();
     let blocks = function.blocks();
     let aliases: Vec[Option[ir::Value]] = Vec::new();
+    let definitions = Vec::new();
     let constants = propagate(function, budget)?;
     for _ in 0..function.value_count() {
         spend(budget)?;
         aliases.push(Option::None);
+        definitions.push(Option::None);
+    }
+    for block in blocks {
+        for instruction in block.instructions {
+            spend(budget)?;
+            if instruction.results.len() == 1 {
+                definitions[instruction.results[0].index()] = Some(instruction.operation);
+            }
+        }
     }
     let mut changed = true;
     while changed {
@@ -235,7 +263,11 @@ fn simplify_once(checked: ir::VerifiedFunction, budget: Ref[isize]) -> Result[
                     continue;
                 }
                 let operation = resolve_operation(instruction.operation, aliases, budget)?;
-                match fold(function, operation, constants) {
+                let replacement = match fold_roundtrip(operation, definitions) {
+                    Some(value) => Replacement::Alias(value),
+                    None => fold(function, operation, constants),
+                };
+                match replacement {
                     Keep => (),
                     Alias(value) => {
                         aliases[index] = Option::Some(value);

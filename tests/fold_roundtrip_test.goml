@@ -1,0 +1,77 @@
+package tests;
+
+use ecosystem::goir as ir;
+use ecosystem::goir::opt;
+use std::testing;
+
+#[test]
+fn fold_roundtrip_preserves_every_input_bit() -> () {
+    for ty in Vec::from_array([ir::Type::I32, ir::Type::I64]) {
+        let b = testing::expect_ok(
+            ir::Builder::new("Roundtrip", Vec::from_array([ty]), Vec::from_array([ty])),
+            "builder",
+        );
+        let input = testing::expect_ok(b.parameters(b.entry()), "parameter")[0];
+        let swapped = testing::expect_ok(b.unary(ir::UnaryOp::Bswap, input), "bswap");
+        let mut result = testing::expect_ok(b.unary(ir::UnaryOp::Bswap, swapped), "bswap twice");
+        if ty == ir::Type::I32 {
+            for extend in Vec::from_array(
+                [ir::IntConversion::SignExtend, ir::IntConversion::ZeroExtend],
+            ) {
+                let wide = testing::expect_ok(b.convert(extend, result), "extend");
+                result = testing::expect_ok(
+                    b.convert(ir::IntConversion::Truncate, wide),
+                    "truncate",
+                );
+            }
+        }
+        testing::assert_ok(b.ret(Vec::from_array([result])));
+        let f = testing::expect_ok(
+            opt::simplify(testing::expect_ok(b.finish(), "function")),
+            "fold",
+        );
+        testing::assert_eq(f.blocks()[0].instructions.len(), 0);
+        let bits = ir::datum_from_bits(ty, -123456789);
+        testing::assert_eq(
+            testing::expect_ok(ir::interpret(f, Vec::from_array([bits]), 100), "interpret")[0],
+            bits,
+        );
+    }
+}
+
+#[test]
+fn fold_roundtrip_ieee_constants() -> () {
+    let b = testing::expect_ok(
+        ir::Builder::new(
+            "FloatFold",
+            Vec::new(),
+            Vec::from_array(
+                [ir::Type::F64, ir::Type::F64, ir::Type::F64, ir::Type::F64, ir::Type::Bool],
+            ),
+        ),
+        "builder",
+    );
+    let one = testing::expect_ok(b.fconst(1.0), "one");
+    let two = testing::expect_ok(b.fconst(2.0), "two");
+    let zero = testing::expect_ok(b.fconst(float64_from_bits(9223372036854775808)), "negative zero");
+    let tiny = testing::expect_ok(b.fconst(float64_from_bits(1)), "subnormal");
+    let subnormal = testing::expect_ok(b.fbinary(ir::FloatOp::Add, tiny, tiny), "add");
+    let negative_zero = testing::expect_ok(b.fbinary(ir::FloatOp::Mul, zero, two), "multiply");
+    let infinity = testing::expect_ok(b.fbinary(ir::FloatOp::Div, one, zero), "divide");
+    let nan = testing::expect_ok(b.fbinary(ir::FloatOp::Sub, infinity, infinity), "subtract");
+    let unordered = testing::expect_ok(b.fcmp(ir::FloatCC::NotEqual, nan, nan), "compare");
+    testing::assert_ok(b.ret(Vec::from_array([subnormal, negative_zero, infinity, nan, unordered])));
+    let f = testing::expect_ok(opt::simplify(testing::expect_ok(b.finish(), "function")), "fold");
+    for inst in f.blocks()[0].instructions {
+        match inst.operation {
+            Constant(_) => (),
+            _ => testing::assert(false),
+        }
+    }
+    let results = testing::expect_ok(ir::interpret(f, Vec::new(), 100), "interpret");
+    testing::assert_eq(results[0].bits(), 2);
+    testing::assert_eq(results[1].bits(), -9223372036854775807 - 1);
+    testing::assert_eq(results[2].bits(), -4503599627370496);
+    testing::assert_eq(results[3].bits(), 9221120237041090560);
+    testing::assert_eq(results[4], ir::Datum::Bool(true));
+}

@@ -165,7 +165,30 @@ fn fold_binary(
 fn fold(function: ir::Function, operation: ir::Operation, constants: Vec[Option[ir::Datum]]) -> Replacement {
     match operation {
         Constant(value) => Replacement::Constant(value),
-        Call(_, _) | StackLoad(_) | StackStore(_, _) | FloatBinary(_, _, _) | FloatCompare(_, _, _) => Replacement::Keep,
+        Call(_, _) | StackLoad(_) | StackStore(_, _) => Replacement::Keep,
+        FloatBinary(op, left, right) => match (constants[left.index()], constants[right.index()]) {
+            (Some(a), Some(b)) => {
+                let bits = ir::float_binary(op, a.bits(), b.bits());
+                // Arithmetic NaN payloads are unspecified. Emit one reproducible quiet NaN.
+                let value = float64_from_bits(bits.to_u64());
+                Replacement::Constant(
+                    ir::Datum::F64(
+                        if value != value {
+                            float64_from_bits(9221120237041090560)
+                        } else {
+                            value
+                        },
+                    ),
+                )
+            },
+            _ => Replacement::Keep,
+        },
+        FloatCompare(cc, left, right) => match (constants[left.index()], constants[right.index()]) {
+            (Some(a), Some(b)) => Replacement::Constant(
+                ir::Datum::Bool(ir::float_compare(cc, a.bits(), b.bits())),
+            ),
+            _ => Replacement::Keep,
+        },
         Unary(op, value) => match constants[value.index()] {
             Option::Some(input) => match ir::evaluate_unary(op, input) {
                 Result::Ok(output) => Replacement::Constant(output),

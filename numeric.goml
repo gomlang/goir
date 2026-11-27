@@ -205,7 +205,7 @@ fn compare_i32(cc: IntCC, left: i64, right: i64) -> bool {
     }
 }
 
-fn float_binary(op: FloatOp, left: i64, right: i64) -> i64 {
+pub fn float_binary(op: FloatOp, left: i64, right: i64) -> i64 {
     let a = float64_from_bits(left.to_u64());
     let b = float64_from_bits(right.to_u64());
     let value = match op {
@@ -217,7 +217,7 @@ fn float_binary(op: FloatOp, left: i64, right: i64) -> i64 {
     float64_to_bits(value).to_i64()
 }
 
-fn float_compare(cc: FloatCC, left: i64, right: i64) -> bool {
+pub fn float_compare(cc: FloatCC, left: i64, right: i64) -> bool {
     let a = float64_from_bits(left.to_u64());
     let b = float64_from_bits(right.to_u64());
     match cc {
