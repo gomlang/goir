@@ -14,11 +14,12 @@ fn intrinsic_map_key(key: repr::Type) -> bool {
 }
 
 fn native_hash_map_runtime() -> string {
+    \\type gomlBucketKey[K comparable] struct { key K; active bool }
     \\type gomlNativeMap[K comparable,V any] struct {
     \\    values map[K]V
     \\    seen map[K]bool
     \\    order []K
-    \\    buckets map[int64][]K
+    \\    buckets map[int64][]gomlBucketKey[K]
     \\    hashes []int64
     \\    hash func(K)int64
     \\    equal func(K,K)bool
@@ -26,17 +27,38 @@ fn native_hash_map_runtime() -> string {
     \\func(m *gomlNativeMap[K,V]) key(k K, insert bool) K {
     \\    h:=m.hash(k)
     \\    bucket,exists:=m.buckets[h]
-    \\    for _,candidate:=range bucket { if m.equal(candidate,k){return candidate} }
+    \\    free:=-1
+    \\    for i,entry:=range bucket {
+    \\        if entry.active { if m.equal(entry.key,k){return entry.key} } else if free<0 {free=i}
+    \\    }
     \\    if insert {
     \\        if !exists {m.hashes=append(m.hashes,h)}
-    \\        m.buckets[h]=append(bucket,k)
+    \\        entry:=gomlBucketKey[K]{key:k,active:true}
+    \\        if free>=0 {bucket[free]=entry} else {m.buckets[h]=append(bucket,entry)}
     \\    }
     \\    return k
+    \\}
+    \\func(m *gomlNativeMap[K,V]) remove(k K) (V,bool) {
+    \\    if m.buckets!=nil {
+    \\        bucket:=m.buckets[m.hash(k)]
+    \\        for i,entry:=range bucket {
+    \\            if entry.active && m.equal(entry.key,k) {
+    \\                v:=m.values[entry.key];delete(m.values,entry.key)
+    \\                bucket[i]=gomlBucketKey[K]{};return v,true
+    \\            }
+    \\        }
+    \\        var zero V;return zero,false
+    \\    }
+    \\    v,ok:=m.values[k];delete(m.values,k);return v,ok
+    \\}
+    \\func(m *gomlNativeMap[K,V]) put(k K,v V) {
+    \\    if m.buckets==nil && !m.seen[k] {m.order=append(m.order,k);m.seen[k]=true}
+    \\    m.values[k]=v
     \\}
     \\func(m *gomlNativeMap[K,V]) ordered() []K {
     \\    if m.buckets==nil{return m.order}
     \\    keys:=make([]K,0,len(m.values))
-    \\    for _,h:=range m.hashes { keys=append(keys,m.buckets[h]...) }
+    \\    for _,h:=range m.hashes { for _,entry:=range m.buckets[h] {if entry.active {keys=append(keys,entry.key)}} }
     \\    return keys
     \\}
 }
@@ -82,7 +104,9 @@ impl Lowerer {
         let custom = !intrinsic_map_key(key_type);
         let insert = op == "hashmap.set" || op == "hashmap.insert"
             || op == "hashmap.get_or_insert_with";
-        let k = if custom {
+        let k = if custom && (op == "hashmap.remove" || op == "hashmap.remove_value") {
+            "k:=a1;"
+        } else if custom {
             "k:=m.key(a1,"
                 + (if insert {
                     "true"
@@ -113,12 +137,12 @@ impl Lowerer {
             + "]bool)}";
         if custom && (op == "hashmap.new" || op == "hashmap.allocate") {
             let contract = tast::builtin_contract().map_err(|e| unsupported(e))?;
-            allocate = allocate + ";m.buckets=make(map[int64][]" + word + ");m.hash="
+            allocate = allocate + ";m.buckets=make(map[int64][]gomlBucketKey[" + word + "]);m.hash="
                 + self.map_method(key_type, contract.hash)?
                 + ";m.equal="
                 + self.map_method(key_type, contract.partial_eq)?;
         }
-        let put = "if _,seen:=m.seen[k]; !seen {m.order=append(m.order,k); m.seen[k]=true};m.values[k]=a2; ";
+        let put = "m.put(k,a2);";
         match op {
             "hashmap.allocate" => Ok(allocate),
             "hashmap.new" => Ok(allocate + ";" + result + "(*byte)(unsafe.Pointer(m))"),
@@ -140,7 +164,7 @@ impl Lowerer {
                     };
                     Ok(
                         m + k + get + "if !ok{" + apply
-                            + ";if !m.seen[k]{m.order=append(m.order,k);m.seen[k]=true};m.values[k]=v};"
+                            + ";m.put(k,v)};"
                             + result
                             + "v",
                     )
@@ -149,8 +173,8 @@ impl Lowerer {
             "hashmap.get" => Ok(m + k + get + some),
             "hashmap.set" => Ok(m + k + put),
             "hashmap.insert" => Ok(m + k + get + put + some),
-            "hashmap.remove_value" => Ok(m + k + get + "delete(m.values,k);" + some),
-            "hashmap.remove" => Ok(m + k + "delete(m.values,k)"),
+            "hashmap.remove_value" => Ok(m + k + "v,ok:=m.remove(k);" + some),
+            "hashmap.remove" => Ok(m + k + "m.remove(k)"),
             "hashmap.contains" => Ok(m + k + "_,ok:=m.values[k];" + result + "ok"),
             "hashmap.len" => Ok(m + result + "int64(len(m.values))"),
             "hashmap.entries" => {

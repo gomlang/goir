@@ -278,7 +278,7 @@ impl Lowerer {
                 + key
                 + ";value:=*(*"
                 + v
-                + ")(unsafe.Add(r,8));if !m.seen[key]{m.order=append(m.order,key);m.seen[key]=true};m.values[key]=value};return (*byte)(unsafe.Pointer(m))";
+                + ")(unsafe.Add(r,8));m.put(key,value)};return (*byte)(unsafe.Pointer(m))";
             return self.runtime_call(sig, values, code)
         }
         if key.starts_with("hashmap.") {
