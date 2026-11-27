@@ -8,6 +8,14 @@ use gomlc::repr;
 use std::bytes;
 use std::crypto::hash;
 
+fn go_result(sig: ir::Signature, expr: string) -> string {
+    if sig.result_types().is_empty() {
+        "_ = " + expr
+    } else {
+        "return " + expr
+    }
+}
+
 impl Lowerer {
     fn runtime_call(self: Lowerer, sig: ir::Signature, values: Vec[ir::Value], code: string) -> Result[
         Vec[ir::Value],
@@ -218,10 +226,10 @@ impl Lowerer {
                 Array { len, elem } => (len, abi::go_type(native_type(elem)?)),
                 _ => return Err(unsupported("array.get type")),
             };
+            let expr = "*(*" + t + ")(unsafe.Add(unsafe.Pointer(a0),8*a1))";
             let code = "if uint64(a1)>=" + len.to_string()
-                + "{panic(\"array index out of bounds\")}; return *(*"
-                + t
-                + ")(unsafe.Add(unsafe.Pointer(a0),8*a1))";
+                + "{panic(\"array index out of bounds\")};"
+                + go_result(sig, expr);
             return self.runtime_call(sig, values, code)
         }
         if key == "vec.from_array" || key == "hashmap.from_array" {
@@ -326,7 +334,7 @@ impl Lowerer {
                     + p
                     + "=tmp}",
                 "vec.push" => p + "=append(" + p + ",a1)",
-                "vec.get" | "mut_slice.get" | "slice.get" => "return " + p + "[a1]",
+                "vec.get" | "mut_slice.get" | "slice.get" => go_result(sig, p + "[a1]"),
                 "vec.set" | "mut_slice.set" => p + "[a1]=a2",
                 "vec.truncate" => "if a1<0 {panic(\"negative vector length\")}; if a1<int64(len("
                     + p

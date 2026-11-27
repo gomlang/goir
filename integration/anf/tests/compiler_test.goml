@@ -283,3 +283,19 @@ fn deferred_native_closures_run_in_lifo_order_on_panic() -> () {
             + "(fail);got!=21{t.Fatalf(\"fail=%v got %d\",fail,got)}}}",
     );
 }
+
+#[test]
+fn discarded_index_still_checks_vector_bounds() -> () {
+    let src = "fn check(i:isize)->(){let v=Vec::from_array([19,27]);let _=v[i];}\nfn main()->(){check(0);}";
+    let file = compiler::compile_source("check.goml", src);
+    let n = testing::expect_ok(adapter::lower_with_runtime(file.anf_value), "lower bounds check");
+    let f = adapter::symbol_name("check");
+    native_oracle(
+        n.module,
+        n.runtime,
+        "package generated\nimport \"testing\"\nfunc TestBounds(t *testing.T){" + f
+            + "(1);defer func(){if recover()==nil{t.Fatal(\"missing bounds check\")}}();"
+            + f
+            + "(2)}",
+    );
+}
