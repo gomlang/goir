@@ -9,7 +9,9 @@ use ecosystem::goir::reader;
 use ecosystem::goir::regalloc;
 use std::crypto::hash;
 use std::crypto::rand;
+use std::env;
 use std::fs;
+use std::num;
 use std::path;
 use std::testing;
 use std::time;
@@ -24,46 +26,32 @@ struct FuzzBackend {
 
 fn fuzz_backends() -> Vec[FuzzBackend] {
     let output = Vec::new();
-    for algorithm in Vec::from_array([regalloc::Algorithm::Global, regalloc::Algorithm::LinearScan]) {
-        for registers in Vec::from_array([0, 1, 7]) {
-            output.push(
-                FuzzBackend {
-                    name: algorithm.debug() + f"{registers}",
-                    optimize: false,
-                    stack: false,
-                    registers,
-                    algorithm,
-                },
-            );
+    for optimize in Vec::from_array([false, true]) {
+        for algorithm in Vec::from_array(
+            [regalloc::Algorithm::Global, regalloc::Algorithm::LinearScan],
+        ) {
+            for registers in Vec::from_array([0, 1, 7]) {
+                output.push(
+                    FuzzBackend {
+                        name: f"{algorithm.debug()}-{registers}-opt-{optimize}",
+                        optimize,
+                        stack: false,
+                        registers,
+                        algorithm,
+                    },
+                );
+            }
         }
+        output.push(
+            FuzzBackend {
+                name: f"stack-opt-{optimize}",
+                optimize,
+                stack: true,
+                registers: 0,
+                algorithm: regalloc::Algorithm::LinearScan,
+            },
+        );
     }
-    output.push(
-        FuzzBackend {
-            name: "optimized",
-            optimize: true,
-            stack: false,
-            registers: 7,
-            algorithm: regalloc::Algorithm::Global,
-        },
-    );
-    output.push(
-        FuzzBackend {
-            name: "optspilled",
-            optimize: true,
-            stack: false,
-            registers: 0,
-            algorithm: regalloc::Algorithm::Global,
-        },
-    );
-    output.push(
-        FuzzBackend {
-            name: "stack",
-            optimize: false,
-            stack: true,
-            registers: 0,
-            algorithm: regalloc::Algorithm::LinearScan,
-        },
-    );
     output
 }
 
@@ -132,6 +120,28 @@ fn fuzz_reduce_failure(
 
 #[test]
 fn native_seeded_modules_match_all_allocators_and_reduce_failures() -> () {
+    let count = testing::expect_ok(
+        num::parse_int_structured(env::var_structured("GOIR_FUZZ_SEEDS").unwrap_or("25")),
+        "seed count",
+    );
+    testing::assert(count > 0);
+    let report = Vec::from_array(["seed\tfunctions\tcases\tbackends\tstatus"]);
+    let mut start = 0;
+    while start < count {
+        run_seed_batch(
+            start,
+            if count - start < 25 {
+                count - start
+            } else {
+                25
+            },
+            report,
+        );
+        start += 25;
+    }
+}
+
+fn run_seed_batch(start: isize, count: isize, report: Vec[string]) -> () {
     let directory = path::join(
         "_artifact",
         "goir-fuzz-" + hash::sha256(testing::expect_ok(rand::bytes(16), "unique fuzz directory")),
@@ -144,20 +154,20 @@ fn native_seeded_modules_match_all_allocators_and_reduce_failures() -> () {
         ),
     );
     let backends = fuzz_backends();
+    let imports = Vec::from_array(["\"testing\"", "\"math\""]);
+    for variant in 0..backends.len() {
+        imports.push(f"b{variant} \"goir-fuzz-test/b{variant}\"");
+    }
     let lines = Vec::from_array(
-        [
-            "package generated",
-            "import (\"testing\"; \"math\"; b0 \"goir-fuzz-test/b0\"; b1 \"goir-fuzz-test/b1\"; b2 \"goir-fuzz-test/b2\"; b3 \"goir-fuzz-test/b3\"; b4 \"goir-fuzz-test/b4\"; b5 \"goir-fuzz-test/b5\"; b6 \"goir-fuzz-test/b6\"; b7 \"goir-fuzz-test/b7\"; b8 \"goir-fuzz-test/b8\")",
-            "var _ = math.Float64bits",
-        ],
+        ["package generated", "import (" + imports.join("; ") + ")", "var _ = math.Float64bits"],
     );
     let cases = Vec::new();
-    let report = Vec::from_array(["seed\tfunctions\tcases\tbackends\tstatus"]);
-    for seed_index in 0..25 {
-        let seed = if seed_index == 24 {
+    for offset in 0..count {
+        let index = start + offset;
+        let seed = if index == 24 {
             18446744073709551615
         } else {
-            seed_index.to_u64()
+            index.to_u64()
         };
         let case = testing::expect_ok(fuzz::generate(seed), "generate seeded module");
         cases.push(case);

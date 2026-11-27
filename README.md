@@ -599,9 +599,10 @@ separately. These are fixture observations rather than general performance claim
 non-topological diamond/loop blocks, integer and F64 slots, dead stores, typed
 selection, division and both shift contracts. `fuzz::inputs` covers both branch
 directions, zero/15 loop iterations, integer boundaries, NaNs and signed zeros.
-The seeded native suite checks 25 seeds and eight inputs per seed across nine
-configurations: both allocators with 0/1/7 registers, optimized Global with 0/7
-registers and the reference stack backend. It retains complete module text,
+The seeded native suite defaults to 25 seeds and eight inputs per seed across fourteen
+configurations. Each optimization setting covers both allocators with 0/1/7
+registers and the reference stack backend. Set `GOIR_FUZZ_SEEDS=10000` for the
+extended corpus and increase the test timeout. Cases run in batches of 25. It retains complete module text,
 seed/entry/fuel and typed inputs on failure. Native mismatches trigger a bounded
 module reduction against the same backend; compile failures retain the source
 without being accepted as a reproduced miscompile. The reducer also preserves
