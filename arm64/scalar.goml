@@ -127,6 +127,29 @@ fn int_unary(lines: Vec[string], op: ir::UnaryOp, ty: ir::Type, input: string, d
     let width = ty.integer_width();
     let a = extend(lines, ty, input, "R12", false);
     match op {
+        ScalePow2(shift) => {
+            lines.push(f"    LSL ${shift}, {a}, {dst}");
+            normalize(lines, ty, dst);
+        },
+        DivideBy(kind, divisor) => {
+            let signed = kind == ir::BinaryOp::DivS || kind == ir::BinaryOp::RemS;
+            let value = extend(lines, ty, input, "R12", signed);
+            lines.push(f"    MOVD ${divisor}, R13");
+            let _ = extend(lines, ty, "R13", "R13", signed);
+            let opcode = if signed {
+                "SDIV"
+            } else {
+                "UDIV"
+            };
+            lines.push(f"    {opcode} R13, {value}, R14");
+            if kind == ir::BinaryOp::RemS || kind == ir::BinaryOp::RemU {
+                lines.push("    MUL R13, R14, R14");
+                lines.push(f"    SUB R14, {value}, {dst}");
+            } else {
+                move_bits(lines, "R14", dst);
+            }
+            normalize(lines, ty, dst);
+        },
         Clz => {
             lines.push(f"    CLZ {a}, {dst}");
             if width < 64 {
