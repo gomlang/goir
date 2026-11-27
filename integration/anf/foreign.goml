@@ -40,6 +40,17 @@ fn host_type(runtime: Runtime, t: repr::Type) -> Result[string, ir::Error] {
             String => "string",
             Array { len, elem } => f"[{len}]" + host_type(runtime, elem)?,
             MutSlice { elem } | Slice { elem } => "[]" + host_type(runtime, elem)?,
+            Channel { elem, direction } => {
+                if native_type(elem)? == ir::Type::GcRef {
+                    return Err(unsupported("Go channel requires compatible elements"))
+                }
+                let prefix = match direction {
+                    Both => "chan ",
+                    Send => "chan<- ",
+                    Receive => "<-chan ",
+                };
+                prefix + host_type(runtime, elem)?
+            },
             GoFunction { signature } => host_signature(runtime, signature, false)?,
             GoPointer { elem } => "*" + host_type(runtime, elem)?,
             GoMap { key, value } => "map[" + host_type(runtime, key)? + "]"
@@ -123,7 +134,9 @@ impl Lowerer {
                     "return struct{}{}"
                 };
             },
-            String | External { .. } | GoPointer { .. } | GoMap { .. } | GoFunction { .. } => {
+            String | External { .. } | GoPointer { .. } | GoMap { .. } | GoFunction { .. } | Channel {
+                ..,
+            } => {
                 body = if encode {
                     "return (*byte)(unsafe.Pointer(&v))"
                 } else {
@@ -358,7 +371,8 @@ impl Lowerer {
         let args = Vec::new();
         for i in 0..params.len() {
             if let Func { .. } = params[i] {
-                if key != "std.task.scope_run" && key != "std.task.scope_spawn" {
+                if key != "std.task.scope_run" && key != "std.task.scope_spawn"
+                    && key != "std.task.scope_try_spawn" {
                     return Err(unsupported(key))
                 }
                 args.push(self.task_callback(params[i], i)?);
@@ -369,8 +383,6 @@ impl Lowerer {
         let expr = backend::runtime_hook_name(key) + "(" + args.join(",") + ")";
         let code = match ret {
             Unit | Never => expr,
-            Channel { .. } if key == "std.task.scope_done" => "src:=" + expr
-                + ";var ch chan bool;if src!=nil{ch=make(chan bool);go func(){<-src;close(ch)}()};return (*byte)(unsafe.Pointer(&ch))",
             _ => "return " + self.codec(ret, true)? + "(" + expr + ")",
         };
         self.runtime_call(signature(params, ret)?, values, code)

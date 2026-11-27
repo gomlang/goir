@@ -2,6 +2,7 @@ package tests;
 
 use ecosystem::goir_anf as adapter;
 use gomlc::anf;
+use gomlc::ast;
 use gomlc::repr;
 use std::testing;
 
@@ -125,5 +126,40 @@ fn go_callbacks_and_interface_methods_reenter_native_code() -> () {
             + "(c)));i:=*(*io.Closer)(unsafe.Pointer("
             + adapter::symbol_name("closer")
             + "(c)));runtime.GC();if g()!=want||i.Close()!=want||calls!=2{t.Fatal(calls)}}",
+    );
+}
+
+#[test]
+fn native_timer_keeps_go_channel_readiness() -> () {
+    let channel = repr::Type::Channel {
+        elem: repr::Type::Unit,
+        direction: ast::ChannelDirection::Receive,
+    };
+    let result = repr::Type::Tuple { items: Vec::from_array([repr::Type::Int64, channel]) };
+    let file = anf::File {
+        functions: Vec::from_array(
+            [
+                foreign_wrapper(
+                    "timer",
+                    repr::Callable::Runtime("std.time.timer_new"),
+                    repr::Type::Int64,
+                    result,
+                ),
+            ],
+        ),
+        enums: Vec::new(),
+        structs: Vec::new(),
+        type_instances: Vec::new(),
+        constants: Vec::new(),
+        statics: Vec::new(),
+        closure_defs: Vec::new(),
+    };
+    let native = testing::expect_ok(adapter::lower_with_runtime(file), "lower real timer runtime");
+    native_oracle(
+        native.module,
+        native.runtime,
+        "package generated\nimport (\"testing\";\"time\";\"unsafe\")\nfunc TestTimer(t *testing.T){r:=(*struct{id int64;ch *byte})(unsafe.Pointer("
+            + adapter::symbol_name("timer")
+            + "(1)));c:=*(*<-chan struct{})(unsafe.Pointer(r.ch));select{case <-c:case <-time.After(3*time.Second):t.Fatal(\"timer did not fire\")};select{case <-c:default:t.Fatal(\"closed channel lost readiness\")}}",
     );
 }

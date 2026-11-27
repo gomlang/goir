@@ -6,11 +6,18 @@ use gomlc::anf;
 use gomlc::ast;
 use gomlc::repr;
 
-fn channel_element(t: repr::Type) -> Result[ir::Type, ir::Error] {
+fn channel_element(t: repr::Type) -> Result[repr::Type, ir::Error] {
     match t {
-        Channel { elem, .. } => native_type(elem),
+        Channel { elem, .. } => Ok(elem),
         _ => Err(unsupported("expected channel")),
     }
+}
+
+fn channel_storage(t: repr::Type) -> Result[string, ir::Error] {
+    if let Unit = t {
+        return Ok("struct{}")
+    }
+    Ok(abi::go_type(native_type(t)?))
 }
 
 fn go_record(ts: Vec[ir::Type], values: Vec[string]) -> string {
@@ -52,34 +59,57 @@ impl Lowerer {
                 ),
             )
         }
-        let t = channel_element(
+        let ty = channel_element(
             if key == "channel.new" {
                 ret
             } else {
                 params[0]
             },
         )?;
-        let elem = abi::go_type(t);
+        let t = native_type(ty)?;
+        let elem = channel_storage(ty)?;
+        let unit = elem == "struct{}";
+        let sent = if unit {
+            "struct{}{}"
+        } else {
+            "a1"
+        };
+        let dest = if unit {
+            "_"
+        } else {
+            "v"
+        };
+        let received = if unit {
+            "false"
+        } else {
+            "v"
+        };
         let ch = "(*(*chan " + elem + ")(unsafe.Pointer(a0)))";
         let code = if key == "channel.new" {
             "c:=make(chan " + elem + ",a0);return (*byte)(unsafe.Pointer(&c))"
         } else if key == "channel.close" {
             "close(" + ch + ")"
         } else if key == "channel.send" {
-            ch + "<-a1"
+            ch + "<-" + sent
         } else if key == "channel.recv" {
-            "v,ok:=<-" + ch + ";return "
-                + go_record(Vec::from_array([t, ir::Type::Bool]), Vec::from_array(["v", "ok"]))
+            dest + ",ok:=<-" + ch + ";return "
+                + go_record(Vec::from_array([t, ir::Type::Bool]), Vec::from_array([received, "ok"]))
         } else if key == "channel.send_cancel" {
             self.require_scope_cancel();
-            "select{case " + ch + "<-a1:return true;case <-gomlScopeCancel(a2):return false}"
+            "select{case " + ch + "<-" + sent
+                + ":return true;case <-gomlScopeCancel(a2):return false}"
         } else if key == "channel.recv_cancel" {
             self.require_scope_cancel();
-            "var v " + elem + ";var ok,completed bool;select{case v,ok=<-" + ch
+            let declare = if unit {
+                ""
+            } else {
+                "var v " + elem + ";"
+            };
+            declare + "var ok,completed bool;select{case " + dest + ",ok=<-" + ch
                 + ":completed=true;case <-gomlScopeCancel(a1):};return "
                 + go_record(
                     Vec::from_array([t, ir::Type::Bool, ir::Type::Bool]),
-                    Vec::from_array(["v", "ok", "completed"]),
+                    Vec::from_array([received, "ok", "completed"]),
                 )
         } else {
             return Err(unsupported(key))
@@ -102,12 +132,15 @@ impl Lowerer {
             let (channel, guard) = match arms[i] {
                 Send { channel, guard, .. } | Receive { channel, guard, .. } => (channel, guard),
             };
-            let elem = channel_element(anf::imm_type(channel))?;
+            let t = channel_element(anf::imm_type(channel))?;
+            let elem = native_type(t)?;
+            let storage = channel_storage(t)?;
+            let unit = storage == "struct{}";
             let n = values.len();
             inputs.push(ir::Type::GcRef);
             values.push(self.immediate(scope, channel)?);
             let c = f"c{i}";
-            let ct = "chan " + abi::go_type(elem);
+            let ct = "chan " + storage;
             let read = "*(*" + ct + f")(unsafe.Pointer(a{n}))";
             if let Some(g) = guard {
                 let index = values.len();
@@ -122,7 +155,12 @@ impl Lowerer {
                     let index = values.len();
                     inputs.push(elem);
                     values.push(self.immediate(scope, value)?);
-                    "case " + c + f"<-a{index}:return "
+                    let sent = if unit {
+                        "struct{}{}"
+                    } else {
+                        f"a{index}"
+                    };
+                    "case " + c + "<-" + sent + ":return "
                         + go_record(
                             Vec::from_array([ir::Type::I64, ir::Type::GcRef]),
                             Vec::from_array([i.to_string(), "nil"]),
@@ -131,9 +169,23 @@ impl Lowerer {
                 Receive { .. } => {
                     let option = go_record(
                         Vec::from_array([ir::Type::I64, elem]),
-                        Vec::from_array(["tag", "v"]),
+                        Vec::from_array(
+                            [
+                                "tag",
+                                if unit {
+                                    "false"
+                                } else {
+                                    "v"
+                                },
+                            ],
+                        ),
                     );
-                    "case v,ok:=<-" + c + ":var tag int64;if ok {tag=1};return "
+                    let dest = if unit {
+                        "_"
+                    } else {
+                        "v"
+                    };
+                    "case " + dest + ",ok:=<-" + c + ":var tag int64;if ok {tag=1};return "
                         + go_record(
                             Vec::from_array([ir::Type::I64, ir::Type::GcRef]),
                             Vec::from_array([i.to_string(), option]),
