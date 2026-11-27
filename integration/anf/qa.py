@@ -104,8 +104,15 @@ def native_link(compiler, project, directory, link, package, inputs):
             args.extend([arg, str(directory / ("unused.go" if arg == "--output" else "tests.json"))])
         else:
             args.append(arg)
-    checked([compiler, "test-link", *args, "--package", package], project,
-            env=dict(os.environ, GOML_NATIVE_ANF_TEST_OUTPUT=str(directory)))
+    argv = [str(compiler), "test-link", *args, "--package", package]
+    setting = {"GOML_NATIVE_ANF_TEST_OUTPUT": str(directory)}
+    (directory / "link-command.json").write_text(
+        json.dumps({"cwd": str(project), "env": setting, "argv": argv}, indent=2) + "\n"
+    )
+    try:
+        checked(argv, project, env=dict(os.environ, **setting))
+    except subprocess.CalledProcessError as error:
+        raise ValueError(f"native test-link exited {error.returncode}; see {directory}/link-command.json") from error
     return json.loads((directory / "tests.json").read_text())
 
 
