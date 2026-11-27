@@ -377,7 +377,7 @@ pub fn emit_stack_module(name: string, module: ir::Module) -> Result[Package, ir
             )
         }
     }
-    emit_stack_package(name, module.functions())
+    emit_data(module, emit_stack_package(name, module.functions())?)
 }
 
 fn small_integer(ty: ir::Type) -> bool {

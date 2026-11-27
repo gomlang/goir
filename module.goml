@@ -103,10 +103,12 @@ pub struct Module {
     identity: Ref[()],
     targets: Vec[FuncRef],
     definitions: Vec[Option[Function]],
+    data_objects: Vec[DataObject],
 }
 
 pub struct ModuleBuilder {
     module: Module,
+    data_bytes: Ref[isize],
     finished: Ref[bool],
 }
 
@@ -126,7 +128,13 @@ fn check_reference(module: Module, target: FuncRef) -> Result[(), Error] {
 impl ModuleBuilder {
     pub fn new() -> ModuleBuilder {
         ModuleBuilder {
-            module: Module { identity: Ref::new(()), targets: Vec::new(), definitions: Vec::new() },
+            module: Module {
+                identity: Ref::new(()),
+                targets: Vec::new(),
+                definitions: Vec::new(),
+                data_objects: Vec::new(),
+            },
+            data_bytes: Ref::new(0),
             finished: Ref::new(false),
         }
     }
@@ -150,6 +158,11 @@ impl ModuleBuilder {
         }
         if self.module.targets.len() >= 256 {
             return Result::Err(error(ErrorKind::LimitExceeded, "module exceeds 256 functions"))
+        }
+        for object in self.module.data_objects {
+            if name == object.id.name() {
+                return Result::Err(error(ErrorKind::InvalidArgument, "duplicate module symbol"))
+            }
         }
         for target in self.module.targets {
             if target.name() == name {

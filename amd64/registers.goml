@@ -524,5 +524,5 @@ pub fn emit_module_with_algorithm(
             )
         }
     }
-    emit_package_with_algorithm(name, module.functions(), options, algorithm)
+    emit_data(module, emit_package_with_algorithm(name, module.functions(), options, algorithm)?)
 }

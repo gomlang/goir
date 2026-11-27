@@ -1,0 +1,38 @@
+package amd64;
+
+use ecosystem::goir as ir;
+use ecosystem::goir::abi;
+
+fn emit_data(module: ir::Module, output: Package) -> Result[Package, ir::Error] {
+    let objects = module.data_section();
+    if objects.is_empty() {
+        return Result::Ok(output)
+    }
+    let lines = Vec::from_array([output.assembly, "#include \"textflag.h\""]);
+    for object in objects {
+        let name = object.id.name();
+        abi::validate_identifier(name)?;
+        let data = object.initial_bytes();
+        let mut offset = 0;
+        while offset < data.len() {
+            let mut width = 8;
+            while width > data.len() - offset {
+                width /= 2;
+            }
+            let mut bits: u64 = 0;
+            for index in 0..width {
+                bits = bits | (data[offset + index].to_u64() << (index * 8));
+            }
+            lines.push(f"DATA ·{name}+{offset}(SB)/{width}, ${bits.to_i64()}");
+            offset += width;
+        }
+        let flags = if object.readonly {
+            "RODATA|NOPTR"
+        } else {
+            "NOPTR"
+        };
+        let size = ((data.len() + object.align - 1) / object.align) * object.align;
+        lines.push(f"GLOBL ·{name}(SB), {flags}, ${size}");
+    }
+    Result::Ok(Package { assembly: lines.join("\n") + "\n", declarations: output.declarations })
+}

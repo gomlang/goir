@@ -1,10 +1,34 @@
 package reader;
 
 use ecosystem::goir as ir;
+use std::bytes;
+use std::encoding::hex;
+use std::num;
 
 pub fn display_module(module: ir::Module) -> Result[string, ir::Error] {
     ir::verify_module(module)?;
     let lines = Vec::from_array(["module {"]);
+    for object in module.data_section() {
+        let symbol = object.id.name();
+        let token = tokenize(symbol, 1)?;
+        if token.tokens.len() != 1 || token.tokens[0] != symbol {
+            return Result::Err(syntax(1, "data symbol must be one ASCII IR token"))
+        }
+        let section = if object.readonly { "rodata" } else { "data" };
+        lines.push(section + " " + symbol + f" {object.align} {{");
+        let chunk = Vec::new();
+        for value in object.initial_bytes() {
+            chunk.push(value);
+            if chunk.len() == 64 {
+                lines.push(hex::encode(bytes::Bytes::from_vec(chunk)));
+                chunk.clear();
+            }
+        }
+        if !chunk.is_empty() {
+            lines.push(hex::encode(bytes::Bytes::from_vec(chunk)));
+        }
+        lines.push("}");
+    }
     for target in module.references() {
         let name = tokenize(target.name(), 1)?;
         if name.tokens.len() != 1 || name.tokens[0] != target.name() {
@@ -28,7 +52,7 @@ pub fn display_module(module: ir::Module) -> Result[string, ir::Error] {
 }
 
 pub fn read_module(source: string) -> Result[ir::Module, ir::Error] {
-    if source.len() > 1048576 {
+    if source.len() > 4194304 {
         return Result::Err(
             ir::error(ir::ErrorKind::LimitExceeded, "module reader input limit exceeded"),
         )
@@ -39,7 +63,10 @@ pub fn read_module(source: string) -> Result[ir::Module, ir::Error] {
     let mut opened = false;
     let mut closed = false;
     let mut body = Vec::new();
-    for index in 0..lines.len() {
+    let mut position = 0;
+    while position < lines.len() {
+        let index = position;
+        position += 1;
         let cursor = tokenize(lines[index], index + 1)?;
         if cursor.tokens.is_empty() {
             continue
@@ -65,6 +92,27 @@ pub fn read_module(source: string) -> Result[ir::Module, ir::Error] {
             continue
         }
         match cursor.next()? {
+            "data" | "rodata" => {
+                let readonly = cursor.tokens[0] == "rodata";
+                let symbol = cursor.next()?;
+                let align = num::parse_int_structured(cursor.next()?).map_err(|_| syntax(cursor.line, "invalid data alignment"))?;
+                cursor.expect("{")?;
+                cursor.end()?;
+                let initial = Vec::new();
+                while position < lines.len() && lines[position].trim() != "}" {
+                    let chunk = lines[position].trim();
+                    if chunk.len() > 128 || initial.len() + chunk.len() / 2 > 1048576 {
+                        return Result::Err(ir::error(ir::ErrorKind::LimitExceeded, "IR data limit exceeded"))
+                    }
+                    initial.extend(hex::decode(chunk).map_err(|_| syntax(position + 1, "invalid data bytes"))?.to_vec());
+                    position += 1;
+                }
+                if position >= lines.len() {
+                    return Result::Err(syntax(cursor.line, "unterminated data declaration"))
+                }
+                position += 1;
+                declarations.define_data(symbol, initial, align, readonly)?;
+            },
             "import" | "declare" => {
                 let imported = cursor.tokens[0] == "import";
                 let name = cursor.next()?;

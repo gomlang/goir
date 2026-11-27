@@ -1,0 +1,40 @@
+package tests;
+
+use ecosystem::goir as ir;
+use ecosystem::goir::amd64;
+use ecosystem::goir::reader;
+use std::testing;
+
+#[test]
+fn module_data_survives_roundtrip_and_emits_exact_initial_bytes() -> () {
+    let b = ir::ModuleBuilder::new();
+    let bytes: Vec[u8] = Vec::from_array([0xff, 0x80, 0, 1, 2]);
+    let id = testing::expect_ok(b.define_data("Table", bytes, 8, true), "rodata");
+    bytes[0] = 0;
+    let _ = testing::expect_ok(b.define_data("Counter", bytes, 1, false), "data");
+    let signature = testing::expect_ok(ir::Signature::new(Vec::new(), Vec::new()), "signature");
+    testing::assert_err(b.declare("Counter", signature));
+    let target = testing::expect_ok(b.declare("Run", signature), "declare");
+    let builder = testing::expect_ok(ir::Builder::for_function(target), "builder");
+    testing::assert_ok(builder.ret(Vec::new()));
+    testing::assert_ok(b.define(target, testing::expect_ok(builder.finish(), "function")));
+    let module = testing::expect_ok(b.finish(), "module");
+    let snapshot = testing::expect_ok(module.data(id), "data").initial_bytes();
+    testing::assert_eq(snapshot[0], 255);
+    snapshot.clear();
+    let text = testing::expect_ok(reader::display_module(module), "print");
+    let restored = testing::expect_ok(reader::read_module(text), "parse");
+    testing::assert_err(restored.data(id));
+    testing::assert_eq(testing::expect_ok(reader::display_module(restored), "reprint"), text);
+    for emitted in Vec::from_array(
+        [
+            testing::expect_ok(amd64::emit_module("generated", restored), "allocated"),
+            testing::expect_ok(amd64::emit_stack_module("generated", restored), "stack"),
+        ],
+    ) {
+        testing::assert(emitted.assembly.contains("DATA ·Table+0(SB)/4, $16810239"));
+        testing::assert(emitted.assembly.contains("DATA ·Table+4(SB)/1, $2"));
+        testing::assert(emitted.assembly.contains("GLOBL ·Table(SB), RODATA|NOPTR, $8"));
+        testing::assert(emitted.assembly.contains("GLOBL ·Counter(SB), NOPTR, $5"));
+    }
+}

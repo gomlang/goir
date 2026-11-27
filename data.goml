@@ -1,0 +1,93 @@
+package goir;
+
+#[derive(PartialEq, Eq)]
+pub struct DataId {
+    owner: Ref[()],
+    slot: isize,
+    symbol: string,
+}
+
+impl DataId {
+    pub fn index(self: DataId) -> isize {
+        self.slot
+    }
+
+    pub fn name(self: DataId) -> string {
+        self.symbol
+    }
+}
+
+pub struct DataObject {
+    pub id: DataId,
+    pub align: isize,
+    pub readonly: bool,
+    initial: Vec[u8],
+}
+
+impl DataObject {
+    pub fn initial_bytes(self: DataObject) -> Vec[u8] {
+        copy_vec(self.initial)
+    }
+
+    pub fn size(self: DataObject) -> isize {
+        self.initial.len()
+    }
+}
+
+impl ModuleBuilder {
+    pub fn define_data(
+        self: ModuleBuilder,
+        name: string,
+        initial: Vec[u8],
+        align: isize,
+        readonly: bool,
+    ) -> Result[DataId, Error] {
+        self.require_open()?;
+        if name.len() == 0 || name.len() > 128 || align < 1 || align > 8
+            || (align & (align - 1)) != 0 {
+            return Result::Err(
+                error(ErrorKind::InvalidArgument, "invalid data symbol or alignment"),
+            )
+        }
+        if initial.is_empty() || initial.len() > 1048576 - self.data_bytes.get()
+            || self.module.data_objects.len() >= 4096 {
+            return Result::Err(error(ErrorKind::LimitExceeded, "invalid data section size"))
+        }
+        for target in self.module.targets {
+            if name == target.name() {
+                return Result::Err(error(ErrorKind::InvalidArgument, "duplicate module symbol"))
+            }
+        }
+        for object in self.module.data_objects {
+            if name == object.id.name() {
+                return Result::Err(error(ErrorKind::InvalidArgument, "duplicate module symbol"))
+            }
+        }
+        let id = DataId {
+            owner: self.module.identity,
+            slot: self.module.data_objects.len(),
+            symbol: name,
+        };
+        self.module.data_objects.push(
+            DataObject { id, align, readonly, initial: copy_vec(initial) },
+        );
+        self.data_bytes.set(self.data_bytes.get() + initial.len());
+        Result::Ok(id)
+    }
+}
+
+impl Module {
+    pub fn data_section(self: Module) -> Vec[DataObject] {
+        copy_vec(self.data_objects)
+    }
+
+    pub fn data(self: Module, id: DataId) -> Result[DataObject, Error] {
+        if !ptr_eq(self.identity, id.owner) {
+            return Result::Err(error(ErrorKind::WrongFunction, "data belongs to another module"))
+        }
+        if id.slot < 0 || id.slot >= self.data_objects.len() || self.data_objects[id.slot].id != id {
+            return Result::Err(error(ErrorKind::InvalidHandle, "invalid data handle"))
+        }
+        Result::Ok(self.data_objects[id.slot])
+    }
+}

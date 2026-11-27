@@ -357,6 +357,7 @@ impl Module {
         let module = Module {
             identity: self.identity,
             targets: copy_vec(self.targets),
+            data_objects: self.data_objects,
             definitions,
         };
         verify_module(module)?;
