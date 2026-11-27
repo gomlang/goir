@@ -241,8 +241,8 @@ pub struct Limits {
 impl Limits {
     pub fn standard() -> Limits {
         Limits {
-            max_blocks: 256,
-            max_values: 4096,
+            max_blocks: 16384,
+            max_values: 262144,
             max_block_parameters: 256,
             max_signature_values: 256,
             max_verify_steps: 10000000,
@@ -339,6 +339,17 @@ impl Function {
         self.values.len()
     }
 
+    pub fn block_count(self: Function) -> isize {
+        self.body.len()
+    }
+
+    pub fn block_view(self: Function, index: isize) -> Result[BlockView, Error] {
+        if index < 0 || index >= self.body.len() {
+            return Result::Err(error(ErrorKind::InvalidHandle, "block index outside function"))
+        }
+        Result::Ok(BlockView { data: self.body[index] })
+    }
+
     pub fn blocks(self: Function) -> Vec[BlockData] {
         let output = Vec::new();
         for block in self.body {
@@ -350,6 +361,31 @@ impl Function {
     pub fn value_type(self: Function, value: Value) -> Result[Type, Error] {
         check_value(self, value)?;
         Result::Ok(self.values[value.slot].ty)
+    }
+}
+
+pub struct BlockView {
+    data: BlockData,
+}
+
+impl BlockView {
+    pub fn parameters(self: BlockView) -> Vec[Value] {
+        copy_vec(self.data.parameters)
+    }
+
+    pub fn instruction_count(self: BlockView) -> isize {
+        self.data.instructions.len()
+    }
+
+    pub fn instruction(self: BlockView, index: isize) -> Result[Instruction, Error] {
+        if index < 0 || index >= self.instruction_count() {
+            return Result::Err(error(ErrorKind::InvalidHandle, "instruction index outside block"))
+        }
+        Result::Ok(copy_instruction(self.data.instructions[index]))
+    }
+
+    pub fn terminator(self: BlockView) -> Option[Terminator] {
+        self.data.terminator.map(|term| copy_terminator(term))
     }
 }
 

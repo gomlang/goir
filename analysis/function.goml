@@ -68,7 +68,6 @@ fn build_analysis(function: ir::Function, budget: Ref[isize], scratch: Scratch) 
     Analysis,
     ir::Error,
 ] {
-    let blocks = function.blocks();
     let adjacency = Vec::new();
     let references: Vec[Vec[Use]] = Vec::new();
     let definitions = Vec::new();
@@ -77,16 +76,16 @@ fn build_analysis(function: ir::Function, budget: Ref[isize], scratch: Scratch) 
         references.push(Vec::new());
         definitions.push(Definition { block: -1, position: -1 });
     }
-    for block in blocks {
+    for index in 0..function.block_count() {
         spend(budget)?;
-        let index = block.id.index();
-        for parameter in block.parameters {
+        let block = function.block_view(index)?;
+        for parameter in block.parameters() {
             spend(budget)?;
             definitions[parameter.index()] = Definition { block: index, position: -1 };
         }
-        for position in 0..block.instructions.len() {
+        for position in 0..block.instruction_count() {
             spend(budget)?;
-            let instruction = block.instructions[position];
+            let instruction = block.instruction(position)?;
             for result in instruction.results {
                 spend(budget)?;
                 definitions[result.index()] = Definition { block: index, position };
@@ -98,10 +97,10 @@ fn build_analysis(function: ir::Function, budget: Ref[isize], scratch: Scratch) 
                 budget,
             )?;
         }
-        let term = block.terminator.ok_or(
+        let term = block.terminator().ok_or(
             ir::error(ir::ErrorKind::ControlFlow, "analysis block is missing terminator"),
         )?;
-        let position = block.instructions.len();
+        let position = block.instruction_count();
         let values = match term {
             Return(values) => values,
             Branch(condition, _, _) => Vec::from_array([condition]),

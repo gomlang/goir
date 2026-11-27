@@ -61,6 +61,17 @@ fn public_vectors_cannot_mutate_finished_functions() -> () {
     testing::assert_ok(builder.ret(returned));
     returned.clear();
     let function = testing::expect_ok(builder.finish(), "finish");
+    testing::assert_eq(function.block_count(), 1);
+    testing::assert_err(function.block_view(-1));
+    testing::assert_err(function.block_view(1));
+    let view = testing::expect_ok(function.block_view(0), "entry view");
+    view.parameters().clear();
+    testing::assert_eq(view.instruction_count(), 0);
+    testing::assert_err(view.instruction(0));
+    match view.terminator() {
+        Some(ir::Terminator::Return(values)) => values.clear(),
+        _ => testing::assert(false),
+    }
     let blocks = function.blocks();
     blocks[0].parameters.clear();
     blocks[0].instructions.clear();
