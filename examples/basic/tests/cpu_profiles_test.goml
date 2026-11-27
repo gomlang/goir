@@ -1,0 +1,152 @@
+package tests;
+
+use ecosystem::goir as ir;
+use ecosystem::goir::amd64;
+use ecosystem::goir::regalloc;
+use std::crypto::hash;
+use std::crypto::rand;
+use std::fs;
+use std::path;
+use std::process;
+use std::testing;
+use std::time;
+use std::utf8;
+use utf8::BytesUtf8;
+
+fn profile_module() -> ir::Module {
+    let module = ir::ModuleBuilder::new();
+    for (name, ty) in Vec::from_array([("Integer32", ir::Type::I32), ("Integer64", ir::Type::I64)]) {
+        let signature = testing::expect_ok(
+            ir::Signature::new(Vec::from_array([ty, ty]), Vec::from_array([ty, ty, ty, ty, ty, ty])),
+            "signature",
+        );
+        let target = testing::expect_ok(module.declare(name, signature), "declare");
+        let b = testing::expect_ok(ir::Builder::for_function(target), "builder");
+        let p = testing::expect_ok(b.parameters(b.entry()), "parameters");
+        let out = Vec::new();
+        for op in Vec::from_array([ir::UnaryOp::Clz, ir::UnaryOp::Ctz, ir::UnaryOp::Popcnt]) {
+            out.push(testing::expect_ok(b.unary(op, p[0]), "count"));
+        }
+        for op in Vec::from_array([ir::BinaryOp::Shl, ir::BinaryOp::ShrU, ir::BinaryOp::ShrS]) {
+            out.push(testing::expect_ok(b.binary(op, p[0], p[1]), "shift"));
+        }
+        testing::assert_ok(b.ret(out));
+        testing::assert_ok(module.define(target, testing::expect_ok(b.finish(), "function")));
+    }
+    for (name, ty) in Vec::from_array([("Float32", ir::Type::F32), ("Float64", ir::Type::F64)]) {
+        let signature = testing::expect_ok(
+            ir::Signature::new(
+                Vec::from_array([ty, ty, ir::Type::Bool]),
+                Vec::from_array([ty, ty, ty]),
+            ),
+            "signature",
+        );
+        let target = testing::expect_ok(module.declare(name, signature), "declare");
+        let b = testing::expect_ok(ir::Builder::for_function(target), "builder");
+        let p = testing::expect_ok(b.parameters(b.entry()), "parameters");
+        let sum = testing::expect_ok(b.fbinary(ir::FloatOp::Sub, p[0], p[1]), "subtract");
+        let rounded = testing::expect_ok(b.funary(ir::FloatUnaryOp::Nearest, p[0]), "round");
+        let selected = testing::expect_ok(b.select(p[2], p[0], p[1]), "select");
+        testing::assert_ok(b.ret(Vec::from_array([sum, rounded, selected])));
+        testing::assert_ok(module.define(target, testing::expect_ok(b.finish(), "function")));
+    }
+    testing::expect_ok(module.finish(), "module")
+}
+
+#[test]
+fn amd64_profiles_execute_and_cross_link_go_abi0() -> () {
+    let module = profile_module();
+    let dir = path::join(
+        "_artifact",
+        "cpu-levels-" + hash::sha256(testing::expect_ok(rand::bytes(16), "dir")),
+    );
+    testing::assert_ok(fs::create_dir_all(dir));
+    testing::assert_ok(
+        fs::write_file_structured(
+            path::join(dir, "go.mod"),
+            "module goir-profile-test\n\ngo 1.26.0\n",
+        ),
+    );
+    let prefix = if fs::is_dir("examples/basic") {
+        "examples/basic/"
+    } else {
+        ""
+    };
+    let oracle = testing::expect_ok(
+        fs::read_file_structured(prefix + "tests/data/cpu_profiles.go.txt"),
+        "oracle",
+    );
+    testing::assert_ok(fs::write_file_structured(path::join(dir, "main.go"), oracle));
+    let host = run_go(dir, Vec::from_array(["env", "GOHOSTOS", "GOHOSTARCH"]));
+    for os in Vec::from_array(
+        [
+            amd64::OperatingSystem::Linux,
+            amd64::OperatingSystem::MacOS,
+            amd64::OperatingSystem::Windows,
+        ],
+    ) {
+        for (version, level) in Vec::from_array(
+            [("v1", amd64::CpuLevel::V1), ("v2", amd64::CpuLevel::V2), ("v3", amd64::CpuLevel::V3)],
+        ) {
+            let target = amd64::Target {
+                operating_system: os,
+                cpu_features: level.features(),
+                ..amd64::Target::standard(),
+            };
+            let pkg = testing::expect_ok(
+                amd64::emit_module_for_target_with_algorithm(
+                    "main",
+                    module,
+                    target,
+                    regalloc::Options::uniform(1),
+                    regalloc::Algorithm::Global,
+                ),
+                "target package",
+            );
+            for mnemonic in Vec::from_array(
+                ["POPCNTQ", "ROUNDSD", "ROUNDSS", "BLENDVPS", "BLENDVPD"],
+            ) {
+                testing::assert_eq(pkg.assembly.contains(mnemonic), level != amd64::CpuLevel::V1);
+            }
+            for mnemonic in Vec::from_array(
+                ["LZCNTL", "TZCNTQ", "SHLXL", "SHRXQ", "SARXQ", "VSUBSD", "VSUBSS"],
+            ) {
+                testing::assert_eq(pkg.assembly.contains(mnemonic), level == amd64::CpuLevel::V3);
+            }
+            testing::assert_ok(
+                fs::write_file_structured(path::join(dir, "generated.go"), pkg.declarations),
+            );
+            testing::assert_ok(
+                fs::write_file_structured(path::join(dir, "generated_amd64.s"), pkg.assembly),
+            );
+            let built = testing::expect_ok(
+                process::Command::new("go").args(
+                    Vec::from_array(["build", "-o", "oracle.exe", "."]),
+                ).current_dir(dir).env("CGO_ENABLED", "0").env("GOWORK", "off").env(
+                    "GOTOOLCHAIN",
+                    "local",
+                ).env("GOARCH", "amd64").env("GOOS", os.name()).env("GOAMD64", version).output_timeout_structured(
+                    time::Duration::from_seconds(120),
+                ),
+                "Go link",
+            );
+            if built.status().code().unwrap_or(-1) != 0 {
+                testing::fail(testing::expect_ok(built.stderr().to_string_utf8(), "link output"));
+            }
+            if host.trim() == os.name() + "\namd64" {
+                let run = testing::expect_ok(
+                    process::Command::new(path::join(dir, "oracle.exe")).output_timeout_structured(
+                        time::Duration::from_seconds(15),
+                    ),
+                    "native oracle",
+                );
+                let stderr = testing::expect_ok(run.stderr().to_string_utf8(), "oracle output");
+                if run.status().code().unwrap_or(-1) != 0
+                    && !stderr.contains("microarchitecture support") {
+                    testing::fail(stderr);
+                }
+            }
+        }
+    }
+    testing::assert_ok(fs::remove_dir_all(dir));
+}

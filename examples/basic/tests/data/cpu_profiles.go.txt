@@ -1,0 +1,57 @@
+package main
+
+import (
+	"math"
+	"math/bits"
+)
+
+func main() {
+	for _, a := range []int64{0, 1, -3, 0x123456787654321, -1 << 63} {
+		for _, b := range []int64{0, 1, 7, 31, 32, 63, 64, -1} {
+			x, y, z, l, r, s := Integer64(a, b)
+			n := uint(b) & 63
+			if x != int64(bits.LeadingZeros64(uint64(a))) || y != int64(bits.TrailingZeros64(uint64(a))) || z != int64(bits.OnesCount64(uint64(a))) || l != a<<n || r != int64(uint64(a)>>n) || s != a>>n {
+				panic("integer64")
+			}
+			aa, bb := int32(a), int32(b)
+			xx, yy, zz, ll, rr, ss := Integer32(aa, bb)
+			n &= 31
+			if xx != int32(bits.LeadingZeros32(uint32(aa))) || yy != int32(bits.TrailingZeros32(uint32(aa))) || zz != int32(bits.OnesCount32(uint32(aa))) || ll != aa<<n || rr != int32(uint32(aa)>>n) || ss != aa>>n {
+				panic("integer32")
+			}
+		}
+	}
+	for _, x := range []uint64{0, 1, 1 << 63, 0xfff0123456789012, math.Float64bits(-2.5), math.Float64bits(3.5)} {
+		a, b := math.Float64frombits(x), -1.25
+		for _, cond := range []bool{false, true} {
+			sub, round, sel := Float64(a, b, cond)
+			want := b
+			if cond {
+				want = a
+			}
+			rounded := math.RoundToEven(a)
+			if math.IsNaN(a) {
+				rounded = a
+			}
+			if (!math.IsNaN(a) && sub != a-b) || math.Float64bits(round) != math.Float64bits(rounded) || math.Float64bits(sel) != math.Float64bits(want) {
+				panic("float64")
+			}
+			aa, bb := float32(a), float32(b)
+			if math.IsNaN(a) {
+				aa = math.Float32frombits(0xff800123)
+			}
+			s, r, v := Float32(aa, bb, cond)
+			chosen := bb
+			if cond {
+				chosen = aa
+			}
+			w := float32(math.RoundToEven(float64(aa)))
+			if math.IsNaN(float64(aa)) {
+				w = aa
+			}
+			if (!math.IsNaN(float64(aa)) && s != aa-bb) || math.Float32bits(r) != math.Float32bits(w) || math.Float32bits(v) != math.Float32bits(chosen) {
+				panic("float32")
+			}
+		}
+	}
+}

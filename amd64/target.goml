@@ -27,7 +27,53 @@ pub enum CallingConvention {
 pub enum CpuFeature {
     SSE2,
     AVX,
+    SSE41,
+    POPCNT,
+    LZCNT,
+    BMI1,
+    BMI2,
     AVX2,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum CpuLevel {
+    V1,
+    V2,
+    V3,
+}
+
+impl CpuLevel {
+    pub fn features(self: CpuLevel) -> Vec[CpuFeature] {
+        let features = Vec::from_array([CpuFeature::SSE2]);
+        if self != CpuLevel::V1 {
+            features.push(CpuFeature::POPCNT);
+            features.push(CpuFeature::SSE41);
+        }
+        if self == CpuLevel::V3 {
+            features.extend(
+                Vec::from_array(
+                    [
+                        CpuFeature::AVX,
+                        CpuFeature::AVX2,
+                        CpuFeature::LZCNT,
+                        CpuFeature::BMI1,
+                        CpuFeature::BMI2,
+                    ],
+                ),
+            );
+        }
+        features
+    }
+}
+
+impl OperatingSystem {
+    pub fn name(self: OperatingSystem) -> string {
+        match self {
+            Linux => "linux",
+            Windows => "windows",
+            MacOS => "darwin",
+        }
+    }
 }
 
 pub struct Target {
@@ -56,9 +102,8 @@ impl Target {
     }
 
     pub fn validate(self: Target) -> Result[(), ir::Error] {
-        if self.operating_system != OperatingSystem::Linux
-            || self.architecture != Architecture::Amd64 {
-            return Result::Err(ir::error(ir::ErrorKind::Unsupported, "target requires Linux amd64"))
+        if self.architecture != Architecture::Amd64 {
+            return Result::Err(ir::error(ir::ErrorKind::Unsupported, "target requires amd64"))
         }
         if self.calling_convention != CallingConvention::ABI0 {
             return Result::Err(ir::error(ir::ErrorKind::Unsupported, "target requires Go ABI0"))
@@ -116,6 +161,25 @@ impl Target {
         Result::Ok(())
     }
 
+    pub fn lower_verified(self: Target, function: ir::VerifiedFunction) -> Result[
+        mach::Function,
+        ir::Error,
+    ] {
+        self.validate()?;
+        let features = self.cpu_features;
+        mach::lower_for_x86(
+            function,
+            mach::X86Features {
+                popcnt: features.contains(CpuFeature::POPCNT),
+                sse41: features.contains(CpuFeature::SSE41),
+                bmi1: features.contains(CpuFeature::BMI1),
+                bmi2: features.contains(CpuFeature::BMI2),
+                avx: features.contains(CpuFeature::AVX),
+                lzcnt: features.contains(CpuFeature::LZCNT),
+            },
+        )
+    }
+
     pub fn register_pool(self: Target, class: mach::RegClass) -> Result[Vec[string], ir::Error] {
         self.validate()?;
         let (base, count) = match class {
@@ -135,7 +199,14 @@ pub fn emit_for_target(function: ir::Function, target: Target, options: regalloc
     ir::Error,
 ] {
     target.validate_options(options)?;
-    emit_with_options(function, options)
+    emit_allocated_function(
+        regalloc::allocate_with_algorithm(
+            target.lower_verified(ir::verified(function)?)?,
+            options,
+            regalloc::Algorithm::Global,
+        )?,
+        true,
+    )
 }
 
 pub fn emit_module_for_target_with_algorithm(
@@ -146,5 +217,5 @@ pub fn emit_module_for_target_with_algorithm(
     algorithm: regalloc::Algorithm,
 ) -> Result[Package, ir::Error] {
     target.validate_options(options)?;
-    emit_module_with_algorithm(name, module, options, algorithm)
+    emit_target_module(name, module, options, algorithm, target)
 }

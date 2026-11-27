@@ -24,6 +24,11 @@ fn machine_text(instruction: mach::Instruction) -> string {
         FloatCompare { dst, cc, left, right } => f"{dst.debug()} = fcmp {cc.name()} {left.debug()}, {right.debug()}",
         FloatSelect { dst, condition, yes, no } => f"{dst.debug()} = float_select {condition.debug()}, {yes.debug()}, {no.debug()}",
         FloatUnary { dst, op, value } => f"{dst.debug()} = {op.name()} {value.debug()}",
+        CountBits { dst, op, value } => f"{dst.debug()} = hw_{op.name()} {value.debug()}",
+        RoundFloat { dst, op, value } => f"{dst.debug()} = round_{op.name()} {value.debug()}",
+        FloatBlend { dst, condition, yes, no } => f"{dst.debug()} = float_blend {condition.debug()}, {yes.debug()}, {no.debug()}",
+        VariableShift { dst, op, left, right } => f"{dst.debug()} = {op.name()}_bmi2 {left.debug()}, {right.debug()}",
+        FloatBinary3 { dst, op, left, right } => f"{dst.debug()} = {op.name()}_avx {left.debug()}, {right.debug()}",
         Unary { dst, op, value } => f"{dst.debug()} = {op.name()} {value.debug()}",
         Convert { dst, op, value } => f"{dst.debug()} = {op.name()} {value.debug()}",
         StackLoad { dst, slot } => f"{dst.debug()} = stack_load slot{slot.index()}",
@@ -72,8 +77,16 @@ pub fn machine_stage(
     options: regalloc::Options,
     algorithm: regalloc::Algorithm,
 ) -> Result[string, ir::Error] {
-    let machine = mach::lower(function)?;
-    let lines = Vec::from_array(["machine " + function.name()]);
+    selected_machine_stage(mach::lower(function)?, stage, options, algorithm)
+}
+
+pub fn selected_machine_stage(
+    machine: mach::Function,
+    stage: Stage,
+    options: regalloc::Options,
+    algorithm: regalloc::Algorithm,
+) -> Result[string, ir::Error] {
+    let lines = Vec::from_array(["machine " + machine.source().name()]);
     match stage {
         Lower => {
             for block in machine.blocks() {

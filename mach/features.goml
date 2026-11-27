@@ -1,0 +1,78 @@
+package mach;
+
+use ecosystem::goir as ir;
+
+#[derive(PartialEq, Eq)]
+pub struct X86Features {
+    pub popcnt: bool,
+    pub sse41: bool,
+    pub lzcnt: bool,
+    pub bmi1: bool,
+    pub bmi2: bool,
+    pub avx: bool,
+}
+
+impl X86Features {
+    pub fn baseline() -> X86Features {
+        X86Features {
+            popcnt: false,
+            sse41: false,
+            lzcnt: false,
+            bmi1: false,
+            bmi2: false,
+            avx: false,
+        }
+    }
+}
+
+fn select_features(instruction: Instruction, features: X86Features, types: Vec[ir::Type]) -> Instruction {
+    match instruction {
+        Unary { dst, op, value } => {
+            let full_width = types[dst.slot] == ir::Type::I32 || types[dst.slot] == ir::Type::I64;
+            if full_width
+                && match op {
+                    Popcnt => features.popcnt,
+                    Clz => features.lzcnt,
+                    Ctz => features.bmi1,
+                    Bswap => false,
+                } {
+                return Instruction::CountBits { dst, op, value }
+            }
+        },
+        FloatUnary { dst, op, value } => {
+            if features.sse41
+                && match op {
+                    Floor | Ceil | Trunc | Nearest => true,
+                    _ => false,
+                } {
+                return Instruction::RoundFloat { dst, op, value }
+            }
+        },
+        FloatSelect { dst, condition, yes, no } => {
+            if features.sse41 {
+                return Instruction::FloatBlend { dst, condition, yes, no }
+            }
+        },
+        Binary { dst, op, left, right } => {
+            let full_width = types[dst.slot] == ir::Type::I32 || types[dst.slot] == ir::Type::I64;
+            if features.bmi2 && full_width
+                && match op {
+                    Shl | ShrS | ShrU => true,
+                    _ => false,
+                } {
+                return Instruction::VariableShift { dst, op, left, right }
+            }
+        },
+        FloatBinary { dst, op, left, right } => {
+            if features.avx
+                && match op {
+                    Add | Sub | Mul | Div => true,
+                    _ => false,
+                } {
+                return Instruction::FloatBinary3 { dst, op, left, right }
+            }
+        },
+        _ => (),
+    }
+    instruction
+}

@@ -172,6 +172,34 @@ pub enum Instruction {
         left: Reg,
         right: Reg,
     },
+    CountBits {
+        dst: Reg,
+        op: ir::UnaryOp,
+        value: Reg,
+    },
+    RoundFloat {
+        dst: Reg,
+        op: ir::FloatUnaryOp,
+        value: Reg,
+    },
+    FloatBlend {
+        dst: Reg,
+        condition: Reg,
+        yes: Reg,
+        no: Reg,
+    },
+    VariableShift {
+        dst: Reg,
+        op: ir::BinaryOp,
+        left: Reg,
+        right: Reg,
+    },
+    FloatBinary3 {
+        dst: Reg,
+        op: ir::FloatOp,
+        left: Reg,
+        right: Reg,
+    },
     FloatSelect {
         dst: Reg,
         condition: Reg,
@@ -230,13 +258,16 @@ impl Instruction {
             } | FloatBinaryStack { dst, .. } | Binary { dst, .. } | BinaryImmediate { dst, .. } | Lea {
                 dst,
                 ..,
-            } | Compare { dst, .. } | Select { dst, .. } | FloatBinary { dst, .. } | FloatCompare {
+            } | CountBits { dst, .. } | RoundFloat { dst, .. } | FloatBlend { dst, .. } | VariableShift {
                 dst,
                 ..,
-            } | FloatSelect { dst, .. } | FloatUnary { dst, .. } | Unary { dst, .. } | Convert {
+            } | FloatBinary3 { dst, .. } | Compare { dst, .. } | Select { dst, .. } | FloatBinary {
                 dst,
                 ..,
-            } | StackLoad { dst, .. } => Vec::from_array([dst]),
+            } | FloatCompare { dst, .. } | FloatSelect { dst, .. } | FloatUnary { dst, .. } | Unary {
+                dst,
+                ..,
+            } | Convert { dst, .. } | StackLoad { dst, .. } => Vec::from_array([dst]),
             Load { dst, .. } => Vec::from_array([dst]),
             Store { .. } | StackStore { .. } => Vec::new(),
             CallIndirect { results, .. } | Call { results, .. } => copy_vec(results),
@@ -278,6 +309,13 @@ impl Instruction {
             FloatCompare { .. } => Vec::from_array(
                 [Constraint::Fixed(FixedReg::X0), Constraint::Fixed(FixedReg::X1)],
             ),
+            CountBits { .. } => Vec::from_array([Constraint::Any]),
+            RoundFloat { .. } => Vec::from_array([Constraint::Register]),
+            VariableShift { .. } => Vec::from_array([Constraint::Any, Constraint::Register]),
+            FloatBinary3 { .. } => Vec::from_array([Constraint::Register, Constraint::Any]),
+            FloatBlend { .. } => Vec::from_array(
+                [Constraint::Any, Constraint::Fixed(FixedReg::X1), Constraint::Fixed(FixedReg::X2)],
+            ),
             FloatSelect { .. } => Vec::from_array(
                 [Constraint::Any, Constraint::Fixed(FixedReg::X0), Constraint::Fixed(FixedReg::X1)],
             ),
@@ -316,6 +354,8 @@ impl Instruction {
             ),
             Unary { .. } | Compare { .. } | FloatCompare { .. } => Constraint::Fixed(FixedReg::AX),
             Select { .. } => Constraint::Reuse(1),
+            FloatBlend { .. } => Constraint::Fixed(FixedReg::X2),
+            RoundFloat { .. } => Constraint::Reuse(0),
             FloatUnary { .. } | FloatSelect { .. } => Constraint::Fixed(FixedReg::X0),
             CallIndirect { .. } | Call { .. } => Constraint::Any,
             _ => Constraint::Register,
@@ -352,6 +392,10 @@ impl Instruction {
                 ..,
             } => Vec::from_array(
                 [Clobber::Flags, Clobber::Fixed(FixedReg::AX), Clobber::Fixed(FixedReg::CX)],
+            ),
+            VariableShift { .. } | FloatBinary3 { .. } => Vec::new(),
+            FloatBlend { .. } => Vec::from_array(
+                [Clobber::Flags, Clobber::Fixed(FixedReg::AX), Clobber::Fixed(FixedReg::X0)],
             ),
             FunctionAddr { .. } | StackAddress { .. } | GlobalAddress { .. } | Immediate { .. } | Lea {
                 ..,
@@ -408,25 +452,32 @@ impl Instruction {
             FunctionAddr { .. } | StackAddress { .. } | GlobalAddress { .. } | Immediate { .. } | FloatImmediate {
                 ..,
             } | StackLoad { .. } => Vec::new(),
-            Binary { left, right, .. } | Divide { left, right, .. } | CheckedShift {
+            VariableShift { left, right, .. } | FloatBinary3 { left, right, .. } | Binary {
                 left,
                 right,
                 ..,
-            } | Compare { left, right, .. } | FloatBinary { left, right, .. } | FloatCompare {
+            } | Divide { left, right, .. } | CheckedShift { left, right, .. } | Compare {
                 left,
                 right,
                 ..,
-            } => Vec::from_array([left, right]),
+            } | FloatBinary { left, right, .. } | FloatCompare { left, right, .. } => Vec::from_array(
+                [left, right],
+            ),
             BinaryImmediate { left, .. } | BinaryStack { left, .. } | FloatBinaryStack { left, .. } => Vec::from_array(
                 [left],
             ),
-            FloatUnary { value, .. } | Unary { value, .. } | Lea { value, .. } | Convert {
+            CountBits { value, .. } | RoundFloat { value, .. } | FloatUnary { value, .. } | Unary {
                 value,
                 ..,
-            } | StackStore { value, .. } => Vec::from_array([value]),
-            Select { condition, yes, no, .. } | FloatSelect { condition, yes, no, .. } => Vec::from_array(
-                [condition, yes, no],
+            } | Lea { value, .. } | Convert { value, .. } | StackStore { value, .. } => Vec::from_array(
+                [value],
             ),
+            FloatBlend { condition, yes, no, .. } | Select { condition, yes, no, .. } | FloatSelect {
+                condition,
+                yes,
+                no,
+                ..,
+            } => Vec::from_array([condition, yes, no]),
             CallIndirect { pointer, arguments, .. } => {
                 let values = copy_vec(arguments);
                 values.push(pointer);

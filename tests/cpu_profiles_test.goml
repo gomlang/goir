@@ -1,0 +1,68 @@
+package tests;
+
+use ecosystem::goir as ir;
+use ecosystem::goir::amd64;
+use ecosystem::goir::cli;
+use ecosystem::goir::regalloc;
+use std::testing;
+
+#[test]
+fn target_cpu_selection_reaches_cli_snapshots_and_context() -> () {
+    let source = "function Count(i64) -> (i64) {\nblock0(v0: i64):\n    v1: i64 = popcnt v0\n    return v1\n}\n";
+    for os in Vec::from_array(["linux", "darwin", "windows"]) {
+        let profile = os + "-amd64-go1.26-abi0";
+        let request = testing::expect_ok(
+            cli::parse(
+                Vec::from_array(
+                    [
+                        "compile",
+                        "input",
+                        "--out",
+                        "output",
+                        "--target",
+                        profile,
+                        "--cpu",
+                        "x86-64-v2",
+                    ],
+                ),
+            ),
+            "request",
+        );
+        let artifacts = testing::expect_ok(cli::execute(request, source), "compile").artifacts;
+        testing::assert(artifacts[3].contents.contains("target=" + profile));
+        testing::assert(artifacts[1].contents.contains("POPCNTQ"));
+    }
+    let request = testing::expect_ok(
+        cli::parse(
+            Vec::from_array(
+                ["snapshot", "input", "--out", "output", "--cpu", "x86-64-v3", "--arg", "i64:129"],
+            ),
+        ),
+        "snapshot",
+    );
+    let stages = testing::expect_ok(cli::execute(request, source), "stages").artifacts;
+    testing::assert(stages[2].contents.contains("hw_popcnt"));
+    testing::assert(stages[3].contents.contains("hw_popcnt"));
+    testing::assert(stages[4].contents.contains("POPCNTQ"));
+    let module = testing::expect_ok(cli::read_program(source), "module");
+    let function = module.functions()[0];
+    let context = amd64::CompilerContext::new();
+    for quota in Vec::from_array([0, 1, 7]) {
+        for algorithm in Vec::from_array(
+            [regalloc::Algorithm::Global, regalloc::Algorithm::LinearScan],
+        ) {
+            let result = testing::expect_ok(
+                context.compile_for_target_with_algorithm(
+                    function,
+                    false,
+                    regalloc::Options::uniform(quota),
+                    request.target,
+                    algorithm,
+                ),
+                "profile",
+            );
+            testing::assert(result.compiled.assembly.contains("POPCNTQ"));
+            testing::assert_ok(regalloc::check(result.allocation));
+        }
+    }
+}

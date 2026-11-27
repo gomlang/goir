@@ -138,7 +138,7 @@ impl CompilerContext {
         let shared = self.analyses.analyze_verified(input, Ref::new(options.max_steps))?;
         let analysis_ns = phase.elapsed().as_nanoseconds();
         let phase = Instant::now();
-        let machine = mach::lower_verified(input)?;
+        let machine = target.lower_verified(input)?;
         let lowering_ns = phase.elapsed().as_nanoseconds();
         let profiled = regalloc::allocate_profiled_with_graph(
             machine,

@@ -1,7 +1,7 @@
 # goir
 
 `ecosystem::goir` is a GoML SSA library and an initial native code generator for
-the Go runtime. The current implementation targets Linux amd64, Go 1.26 and
+the Go runtime. The amd64 backend targets Linux, macOS and Windows using Go 1.26 and
 the Go assembler's ABI0 convention. It emits assembly function bodies and Go
 declarations that the ordinary Go toolchain assembles and links.
 
@@ -423,12 +423,14 @@ cross-block definition origins from machine IR and checks regional entry homes
 without trusting allocator liveness.
 
 `amd64::Target::standard()` selects Linux amd64, Go 1.26, ABI0, SSE2 and seven
-registers in each class. `validate` rejects unsupported OS/architecture/ABI/Go
-versions and inconsistent CPU feature lists. Integer and float pool caps can be
-configured independently; the current allocator option requests one count for
-both classes, which must fit both caps. AVX/AVX2 profiles still emit SSE2 scalar
-instructions. `emit_for_target`, `emit_module_for_target_with_algorithm` and
-context target methods validate this profile before producing output.
+registers in each class. The three operating systems use the same Go assembler
+symbol spelling and ABI0 layout. Set `Target.cpu_features` from
+`amd64::CpuLevel::V1.features()`, `V2.features()` or `V3.features()` for a
+minimum microarchitecture. V2 selects POPCNT, SSE4.1 integral rounding and
+branchless floating selects. V3 adds LZCNT/TZCNT, BMI2 variable shifts with a
+general register count, and AVX three-operand scalar arithmetic. The register
+allocator and its checker use the selected instruction's operand constraints.
+Target-aware module, function and context APIs also validate both register quotas.
 
 ## Reusable compilation context
 
@@ -550,7 +552,9 @@ for a multi-definition module and one typed `--arg` for each parameter. Lower,
 allocate and compile stages optimize by default; `--no-opt` selects original IR.
 `--integer-registers` and `--float-registers` set the class quotas independently.
 `--registers` sets both quotas together. `--package`, `--algorithm`, `--target` and `--cpu` select emission
-settings. Currently the only target profile is `linux-amd64-go1.26-abi0`.
+settings. The supported amd64 target profiles are `linux-amd64-go1.26-abi0`,
+`darwin-amd64-go1.26-abi0` and `windows-amd64-go1.26-abi0`. CPU level names
+are `x86-64-v1`, `x86-64-v2` and `x86-64-v3`.
 Floating arguments can use `f32bits:U32` or `f64bits:U64` to preserve NaNs and signed zero.
 
 `cli::parse` and `cli::execute` expose the command logic as library APIs;

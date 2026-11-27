@@ -179,6 +179,92 @@ fn allocated_instruction(
             place_at(operands[2].location, base),
             serial,
         ),
+        CountBits { op, dst, .. } => {
+            let opcode = match op {
+                Popcnt => "POPCNT",
+                Clz => "LZCNT",
+                Ctz => "TZCNT",
+                _ => return Err(ir::error(ir::ErrorKind::InvalidState, "unsupported bit count")),
+            };
+            let suffix = if function.register_type(dst)? == ir::Type::I32 {
+                "L"
+            } else {
+                "Q"
+            };
+            lines.push(
+                f"    {opcode}{suffix} " + place_at(operands[0].location, base) + ", "
+                    + place_at(operands[1].location, base),
+            );
+        },
+        RoundFloat { op, dst, .. } => {
+            let mode = match op {
+                Nearest => 0,
+                Floor => 1,
+                Ceil => 2,
+                Trunc => 3,
+                _ => return Err(ir::error(ir::ErrorKind::InvalidState, "unsupported rounding mode")),
+            };
+            let reg = place_at(operands[1].location, base);
+            let suffix = float_suffix(function.register_type(dst)?);
+            let label = serial.get();
+            serial.set(label + 1);
+            // ROUND quiets signaling NaNs. IR integral rounding preserves their original bits.
+            lines.push(f"    UCOMI{suffix} {reg}, {reg}");
+            lines.push(f"    JPS round_done{label}");
+            lines.push(f"    ROUND{suffix} ${mode}, {reg}, {reg}");
+            lines.push(f"round_done{label}:");
+        },
+        FloatBlend { dst, .. } => {
+            let opcode = if function.register_type(dst)? == ir::Type::F32 {
+                "BLENDVPS"
+            } else {
+                "BLENDVPD"
+            };
+            lines.push("    MOVQ " + place_at(operands[0].location, base) + ", AX");
+            lines.push("    NEGQ AX");
+            lines.push("    MOVQ AX, X0");
+            lines.push(f"    {opcode} X0, X1, X2");
+        },
+        VariableShift { op, dst, .. } => {
+            let opcode = match op {
+                Shl => "SHLX",
+                ShrU => "SHRX",
+                ShrS => "SARX",
+                _ => return Err(
+                    ir::error(ir::ErrorKind::InvalidState, "unsupported variable shift"),
+                ),
+            };
+            let suffix = if function.register_type(dst)? == ir::Type::I32 {
+                "L"
+            } else {
+                "Q"
+            };
+            lines.push(
+                f"    {opcode}{suffix} " + place_at(operands[1].location, base) + ", "
+                    + place_at(operands[0].location, base)
+                    + ", "
+                    + place_at(operands[2].location, base),
+            );
+        },
+        FloatBinary3 { op, dst, .. } => {
+            let opcode = match op {
+                Add => "VADD",
+                Sub => "VSUB",
+                Mul => "VMUL",
+                Div => "VDIV",
+                _ => return Err(
+                    ir::error(ir::ErrorKind::InvalidState, "unsupported AVX scalar operation"),
+                ),
+            };
+            lines.push(
+                "    " + opcode + float_suffix(function.register_type(dst)?) + " "
+                    + place_at(operands[1].location, base)
+                    + ", "
+                    + place_at(operands[0].location, base)
+                    + ", "
+                    + place_at(operands[2].location, base),
+            );
+        },
         FloatCompare { cc, left, .. } => float_compare(lines, cc, function.register_type(left)?),
         FloatSelect { .. } => {
             let label = serial.get();
@@ -471,6 +557,16 @@ pub fn emit_package_with_algorithm(
     options: regalloc::Options,
     algorithm: regalloc::Algorithm,
 ) -> Result[Package, ir::Error] {
+    emit_target_package(name, functions, options, algorithm, Target::standard())
+}
+
+fn emit_target_package(
+    name: string,
+    functions: Vec[ir::Function],
+    options: regalloc::Options,
+    algorithm: regalloc::Algorithm,
+    target: Target,
+) -> Result[Package, ir::Error] {
     abi::validate_identifier(name)?;
     if functions.is_empty() || functions.len() > 256 {
         return Result::Err(
@@ -496,7 +592,11 @@ pub fn emit_package_with_algorithm(
         }
         symbols.push(function.name());
         let compiled = emit_allocated_function(
-            regalloc::allocate_with_algorithm(mach::lower(function)?, options, algorithm)?,
+            regalloc::allocate_with_algorithm(
+                target.lower_verified(ir::verified(function)?)?,
+                options,
+                algorithm,
+            )?,
             false,
         )?;
         assembly.push(compiled.assembly);
@@ -521,6 +621,16 @@ pub fn emit_module_with_algorithm(
     module: ir::Module,
     options: regalloc::Options,
     algorithm: regalloc::Algorithm,
+) -> Result[Package, ir::Error] {
+    emit_target_module(name, module, options, algorithm, Target::standard())
+}
+
+fn emit_target_module(
+    name: string,
+    module: ir::Module,
+    options: regalloc::Options,
+    algorithm: regalloc::Algorithm,
+    target: Target,
 ) -> Result[Package, ir::Error] {
     ir::verify_module(module)?;
     for target in module.references() {
@@ -547,5 +657,5 @@ pub fn emit_module_with_algorithm(
             )
         }
     }
-    emit_data(module, emit_package_with_algorithm(name, module.functions(), options, algorithm)?)
+    emit_data(module, emit_target_package(name, module.functions(), options, algorithm, target)?)
 }

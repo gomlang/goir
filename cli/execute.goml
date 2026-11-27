@@ -133,8 +133,8 @@ pub fn execute(request: Request, source: string) -> Result[Output, ir::Error] {
                 let texts = Vec::new();
                 for function in module.functions() {
                     texts.push(
-                        filetest::machine_stage(
-                            function,
+                        filetest::selected_machine_stage(
+                            request.target.lower_verified(ir::verified(function)?)?,
                             request.stage,
                             request.options,
                             request.algorithm,
@@ -170,10 +170,18 @@ pub fn execute(request: Request, source: string) -> Result[Output, ir::Error] {
             imports.push(target.name());
         }
     }
+    let features = Vec::new();
+    for feature in request.target.cpu_features {
+        features.push(feature.debug());
+    }
     artifacts.push(
         Artifact {
             name: "target.txt",
-            contents: "target=linux-amd64-go1.26-abi0\nalgorithm=" + request.algorithm.debug()
+            contents: "target=" + request.target.operating_system.name()
+                + "-amd64-go1.26-abi0\ncpu_features="
+                + features.join(",")
+                + "\nalgorithm="
+                + request.algorithm.debug()
                 + f"\ninteger_registers={request.options.integer_registers}\nfloat_registers={request.options.float_registers}\noptimize={request.optimize}\nimports="
                 + imports.join(",")
                 + "\ninput_sha256="

@@ -40,10 +40,14 @@ pub fn lower(source: ir::Function) -> Result[Function, ir::Error] {
 }
 
 pub fn lower_verified(source: ir::VerifiedFunction) -> Result[Function, ir::Error] {
-    lower_source(source.function())
+    lower_for_x86(source, X86Features::baseline())
 }
 
-fn lower_source(source: ir::Function) -> Result[Function, ir::Error] {
+pub fn lower_for_x86(checked: ir::VerifiedFunction, features: X86Features) -> Result[
+    Function,
+    ir::Error,
+] {
+    let source = checked.function();
     let identity = Ref::new(());
     let blocks = source.blocks();
     let definitions: Vec[Option[ir::Operation]] = Vec::new();
@@ -299,8 +303,19 @@ fn lower_source(source: ir::Function) -> Result[Function, ir::Error] {
         body.push(Block { index: block.id.index(), parameters, instructions, terminator });
     }
     let selected = Vec::new();
+    let specialized = features != X86Features::baseline();
     for block in body {
-        selected.push(fold_private_stack_loads(block, uses));
+        let block = fold_private_stack_loads(block, uses);
+        if specialized {
+            for index in 0..block.instructions.len() {
+                block.instructions[index] = select_features(
+                    block.instructions[index],
+                    features,
+                    types,
+                );
+            }
+        }
+        selected.push(block);
     }
     compact(Function { source_value: source, identity, body: selected, types })
 }
@@ -342,6 +357,12 @@ fn map_instruction(instruction: Instruction, mapping: Vec[isize]) -> Instruction
         FloatImmediate { dst, bits } => Instruction::FloatImmediate {
             dst: map_reg(dst, mapping),
             bits,
+        },
+        VariableShift { dst, op, left, right } => Instruction::VariableShift {
+            dst: map_reg(dst, mapping),
+            op,
+            left: map_reg(left, mapping),
+            right: map_reg(right, mapping),
         },
         Binary { dst, op, left, right } => Instruction::Binary {
             dst: map_reg(dst, mapping),
@@ -396,6 +417,12 @@ fn map_instruction(instruction: Instruction, mapping: Vec[isize]) -> Instruction
             yes: map_reg(yes, mapping),
             no: map_reg(no, mapping),
         },
+        FloatBinary3 { dst, op, left, right } => Instruction::FloatBinary3 {
+            dst: map_reg(dst, mapping),
+            op,
+            left: map_reg(left, mapping),
+            right: map_reg(right, mapping),
+        },
         FloatBinary { dst, op, left, right } => Instruction::FloatBinary {
             dst: map_reg(dst, mapping),
             op,
@@ -408,13 +435,29 @@ fn map_instruction(instruction: Instruction, mapping: Vec[isize]) -> Instruction
             left: map_reg(left, mapping),
             right: map_reg(right, mapping),
         },
+        FloatBlend { dst, condition, yes, no } => Instruction::FloatBlend {
+            dst: map_reg(dst, mapping),
+            condition: map_reg(condition, mapping),
+            yes: map_reg(yes, mapping),
+            no: map_reg(no, mapping),
+        },
         FloatSelect { dst, condition, yes, no } => Instruction::FloatSelect {
             dst: map_reg(dst, mapping),
             condition: map_reg(condition, mapping),
             yes: map_reg(yes, mapping),
             no: map_reg(no, mapping),
         },
+        RoundFloat { dst, op, value } => Instruction::RoundFloat {
+            dst: map_reg(dst, mapping),
+            op,
+            value: map_reg(value, mapping),
+        },
         FloatUnary { dst, op, value } => Instruction::FloatUnary {
+            dst: map_reg(dst, mapping),
+            op,
+            value: map_reg(value, mapping),
+        },
+        CountBits { dst, op, value } => Instruction::CountBits {
             dst: map_reg(dst, mapping),
             op,
             value: map_reg(value, mapping),
