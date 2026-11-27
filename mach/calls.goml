@@ -6,7 +6,7 @@ use ecosystem::goir as ir;
 // stack-growth call from destroying an incoming register before the prologue saves it.
 
 pub struct CallContracts {
-    leaves: Vec[ir::FuncRef],
+    leaves: HashMap[string, ir::FuncRef],
 }
 
 fn small_leaf(function: ir::Function) -> bool {
@@ -30,27 +30,30 @@ fn small_leaf(function: ir::Function) -> bool {
 
 impl CallContracts {
     pub fn abi0() -> CallContracts {
-        CallContracts { leaves: Vec::new() }
+        CallContracts { leaves: HashMap::new() }
     }
 
     pub fn for_module(module: ir::Module) -> Result[CallContracts, ir::Error] {
-        let called = Vec::new();
+        let called = HashMap::new();
         for f in module.functions() {
             for block in f.blocks() {
                 for inst in block.instructions {
                     if let ir::Operation::Call(target, _) = inst.operation {
-                        if !target.is_imported() && !called.contains(target) {
-                            called.push(target);
+                        if !target.is_imported() {
+                            called.insert(target.index(), true);
                         }
                     }
                 }
             }
         }
-        let leaves = Vec::new();
-        for target in called {
+        let leaves = HashMap::new();
+        for target in module.references() {
+            if called.get(target.index()).is_none() {
+                continue
+            }
             if let Some(f) = module.function(target)? {
                 if small_leaf(f) {
-                    leaves.push(target);
+                    leaves.insert(target.name(), target);
                 }
             }
         }
@@ -67,12 +70,7 @@ impl Function {
     }
 
     pub fn preserves_call_lanes(self: Function) -> bool {
-        for leaf in self.calls.leaves {
-            if leaf.name() == self.source_value.name() {
-                return true
-            }
-        }
-        false
+        self.calls.leaves.get(self.source_value.name()).is_some()
     }
 }
 

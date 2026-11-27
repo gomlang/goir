@@ -40,7 +40,7 @@ impl Function {
 
     pub fn clobbers(self: Function, inst: Instruction) -> Vec[Clobber] {
         if let Instruction::Call { target, .. } = inst {
-            if self.calls.leaves.contains(target) {
+            if self.calls.leaves.get(target.name()) == Option::Some(target) {
                 let kept = Vec::new();
                 for clobber in inst.clobbers() {
                     if let Clobber::Register(lane) = clobber {
