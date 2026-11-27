@@ -50,6 +50,12 @@ checks symbol uniqueness and emits the assembler include once.
 The local module is ready for development and isolated downstream verification;
 registry dependencies track the repository default branch. Sources use `.goml`.
 
+## Module optimization
+
+`opt::optimize_module(module, level)` preserves public function handles. O1 converts self-tail calls to loops before the function pipeline. O2 also inlines small direct callees within an instruction-growth budget and prunes unreachable internal definitions. Declare public entry points with `ModuleBuilder::declare` and private helpers with `declare_internal` (text syntax `internal`). Address-taken helpers reachable from an entry point stay in the output.
+
+`opt::analyze_module(module, budget)` exposes direct callees, recursive components and transitive memory and trap effects. Imported and indirect calls have unknown effects. Call elimination, value numbering and loop hoisting require a pure callee that terminates and produces no fresh frame addresses. `ModuleOptions` controls the work budget, inline threshold and growth limit.
+
 ## IR and builder
 
 | Area | Supported API |

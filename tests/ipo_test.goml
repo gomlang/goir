@@ -93,3 +93,55 @@ fn module_effects_propagate_through_recursive_components_and_unknown_targets() -
         );
     }
 }
+
+#[test]
+fn inlining_preserves_addressable_frame_lifetimes() -> () {
+    let module = ir::ModuleBuilder::new();
+    let escape = testing::expect_ok(
+        module.declare_internal(
+            "Escape",
+            testing::expect_ok(
+                ir::Signature::new(Vec::new(), Vec::from_array([ir::Type::Ptr])),
+                "signature",
+            ),
+        ),
+        "escape",
+    );
+    let main = testing::expect_ok(
+        module.declare(
+            "Read",
+            testing::expect_ok(
+                ir::Signature::new(Vec::new(), Vec::from_array([ir::Type::I64])),
+                "signature",
+            ),
+        ),
+        "main",
+    );
+    let b = testing::expect_ok(ir::Builder::for_function(escape), "callee");
+    let slot = testing::expect_ok(b.addressable_slot(8, 8), "slot");
+    let address = testing::expect_ok(b.stack_addr(slot, 0), "escape address");
+    testing::assert_ok(b.ret(Vec::from_array([address])));
+    testing::assert_ok(module.define(escape, testing::expect_ok(b.finish(), "finish")));
+    let c = testing::expect_ok(ir::Builder::for_function(main), "caller");
+    let expired = testing::expect_ok(c.call(escape, Vec::new()), "invoke")[0];
+    let read = testing::expect_ok(
+        c.load(ir::Type::I64, expired, 0, 8, ir::MemExtend::Exact, ir::MemFlags::standard()),
+        "load",
+    );
+    testing::assert_ok(c.ret(Vec::from_array([read])));
+    testing::assert_ok(module.define(main, testing::expect_ok(c.finish(), "finish")));
+    let baseline = testing::expect_ok(module.finish(), "module");
+    let graph = testing::expect_ok(opt::analyze_module(baseline, Ref::new(2000)), "effects");
+    let effects = testing::expect_ok(graph.effects(main), "load effects");
+    testing::assert(effects.read_only() && effects.may_trap && !effects.pure());
+    let optimized = testing::expect_ok(
+        opt::optimize_module(baseline, opt::OptLevel::O2),
+        "optimize",
+    );
+    for m in Vec::from_array([baseline, optimized]) {
+        testing::assert_eq(
+            testing::expect_err(ir::interpret_module(m, main, Vec::new(), 100), "expired frame").kind,
+            ir::ErrorKind::ArithmeticTrap,
+        );
+    }
+}

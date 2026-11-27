@@ -22,6 +22,15 @@ struct InlineSite {
     benefit: isize,
 }
 
+fn private_frame(f: ir::Function) -> Result[bool, ir::Error] {
+    for slot in f.stack_slots() {
+        if f.stack_descriptor(slot)?.kind == ir::StackKind::Addressable {
+            return Ok(false)
+        }
+    }
+    Ok(true)
+}
+
 fn inline_function(
     input: ir::Function,
     definitions: Vec[Option[ir::Function]],
@@ -47,6 +56,11 @@ fn inline_function(
                     let body = definitions[id].ok_or(
                         ir::error(ir::ErrorKind::InvalidState, "missing inline definition"),
                     )?;
+                    if !private_frame(body)?
+                        || current.stack_slots().len() + body.stack_slots().len() > 4096
+                        || current.local_bytes() + body.local_bytes() + 7 > 1048576 {
+                        continue
+                    }
                     let cost = sizes[id];
                     let hot = weights[block.id.index()] > 1;
                     let factor = if hot || graph.sites[id] == 1 {
@@ -208,7 +222,8 @@ pub fn optimize_module_with_options(module: ir::Module, level: OptLevel, options
             let id = target.index();
             if let Some(input) = definitions[id] {
                 let mut current = input;
-                if graph.self_calls[id] && current.block_count() < current.limits().max_blocks {
+                if graph.self_calls[id] && private_frame(current)?
+                    && current.block_count() < current.limits().max_blocks {
                     current = ir::eliminate_self_tail_calls(ir::verified(current)?, target, budget)?;
                 }
                 if level == OptLevel::O2 && !graph.edges[id].is_empty() {

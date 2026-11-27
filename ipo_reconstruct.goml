@@ -47,7 +47,21 @@ fn clone_region(
     let values: Vec[Option[Value]] = Vec::new();
     let blocks: Vec[Option[Block]] = Vec::new();
     let base = dest.slots.len();
-    dest.slots.extend(source.slots);
+    let frame = Builder {
+        function: dest,
+        current: Ref::new(dest.body[0].id),
+        finished: Ref::new(false),
+    };
+    for desc in source.slots {
+        match desc.kind {
+            PrivateScalar(ty) => {
+                frame.stack_slot(ty)?;
+            },
+            Addressable => return Err(
+                error(ErrorKind::Unsupported, "addressable slot needs a distinct frame lifetime"),
+            ),
+        }
+    }
     for _ in source.values {
         charge(budget)?;
         values.push(None);
@@ -80,7 +94,15 @@ fn clone_region(
         if id == entry {
             for i in 0..source.slots.len() {
                 charge(budget)?;
-                let ty = source.slots[i];
+                let ty = match source.slots[i].kind {
+                    PrivateScalar(ty) => ty,
+                    Addressable => return Err(
+                        error(
+                            ErrorKind::Unsupported,
+                            "addressable slot needs a distinct frame lifetime",
+                        ),
+                    ),
+                };
                 let zero = ipo_value(dest, id, ty)?;
                 instructions.push(
                     Instruction {
