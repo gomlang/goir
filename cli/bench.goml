@@ -96,6 +96,7 @@ fn benchmark(request: Request, module: ir::Module) -> Result[Output, ir::Error] 
     let report = (rows.join("\n") + "\n").replace("\t", char_from_u32(9).unwrap_or(' ').to_string());
     Result::Ok(
         Output {
+            object: None,
             text: report,
             artifacts: Vec::from_array([Artifact { name: "pipeline-bench.tsv", contents: report }]),
         },

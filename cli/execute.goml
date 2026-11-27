@@ -16,6 +16,7 @@ pub struct Artifact {
 }
 
 pub struct Output {
+    pub object: Option[Vec[u8]],
     pub text: string,
     pub artifacts: Vec[Artifact],
 }
@@ -45,7 +46,7 @@ pub fn entry(module: ir::Module, name: string) -> Result[ir::FuncRef, ir::Error]
 pub fn execute(request: Request, source: string) -> Result[Output, ir::Error] {
     let artifacts = Vec::new();
     if request.command == Command::Help {
-        return Result::Ok(Output { text: help(), artifacts })
+        return Result::Ok(Output { object: None, text: help(), artifacts })
     }
     request.target.validate_options(request.options)?;
     if request.command == Command::Fuzz {
@@ -55,7 +56,11 @@ pub fn execute(request: Request, source: string) -> Result[Output, ir::Error] {
         );
         artifacts.push(Artifact { name: "case.txt", contents: fuzz::manifest(case) });
         return Result::Ok(
-            Output { text: f"seed {request.seed}: " + case.entry.name() + "\n", artifacts },
+            Output {
+                object: None,
+                text: f"seed {request.seed}: " + case.entry.name() + "\n",
+                artifacts,
+            },
         )
     }
     if request.command == Command::Snapshot {
@@ -84,18 +89,24 @@ pub fn execute(request: Request, source: string) -> Result[Output, ir::Error] {
             )?;
             artifacts.push(Artifact { name, contents: result.text });
         }
-        return Result::Ok(Output { text: "generated six phase snapshots\n", artifacts })
+        return Result::Ok(
+            Output { object: None, text: "generated six phase snapshots\n", artifacts },
+        )
     }
     let original = read_program(source)?;
     ir::verify_module(original)?;
     if request.command == Command::Check {
         return Result::Ok(
-            Output { text: f"verified {original.functions().len()} functions\n", artifacts },
+            Output {
+                object: None,
+                text: f"verified {original.functions().len()} functions\n",
+                artifacts,
+            },
         )
     }
     let mut module = original;
     if request.command == Command::Dump && request.stage == filetest::Stage::Verify {
-        return Result::Ok(Output { text: reader::display_module(module)?, artifacts })
+        return Result::Ok(Output { object: None, text: reader::display_module(module)?, artifacts })
     }
     if request.command == Command::Bench {
         return benchmark(request, module)
@@ -124,7 +135,7 @@ pub fn execute(request: Request, source: string) -> Result[Output, ir::Error] {
         for value in values {
             texts.push(datum_text(value));
         }
-        return Result::Ok(Output { text: texts.join("\n") + "\n", artifacts })
+        return Result::Ok(Output { object: None, text: texts.join("\n") + "\n", artifacts })
     }
     if request.command == Command::Dump {
         let text = match request.stage {
@@ -153,7 +164,7 @@ pub fn execute(request: Request, source: string) -> Result[Output, ir::Error] {
             )?.assembly,
             Run => return Result::Err(invalid("run is a separate command")),
         };
-        return Result::Ok(Output { text, artifacts })
+        return Result::Ok(Output { object: None, text, artifacts })
     }
     let output = isa::emit_module_at(
         request.package_name,
@@ -202,5 +213,12 @@ pub fn execute(request: Request, source: string) -> Result[Output, ir::Error] {
                 + "\n",
         },
     );
-    Result::Ok(Output { text: "generated Go package " + request.package_name + "\n", artifacts })
+    let object: Option[Vec[u8]] = if request.emit_object {
+        Some(isa::object_from_assembly(module, request.target, output.assembly)?)
+    } else {
+        None
+    };
+    Result::Ok(
+        Output { object, text: "generated Go package " + request.package_name + "\n", artifacts },
+    )
 }

@@ -1,0 +1,75 @@
+package isa;
+
+use ecosystem::goir as ir;
+use module::native;
+use module::nativeasm;
+use module::regalloc;
+use module::target as profile;
+
+pub fn object_from_assembly(module: ir::Module, target: profile::TargetIsa, assembly: string) -> Result[
+    Vec[u8],
+    ir::Error,
+] {
+    let assembled = nativeasm::assemble_package(target, assembly)?;
+    let visibility = HashMap::new();
+    for f in module.references() {
+        visibility.set(f.name(), !f.is_internal() && !f.is_imported());
+    }
+    let definitions = HashMap::new();
+    for d in module.data_section() {
+        definitions.set(d.id.name(), d);
+    }
+    let functions = Vec::new();
+    for f in assembled.functions {
+        let mut name = f.code.symbol;
+        if name.ends_with("<ABIInternal>") {
+            let parts = name.byte_slice(0, name.len() - "<ABIInternal>".len()).split(".");
+            name = parts[parts.len() - 1];
+        }
+        functions.push(
+            native::ObjectFunction {
+                code: f.code,
+                exported: visibility.get(name).unwrap_or(false),
+                unwind_rows: Some(f.unwind),
+            },
+        );
+    }
+    let data = Vec::new();
+    for d in assembled.data {
+        let declared = definitions.get(d.symbol);
+        data.push(
+            native::ObjectData {
+                name: d.symbol,
+                bytes: d.bytes,
+                relocations: d.relocations,
+                align: match declared {
+                    Some(object) => object.align,
+                    None => d.align,
+                },
+                exported: declared.is_some(),
+                readonly: d.flags.contains("RODATA"),
+            },
+        );
+    }
+    let format = match target.operating_system {
+        Linux => native::ObjectFormat::Elf64,
+        MacOS => native::ObjectFormat::MachO64,
+        Windows => native::ObjectFormat::Coff,
+    };
+    native::write_module_object(
+        native::ObjectModule { architecture: target.architecture, functions, data },
+        format,
+    )
+}
+
+pub fn emit_object_at(
+    name: string,
+    import_path: string,
+    module: ir::Module,
+    target: profile::TargetIsa,
+    options: regalloc::Options,
+    algorithm: regalloc::Algorithm,
+) -> Result[Vec[u8], ir::Error] {
+    let assembled = emit_module_at(name, import_path, module, target, options, algorithm)?;
+    object_from_assembly(module, target, assembled.assembly)
+}

@@ -723,7 +723,9 @@ just ecosystem-test goir
 
 ## Object files and JIT execution
 
-`native::Code` carries text bytes, named relocations and source positions. Pass a code image to `native::elf64`, `native::macho64` or `native::coff` to obtain a relocatable object in memory. ELF output includes a DWARF line program for annotated code. An emitter with changing stack state can supply CFA and return-address transitions to `elf64_with_unwind`.
+Run `goir compile INPUT --out DIR --emit-object` to write `module.o` on Linux or macOS targets and `module.obj` on Windows targets. The object uses the selected Go calling convention and target architecture. It contains the complete module, including internal and exported functions, aligned read-only and writable data, symbol relocations, DWARF line records and frame unwind information. Windows objects also contain native exception tables. Functions that reference the Go runtime require a compatible runtime and its Go metadata at link and execution time.
+
+Library callers can obtain the same bytes with `isa::emit_object_at`. Emitters that supply their own machine code and frame rows can use `native::write_module_object` with an `ObjectModule`. The single-function `native::elf64`, `native::macho64` and `native::coff` entry points remain available.
 
 `jit::compile(function, target)` returns a host image. Call `image.run(words)` with one word per input and close the image after use. `jit::compile_module(module, entry, target, frames)` links direct calls, including recursion, with an explicit frame limit. This entry point uses a separate word-array calling convention for unmanaged code. Unsupported IR returns a compilation error. The runtime applies relocations to writable pages, flushes the instruction cache and switches the mapping to read/execute before publication.
 

@@ -211,3 +211,42 @@ fn cli_snapshots_match_generated_goldens_and_bench_reports_are_tabular() -> () {
     testing::assert_err(filetest::assert_ordered(output, Vec::from_array([""])));
     testing::assert_err(filetest::assert_exact(output, "first different\n"));
 }
+
+#[test]
+fn cli_emits_target_native_module_objects() -> () {
+    let source = "function Identity(i64) -> (i64) {\nblock0(v0: i64):\nreturn v0\n}";
+    for os in Vec::from_array(["linux", "darwin", "windows"]) {
+        for arch in Vec::from_array(["amd64", "arm64"]) {
+            for abi in Vec::from_array(["abi0", "abiinternal"]) {
+                let target = os + "-" + arch + "-go1.26-" + abi;
+                let request = testing::expect_ok(
+                    cli::parse(
+                        Vec::from_array(
+                            [
+                                "compile",
+                                "input",
+                                "--out",
+                                "out",
+                                "--emit-object",
+                                "--target",
+                                target,
+                            ],
+                        ),
+                    ),
+                    "object target",
+                );
+                let result = testing::expect_ok(cli::execute(request, source), target);
+                let object = testing::expect_some(result.object, target);
+                let magic: u8 = if os == "linux" {
+                    127
+                } else if os == "darwin" {
+                    207
+                } else {
+                    100
+                };
+                testing::assert_eq(object[0], magic);
+                testing::assert(object.len() > 300);
+            }
+        }
+    }
+}

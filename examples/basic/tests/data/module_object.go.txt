@@ -7,6 +7,9 @@ import (
 	"debug/pe"
 	"encoding/binary"
 	"fmt"
+	"os"
+	"os/exec"
+	"runtime"
 )
 
 func check(ok bool, message string) {
@@ -28,6 +31,31 @@ func lines(b []byte) {
 		remaining = remaining[n:]
 	}
 	check(len(remaining) == 0, "extra DWARF units")
+}
+func run(tool string, args ...string) {
+	out, err := exec.Command(tool, args...).CombinedOutput()
+	if err != nil {
+		panic(fmt.Sprintf("%s %v: %v: %s", tool, args, err, out))
+	}
+}
+func link(arch string) {
+	if lld, err := exec.LookPath("ld64.lld"); err == nil {
+		m := map[string]string{"amd64": "x86_64", "arm64": "arm64"}[arch]
+		run(lld, "-arch", m, "-platform_version", "macos", "14", "14", "-dylib", arch+".macho", "-o", arch+".dylib")
+	}
+	if lld, err := exec.LookPath("lld-link"); err == nil {
+		run(lld, "/dll", "/noentry", "/out:"+arch+".dll", arch+".coff")
+	}
+	if runtime.GOOS == "linux" && arch == runtime.GOARCH {
+		if cc, err := exec.LookPath("cc"); err == nil {
+			err = os.WriteFile("harness.c", []byte("extern int Entry(void); extern unsigned char *Current; int main(void){return Entry()!=42 || *Current!=12;}"), 0600)
+			if err != nil {
+				panic(err)
+			}
+			run(cc, "-no-pie", "harness.c", arch+".elf", "-o", "module-execution")
+			run("./module-execution")
+		}
+	}
 }
 func main() {
 	for _, arch := range []string{"amd64", "arm64"} {
@@ -59,6 +87,7 @@ func main() {
 		check(c.Section(".rdata").Characteristics&0xf00000 == 0x600000 && c.Section(".data").Characteristics&pe.IMAGE_SCN_MEM_WRITE != 0, "COFF data flags")
 		check(len(c.Section(".data").Relocs) == 1 && len(c.Section(".pdata").Relocs) >= 2 && len(c.Section(".eh_frame").Relocs) == 2, "COFF unwind relocations")
 		lines(must(c.Section(".debug_line").Data()))
+		link(arch)
 		fmt.Println(arch, "ok")
 	}
 }
