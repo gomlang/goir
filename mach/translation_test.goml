@@ -99,3 +99,362 @@ fn immediate_and_scaled_address_selection_preserves_boundary_bits() -> () {
         }
     }
 }
+
+#[test]
+fn fused_divrem_keeps_signedness_result_order_and_divide_by_zero() -> () {
+    let owner = Ref::new(());
+    let regs: Vec[Reg] = Vec::new();
+    for i in 0..4 {
+        regs.push(Reg { owner, slot: i, class_value: RegClass::Integer });
+    }
+    for signed in Vec::from_array([true, false]) {
+        let div = if signed {
+            ir::BinaryOp::DivS
+        } else {
+            ir::BinaryOp::DivU
+        };
+        let rem = if signed {
+            ir::BinaryOp::RemS
+        } else {
+            ir::BinaryOp::RemU
+        };
+        for reversed in Vec::from_array([false, true]) {
+            let input = Block {
+                index: 0,
+                parameters: Vec::new(),
+                locations: Vec::from_array([None, None]),
+                terminator_location: None,
+                terminator: Terminator::Return(Vec::from_array([regs[2], regs[3]])),
+                instructions: Vec::from_array(
+                    [
+                        Instruction::Divide {
+                            dst: regs[2],
+                            op: if reversed {
+                                rem
+                            } else {
+                                div
+                            },
+                            left: regs[0],
+                            right: regs[1],
+                        },
+                        Instruction::Divide {
+                            dst: regs[3],
+                            op: if reversed {
+                                div
+                            } else {
+                                rem
+                            },
+                            left: regs[0],
+                            right: regs[1],
+                        },
+                    ],
+                ),
+            };
+            let output = fold_division_pairs(input);
+            testing::assert(output.instructions.len() == 1 && output.locations.len() == 1);
+            match output.instructions[0] {
+                DivRem { quotient, remainder, left, right, signed: sign } => {
+                    testing::assert(sign == signed && left == regs[0] && right == regs[1]);
+                    for ty in Vec::from_array(
+                        [ir::Type::I8, ir::Type::I16, ir::Type::I32, ir::Type::I64],
+                    ) {
+                        let mask: u64 = 0xffffffffffffffff >> (64 - ty.integer_width()).to_isize();
+                        let min = ~(mask >> 1).to_i64();
+                        for n in Vec::from_array([min, -7, -1, 0, 1, 7, (mask >> 1).to_i64()]) {
+                            for d in Vec::from_array([-7, -1, 0, 1, 7]) {
+                                let a = ir::datum_from_bits(ty, n);
+                                let b = ir::datum_from_bits(ty, d);
+                                let ans = Vec::from_array(
+                                    [
+                                        ir::evaluate_binary(
+                                            if reversed {
+                                                rem
+                                            } else {
+                                                div
+                                            },
+                                            a,
+                                            b,
+                                        ),
+                                        ir::evaluate_binary(
+                                            if reversed {
+                                                div
+                                            } else {
+                                                rem
+                                            },
+                                            a,
+                                            b,
+                                        ),
+                                    ],
+                                );
+                                if d == 0 {
+                                    testing::assert(ans[0].is_err() && ans[1].is_err());
+                                    continue;
+                                }
+                                let x = n.to_u64() & mask;
+                                let y = d.to_u64() & mask;
+                                let q = if !sign {
+                                    (x / y).to_i64()
+                                } else if n == min && d == -1 {
+                                    min
+                                } else {
+                                    n / d
+                                };
+                                let r = if !sign {
+                                    (x % y).to_i64()
+                                } else if d == -1 {
+                                    0
+                                } else {
+                                    n % d
+                                };
+                                testing::assert_eq(
+                                    testing::expect_ok(ans[quotient.slot - 2], "quotient"),
+                                    ir::datum_from_bits(ty, q),
+                                );
+                                testing::assert_eq(
+                                    testing::expect_ok(ans[remainder.slot - 2], "remainder"),
+                                    ir::datum_from_bits(ty, r),
+                                );
+                            }
+                        }
+                    }
+                },
+                _ => testing::fail("division pair did not fuse"),
+            }
+        }
+    }
+}
+
+#[test]
+fn fused_float_branches_keep_unordered_direction_on_both_targets() -> () {
+    for ty in Vec::from_array([ir::Type::F32, ir::Type::F64]) {
+        for cond in Vec::from_array(
+            [ir::FloatCC::Equal, ir::FloatCC::NotEqual, ir::FloatCC::Less, ir::FloatCC::LessEqual],
+        ) {
+            let b = testing::expect_ok(
+                ir::Builder::new(
+                    "Fused",
+                    Vec::from_array([ty, ty]),
+                    Vec::from_array([ir::Type::I64]),
+                ),
+                "builder",
+            );
+            let params = testing::expect_ok(b.parameters(b.entry()), "params");
+            let yes = testing::expect_ok(b.append_block(Vec::new()), "yes");
+            let no = testing::expect_ok(b.append_block(Vec::new()), "no");
+            let predicate = testing::expect_ok(b.fcmp(cond, params[0], params[1]), "compare");
+            testing::assert_ok(
+                b.branch(
+                    predicate,
+                    ir::Edge { target: yes, arguments: Vec::new() },
+                    ir::Edge { target: no, arguments: Vec::new() },
+                ),
+            );
+            for (block, n) in Vec::from_array([(yes, 1), (no, 2)]) {
+                testing::assert_ok(b.switch_to(block));
+                let value = testing::expect_ok(b.iconst(n), "return");
+                testing::assert_ok(b.ret(Vec::from_array([value])));
+            }
+            let source = testing::expect_ok(b.finish(), "function");
+            let checked = testing::expect_ok(ir::verified(source), "verify");
+            for machine in Vec::from_array(
+                [
+                    testing::expect_ok(lower_verified(checked), "amd64"),
+                    testing::expect_ok(lower_for_arm64(checked), "arm64"),
+                ],
+            ) {
+                let entry = machine.blocks()[0];
+                match entry.terminator {
+                    FloatCompareBranch { cc, left, right, yes: t, no: f } => {
+                        testing::assert(entry.instructions.is_empty());
+                        let numbers = Vec::from_array(
+                            [
+                                float64_from_bits(0x7ff8000000000042),
+                                float64_from_bits(0x7ff0000000000000),
+                                float64_from_bits(0xfff0000000000000),
+                                -1.0,
+                                -0.0,
+                                0.0,
+                                1.0,
+                            ],
+                        );
+                        for a in numbers {
+                            for c in numbers {
+                                let inputs = Vec::from_array([a, c]);
+                                let l = inputs[left.slot];
+                                let r = inputs[right.slot];
+                                let taken = match cc {
+                                    Equal => l == r,
+                                    NotEqual => l != r,
+                                    Less => l < r,
+                                    LessEqual => l <= r,
+                                };
+                                let arg = Vec::new();
+                                for v in inputs {
+                                    arg.push(
+                                        if ty == ir::Type::F32 {
+                                            ir::Datum::F32(v.to_f32())
+                                        } else {
+                                            ir::Datum::F64(v)
+                                        },
+                                    );
+                                }
+                                let expected = testing::expect_ok(
+                                    ir::interpret(source, arg, 100),
+                                    "interpret",
+                                )[0];
+                                testing::assert_eq(
+                                    expected,
+                                    ir::Datum::I64(
+                                        (if taken {
+                                            t.target
+                                        } else {
+                                            f.target
+                                        }).to_i64(),
+                                    ),
+                                );
+                            }
+                        }
+                    },
+                    _ => testing::fail("compare branch did not fuse"),
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn stack_source_fusions_preserve_operand_order_and_second_uses() -> () {
+    let b = testing::expect_ok(ir::Builder::new("Slots", Vec::new(), Vec::new()), "builder");
+    let slot = testing::expect_ok(b.stack_slot(ir::Type::I64), "slot");
+    let owner = Ref::new(());
+    let input = Reg { owner, slot: 0, class_value: RegClass::Integer };
+    let loaded = Reg { owner, slot: 1, class_value: RegClass::Integer };
+    let result = Reg { owner, slot: 2, class_value: RegClass::Integer };
+    let load = Instruction::StackLoad { dst: loaded, slot };
+    let uses = Vec::from_array([1, 1, 0]);
+    for op in Vec::from_array(
+        [
+            ir::BinaryOp::Add,
+            ir::BinaryOp::Sub,
+            ir::BinaryOp::Mul,
+            ir::BinaryOp::And,
+            ir::BinaryOp::Or,
+            ir::BinaryOp::Xor,
+        ],
+    ) {
+        for flip in Vec::from_array([false, true]) {
+            let ins = Instruction::Binary {
+                dst: result,
+                op,
+                left: if flip {
+                    loaded
+                } else {
+                    input
+                },
+                right: if flip {
+                    input
+                } else {
+                    loaded
+                },
+            };
+            let candidate = match_private_stack_load(load, ins, uses);
+            if flip && op == ir::BinaryOp::Sub {
+                testing::assert(candidate.is_none());
+                continue;
+            }
+            match candidate {
+                Some(Instruction::BinaryStack { dst, op: operation, left, slot: from }) => {
+                    testing::assert(dst == result && from == slot && left == input);
+                    for (r, s) in Vec::from_array([(-41, 3), (17, -33), (0, -1), (-8, -8)]) {
+                        let a = ir::Datum::I64(
+                            if flip {
+                                s
+                            } else {
+                                r
+                            },
+                        );
+                        let b = ir::Datum::I64(
+                            if flip {
+                                r
+                            } else {
+                                s
+                            },
+                        );
+                        let value = match operation {
+                            Add => r + s,
+                            Sub => r - s,
+                            Mul => r * s,
+                            And => r & s,
+                            Or => r | s,
+                            Xor => r ^ s,
+                            _ => 0,
+                        };
+                        testing::assert_eq(
+                            testing::expect_ok(ir::evaluate_binary(op, a, b), "original"),
+                            ir::Datum::I64(value),
+                        );
+                    }
+                },
+                _ => testing::fail("private load did not fuse"),
+            }
+            testing::assert(
+                match_private_stack_load(load, ins, Vec::from_array([1, 2, 0])).is_none(),
+            );
+        }
+    }
+    for cc in Vec::from_array(
+        [
+            ir::IntCC::Equal,
+            ir::IntCC::NotEqual,
+            ir::IntCC::SignedLess,
+            ir::IntCC::SignedLessEqual,
+            ir::IntCC::UnsignedLess,
+            ir::IntCC::UnsignedLessEqual,
+        ],
+    ) {
+        let compare = Instruction::Compare {
+            dst: result,
+            cc,
+            left: input,
+            right: CompareInput::Value(loaded),
+        };
+        match match_private_stack_load(load, compare, uses) {
+            Some(Instruction::Compare { dst, cc: out, left, right: CompareInput::Local(s) }) => testing::assert(
+                dst == result && out == cc && left == input && s == slot,
+            ),
+            _ => testing::fail("compare slot did not fuse"),
+        }
+    }
+    for op in Vec::from_array(
+        [
+            ir::FloatOp::Add,
+            ir::FloatOp::Sub,
+            ir::FloatOp::Mul,
+            ir::FloatOp::Div,
+            ir::FloatOp::Fmin,
+            ir::FloatOp::Fmax,
+        ],
+    ) {
+        let l = Reg { class_value: RegClass::Float, ..loaded };
+        let a = Reg { class_value: RegClass::Float, ..input };
+        let d = Reg { class_value: RegClass::Float, ..result };
+        let fl = Instruction::StackLoad { dst: l, slot };
+        match match_private_stack_load(
+            fl,
+            Instruction::FloatBinary { dst: d, op, left: a, right: l },
+            uses,
+        ) {
+            Some(Instruction::FloatBinaryStack { dst, op: out, left, slot: s }) => testing::assert(
+                dst == d && op == out && a == left && s == slot,
+            ),
+            _ => testing::fail("floating slot did not fuse"),
+        }
+        testing::assert(
+            match_private_stack_load(
+                fl,
+                Instruction::FloatBinary { dst: d, op, left: l, right: a },
+                uses,
+            ).is_none(),
+        );
+    }
+}

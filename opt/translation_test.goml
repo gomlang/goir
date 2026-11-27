@@ -2,6 +2,8 @@ package opt;
 
 use ecosystem::goir as ir;
 use std::testing;
+use std::num;
+use num::ToFloat;
 
 fn binary_rules() -> Vec[ir::BinaryOp] {
     Vec::from_array(
@@ -80,6 +82,370 @@ fn integer_fold_rules_preserve_every_byte_pair_and_trap() -> () {
                             testing::fail(f"{op.name()}({x},{y}) changed bits, mode {mode}");
                         },
                         Err(_) => testing::fail(f"{op.name()}({x},{y}) erased trap, mode {mode}"),
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn rule_parameters(ty: ir::Type) -> (ir::Function, Vec[ir::Value]) {
+    let b = testing::expect_ok(
+        ir::Builder::new("Rule", Vec::from_array([ty, ty, ir::Type::Bool]), Vec::new()),
+        "builder",
+    );
+    let p = testing::expect_ok(b.parameters(b.entry()), "params");
+    testing::assert_ok(b.ret(Vec::new()));
+    return (testing::expect_ok(b.finish(), "function"), p)
+}
+
+fn assert_folded(r: Replacement, want: ir::Datum) -> () {
+    match r {
+        Constant(actual) => testing::assert_eq(actual, want),
+        _ => testing::fail("expected constant fold"),
+    }
+}
+
+#[test]
+fn integer_comparisons_unary_and_conversions_validate_width_and_sign() -> () {
+    let types = Vec::from_array([ir::Type::I8, ir::Type::I16, ir::Type::I32, ir::Type::I64]);
+    for ty in types {
+        let w = ty.integer_width().to_isize();
+        let mask: u64 = 0xffffffffffffffff >> (64 - w);
+        let hi = (mask >> 1).to_i64();
+        let values = Vec::from_array(
+            [~hi, ~hi + 1, -129, -128, -2, -1, 0, 1, 2, 127, 128, 255, 256, hi - 1, hi],
+        );
+        if w == 8 {
+            for n in -128..128 {
+                values.push(n.to_i64());
+            }
+        }
+        let (f, p) = rule_parameters(ty);
+        for n in values {
+            let a = ir::datum_from_bits(ty, n);
+            let bits = a.bits().to_u64() & mask;
+            let mut ones = 0;
+            let mut lz = w;
+            let mut tz = w;
+            let mut reverse: u64 = 0;
+            for i in 0..w {
+                if bits & (1.to_u64() << i) != 0 {
+                    ones += 1;
+                    lz = w - i - 1;
+                    if tz == w {
+                        tz = i;
+                    }
+                }
+            }
+            for i in 0..w / 8 {
+                reverse = (reverse << 8) | ((bits >> (8 * i)) & 255);
+            }
+            let facts: Vec[Option[ir::Datum]] = Vec::from_array([Some(a), None, None]);
+            for (unary, expected) in Vec::from_array(
+                [
+                    (ir::UnaryOp::Clz, lz.to_i64()),
+                    (ir::UnaryOp::Ctz, tz.to_i64()),
+                    (ir::UnaryOp::Popcnt, ones.to_i64()),
+                    (ir::UnaryOp::Bswap, reverse.to_i64()),
+                    (ir::UnaryOp::ScalePow2(w - 1), (bits << (w - 1)).to_i64()),
+                ],
+            ) {
+                assert_folded(
+                    fold(f, ir::Operation::Unary(unary, p[0]), facts),
+                    ir::datum_from_bits(ty, expected),
+                );
+            }
+            for to in types {
+                if to.integer_width() > w.to_i64() {
+                    assert_folded(
+                        fold_conversion(ir::IntConversion::SignExtendTo(to), Some(a)),
+                        ir::datum_from_bits(to, a.bits()),
+                    );
+                    assert_folded(
+                        fold_conversion(ir::IntConversion::ZeroExtendTo(to), Some(a)),
+                        ir::datum_from_bits(to, bits.to_i64()),
+                    );
+                } else if to.integer_width() < w.to_i64() {
+                    assert_folded(
+                        fold_conversion(ir::IntConversion::TruncateTo(to), Some(a)),
+                        ir::datum_from_bits(to, bits.to_i64()),
+                    );
+                }
+            }
+            for y in Vec::from_array([~hi, -1, 0, 1, hi]) {
+                let b = ir::datum_from_bits(ty, y);
+                facts[1] = Some(b);
+                let unsigned = b.bits().to_u64() & mask;
+                for (cc, expected) in Vec::from_array(
+                    [
+                        (ir::IntCC::Equal, bits == unsigned),
+                        (ir::IntCC::NotEqual, bits != unsigned),
+                        (ir::IntCC::SignedLess, a.bits() < b.bits()),
+                        (ir::IntCC::SignedLessEqual, a.bits() <= b.bits()),
+                        (ir::IntCC::UnsignedLess, bits < unsigned),
+                        (ir::IntCC::UnsignedLessEqual, bits <= unsigned),
+                    ],
+                ) {
+                    assert_folded(
+                        fold(f, ir::Operation::Compare(cc, p[0], p[1]), facts),
+                        ir::Datum::Bool(expected),
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn float_fold_compare_select_preserve_ieee_bits_and_unordered_results() -> () {
+    for ty in Vec::from_array([ir::Type::F32, ir::Type::F64]) {
+        let single = ty == ir::Type::F32;
+        let sign: i64 = if single {
+            0x80000000
+        } else {
+            -9223372036854775808
+        };
+        let inf: i64 = if single {
+            0x7f800000
+        } else {
+            0x7ff0000000000000
+        };
+        let nan: i64 = if single {
+            0x7fc00000
+        } else {
+            0x7ff8000000000000
+        };
+        let (f, p) = rule_parameters(ty);
+        let samples = Vec::from_array(
+            [0, sign, 1, sign | 1, inf, inf | sign, nan | 1, nan | sign | 7],
+        );
+        for x in Vec::from_array([-3.5, -2.5, -1.5, -0.5, 0.5, 1.5, 2.5, 3.5]) {
+            samples.push(
+                if single {
+                    float32_to_bits(x.to_f32()).to_i64()
+                } else {
+                    float64_to_bits(x).to_i64()
+                },
+            );
+        }
+        for x in samples {
+            let a = ir::datum_from_bits(ty, x);
+            let val = if single {
+                float32_from_bits(x.to_u32()).to_f64()
+            } else {
+                float64_from_bits(x.to_u64())
+            };
+            let facts: Vec[Option[ir::Datum]] = Vec::from_array([Some(a), None, None]);
+            assert_folded(
+                fold(f, ir::Operation::FloatUnary(ir::FloatUnaryOp::Neg, p[0]), facts),
+                ir::datum_from_bits(ty, x ^ sign),
+            );
+            assert_folded(
+                fold(f, ir::Operation::FloatUnary(ir::FloatUnaryOp::Abs, p[0]), facts),
+                ir::datum_from_bits(ty, x & ~sign),
+            );
+            for y in samples {
+                let b = ir::datum_from_bits(ty, y);
+                facts[1] = Some(b);
+                let rhs = if single {
+                    float32_from_bits(y.to_u32()).to_f64()
+                } else {
+                    float64_from_bits(y.to_u64())
+                };
+                for (cc, expected) in Vec::from_array(
+                    [
+                        (ir::FloatCC::Equal, val == rhs),
+                        (ir::FloatCC::NotEqual, val != rhs),
+                        (ir::FloatCC::Less, val < rhs),
+                        (ir::FloatCC::LessEqual, val <= rhs),
+                    ],
+                ) {
+                    assert_folded(
+                        fold(f, ir::Operation::FloatCompare(cc, p[0], p[1]), facts),
+                        ir::Datum::Bool(expected),
+                    );
+                }
+                for op in Vec::from_array(
+                    [
+                        ir::FloatOp::Fmin,
+                        ir::FloatOp::Fmax,
+                        ir::FloatOp::Add,
+                        ir::FloatOp::Mul,
+                        ir::FloatOp::Sub,
+                        ir::FloatOp::Div,
+                    ],
+                ) {
+                    let min = op == ir::FloatOp::Fmin;
+                    let expected = if val != val || rhs != rhs {
+                        nan
+                    } else if min || op == ir::FloatOp::Fmax {
+                        if val == rhs {
+                            if min {
+                                x | y
+                            } else {
+                                x & y
+                            }
+                        } else if (val < rhs) == min {
+                            x
+                        } else {
+                            y
+                        }
+                    } else {
+                        let v = match op {
+                            Add => val + rhs,
+                            Mul => val * rhs,
+                            Sub => val - rhs,
+                            _ => val / rhs,
+                        };
+                        if v != v {
+                            nan
+                        } else if single {
+                            float32_to_bits(v.to_f32()).to_i64()
+                        } else {
+                            float64_to_bits(v).to_i64()
+                        }
+                    };
+                    assert_folded(
+                        fold(f, ir::Operation::FloatBinary(op, p[0], p[1]), facts),
+                        ir::datum_from_bits(ty, expected),
+                    );
+                }
+                for bit in Vec::from_array([false, true]) {
+                    facts[2] = Some(ir::Datum::Bool(bit));
+                    match fold(f, ir::Operation::Select(p[2], p[0], p[1]), facts) {
+                        Alias(r) => testing::assert(
+                            r
+                                == if bit {
+                                    p[0]
+                                } else {
+                                    p[1]
+                                },
+                        ),
+                        _ => testing::fail("selected wrong operand"),
+                    }
+                }
+                facts[2] = None;
+                match fold(f, ir::Operation::Select(p[2], p[0], p[1]), facts) {
+                    Constant(result) => testing::assert(x == y && result.bits() == x),
+                    Keep => testing::assert(x != y),
+                    _ => testing::fail("unexpected select alias"),
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn rounding_and_trapping_conversion_folds_preserve_edge_cases() -> () {
+    for ty in Vec::from_array([ir::Type::F32, ir::Type::F64]) {
+        let (f, p) = rule_parameters(ty);
+        for (x, ceil, floor, trunc, nearest) in Vec::from_array(
+            [
+                (-3.5, -3.0, -4.0, -3.0, -4.0),
+                (-2.5, -2.0, -3.0, -2.0, -2.0),
+                (-0.5, -0.0, -1.0, -0.0, -0.0),
+                (0.5, 1.0, 0.0, 0.0, 0.0),
+                (1.5, 2.0, 1.0, 1.0, 2.0),
+                (2.5, 3.0, 2.0, 2.0, 2.0),
+            ],
+        ) {
+            let as_datum = |v: f64| if ty == ir::Type::F32 {
+                ir::Datum::F32(v.to_f32())
+            } else {
+                ir::Datum::F64(v)
+            };
+            for (op, y) in Vec::from_array(
+                [
+                    (ir::FloatUnaryOp::Ceil, ceil),
+                    (ir::FloatUnaryOp::Floor, floor),
+                    (ir::FloatUnaryOp::Trunc, trunc),
+                    (ir::FloatUnaryOp::Nearest, nearest),
+                ],
+            ) {
+                assert_folded(
+                    fold(
+                        f,
+                        ir::Operation::FloatUnary(op, p[0]),
+                        Vec::from_array([Some(as_datum(x)), None, None]),
+                    ),
+                    as_datum(y),
+                );
+            }
+        }
+        for x in Vec::from_array(
+            [
+                float64_from_bits(0x7ff8000000000001),
+                float64_from_bits(0xfff0000000000000),
+                -129.0,
+                -128.9,
+                -127.2,
+                -0.5,
+                0.0,
+                1.5,
+                127.9,
+                128.1,
+                255.5,
+                256.0,
+                float64_from_bits(0x7ff0000000000000),
+            ],
+        ) {
+            let a = if ty == ir::Type::F32 {
+                ir::Datum::F32(x.to_f32())
+            } else {
+                ir::Datum::F64(x)
+            };
+            for signed in Vec::from_array([false, true]) {
+                let lo: i64 = if signed {
+                    -128
+                } else {
+                    0
+                };
+                let hi: i64 = if signed {
+                    127
+                } else {
+                    255
+                };
+                let fits = x == x && x > (lo - 1).to_f64() && x < (hi + 1).to_f64();
+                let sat = if x != x {
+                    0
+                } else if x < lo.to_f64() {
+                    lo
+                } else if x > hi.to_f64() {
+                    hi
+                } else {
+                    testing::expect_ok(
+                        num::float_to_i64(x, num::Rounding::TowardZero),
+                        "finite input",
+                    )
+                };
+                let expect = ir::Datum::I8(sat.to_i8());
+                let dst = ir::Type::I8;
+                assert_folded(
+                    fold_conversion(
+                        if signed {
+                            ir::IntConversion::FloatToSintSat(dst)
+                        } else {
+                            ir::IntConversion::FloatToUintSat(dst)
+                        },
+                        Some(a),
+                    ),
+                    expect,
+                );
+                let trap = fold_conversion(
+                    if signed {
+                        ir::IntConversion::FloatToSintTrap(dst)
+                    } else {
+                        ir::IntConversion::FloatToUintTrap(dst)
+                    },
+                    Some(a),
+                );
+                if fits {
+                    assert_folded(trap, expect);
+                } else {
+                    match trap {
+                        Keep => (),
+                        _ => testing::fail("constant folding erased a conversion trap"),
                     }
                 }
             }
