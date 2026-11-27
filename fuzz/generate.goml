@@ -136,9 +136,20 @@ pub fn generate(seed: u64) -> Result[Case, ir::Error] {
             ir::BinaryOp::Shl,
             ir::BinaryOp::ShrU,
             ir::BinaryOp::ShrS,
+            ir::BinaryOp::Rotl,
+            ir::BinaryOp::Rotr,
+            ir::BinaryOp::Smin,
+            ir::BinaryOp::Smax,
+            ir::BinaryOp::Umin,
+            ir::BinaryOp::Umax,
         ],
     );
-    let next = b.binary(operations[(random(state) % 9).to_isize()], mixed, delta)?;
+    let op = operations[(random(state) % operations.len().to_u64()).to_isize()];
+    let combined = b.binary(op, mixed, delta)?;
+    let unary_ops = Vec::from_array(
+        [ir::UnaryOp::Clz, ir::UnaryOp::Ctz, ir::UnaryOp::Popcnt, ir::UnaryOp::Bswap],
+    );
+    let next = b.unary(unary_ops[(random(state) % unary_ops.len().to_u64()).to_isize()], combined)?;
     let flag = b.icmp(ir::IntCC::UnsignedLess, previous, next)?;
     let selected = b.select(flag, next, previous)?;
     b.stack_store(integer_slot, selected)?;
