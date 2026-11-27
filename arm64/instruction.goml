@@ -25,7 +25,37 @@ fn emit_call(
     inst: regalloc::AllocatedInstruction,
     args: Vec[mach::Reg],
     frame: Frame,
+    internal: Option[abi::InternalContext],
 ) -> Result[(), ir::Error] {
+    if let Some(ctx) = internal {
+        let (sig, target, indirect, start, results) = match inst.instruction {
+            Call { target, results, .. } => (
+                target.signature(),
+                target.name(),
+                false,
+                args.len(),
+                results,
+            ),
+            CallIndirect { signature, results, .. } => (
+                signature,
+                place(inst.operands[args.len()].location, frame.spills),
+                true,
+                args.len() + 1,
+                results,
+            ),
+            _ => return Err(ir::error(ir::ErrorKind::InvalidState, "expected native call")),
+        };
+        let sources = Vec::new();
+        let destinations = Vec::new();
+        for i in 0..args.len() {
+            sources.push(place(inst.operands[i].location, frame.spills));
+        }
+        for i in 0..results.len() {
+            destinations.push(place(inst.operands[start + i].location, frame.spills));
+        }
+        ctx.call(lines, sig, sources, destinations, target, indirect);
+        return Ok(())
+    }
     let (sig, dest, results) = match inst.instruction {
         Call { target, .. } => (target.signature(), "·" + target.name() + "(SB)", args.len()),
         CallIndirect { signature, .. } => {
@@ -55,6 +85,7 @@ fn emit_instruction(
     frame: Frame,
     function: mach::Function,
     label: isize,
+    internal: Option[abi::InternalContext],
 ) -> Result[(), ir::Error] {
     edits(lines, inst.before, frame.spills);
     let list = inst.operands;
@@ -155,7 +186,15 @@ fn emit_instruction(
             f"    ADD ${frame.locals + source.stack_descriptor(slot)?.offset + offset.to_isize()}, RSP, {dst}",
         ),
         GlobalAddress { id, .. } => lines.push("    MOVD $·" + id.name() + "(SB), " + dst),
-        FunctionAddr { target, .. } => lines.push("    MOVD $·" + target.name() + "(SB), " + dst),
+        FunctionAddr { target, .. } => lines.push(
+            "    MOVD $"
+                + (match internal {
+                    Some(ctx) => ctx.symbol(target.name()),
+                    None => "·" + target.name() + "(SB)",
+                })
+                + ", "
+                + dst,
+        ),
         EffectiveAddress { address, .. } => {
             let ptr = indexed_base(lines, list, frame, address);
             if address.displacement == 0 {
@@ -237,6 +276,7 @@ fn emit_instruction(
             inst,
             arguments,
             frame,
+            internal,
         )?,
         _ => return Err(ir::error(ir::ErrorKind::InvalidState, "x86 instruction in arm64 lowering")),
     }

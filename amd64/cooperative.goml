@@ -1,0 +1,80 @@
+package amd64;
+
+use ecosystem::goir as ir;
+use module::abi;
+use module::arm64;
+use module::mach;
+use module::regalloc;
+
+fn ctx_for(target: Target, import_path: string) -> Result[abi::InternalContext, ir::Error] {
+    abi::cooperative_context(
+        import_path,
+        match target.architecture {
+            Amd64 => abi::InternalArch::Amd64,
+            Arm64 => abi::InternalArch::Arm64,
+        },
+    )
+}
+
+fn emit_cooperative_function(allocation: regalloc::Allocation, ctx: abi::InternalContext) -> Result[
+    Compiled,
+    ir::Error,
+] {
+    let output = if allocation.function().architecture() == mach::Architecture::Arm64 {
+        let lines = Vec::from_array(["#include \"funcdata.h\""]);
+        let (declaration, frame_bytes) = arm64::emit_runtime_function(
+            lines,
+            allocation,
+            Option::Some(ctx),
+        )?;
+        Compiled {
+            assembly: lines.join("\n") + "\n",
+            declaration,
+            frame_bytes,
+            stack_slots: frame_bytes / 8,
+        }
+    } else {
+        emit_runtime_lines(allocation, true, Vec::new(), Option::Some(ctx))?
+    };
+    Ok(Compiled { assembly: ctx.qualify(output.assembly), ..output })
+}
+
+pub fn emit_cooperative_module(
+    name: string,
+    import_path: string,
+    module: ir::Module,
+    target: Target,
+    options: regalloc::Options,
+    algorithm: regalloc::Algorithm,
+) -> Result[Package, ir::Error] {
+    abi::validate_identifier(name)?;
+    target.validate_options(options)?;
+    if target.calling_convention != CallingConvention::ABIInternal {
+        return Err(
+            ir::error(ir::ErrorKind::InvalidArgument, "cooperative emitter requires ABIInternal"),
+        )
+    }
+    ir::verify_module(module)?;
+    let ctx = ctx_for(target, import_path)?;
+    let tag = "//go:build go1.26 && !go1.27\n\n";
+    let assembly = Vec::from_array([tag + "#include \"funcdata.h\""]);
+    let declarations = Vec::from_array([tag + "package " + name + "\n"]);
+    for target_ref in module.references() {
+        abi::validate_identifier(target_ref.name())?;
+    }
+    for f in module.functions() {
+        let allocation = regalloc::allocate_with_algorithm(
+            target.lower_verified(ir::verified(f)?)?,
+            options,
+            algorithm,
+        )?;
+        let out = emit_cooperative_function(allocation, ctx)?;
+        assembly.push(out.assembly.replace("#include \"funcdata.h\"\n", ""));
+        declarations.push(out.declaration);
+    }
+    let pkg = emit_data(
+        module,
+        Package { assembly: assembly.join("\n"), declarations: declarations.join("\n") },
+    )?;
+    Ok(Package { assembly: ctx.qualify(pkg.assembly), ..pkg })
+}

@@ -1,0 +1,379 @@
+package abi;
+
+use ecosystem::goir as ir;
+
+pub struct InternalContext {
+    pub arch: InternalArch,
+    prefix: string,
+}
+
+pub fn cooperative_context(import_path: string, arch: InternalArch) -> Result[
+    InternalContext,
+    ir::Error,
+] {
+    let parts = import_path.split("/");
+    if parts.is_empty() || import_path.len() > 512 {
+        return Err(ir::error(ir::ErrorKind::InvalidArgument, "invalid package import path"))
+    }
+    for i in 0..parts.len() {
+        let part = parts[i];
+        if part.len() == 0 || part == "." || part == ".." {
+            return Err(ir::error(ir::ErrorKind::InvalidArgument, "invalid package path component"))
+        }
+        for j in 0..part.len() {
+            let ch = part[j];
+            if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
+                || ch == '_'
+                || (ch == '.' && i + 1 < parts.len())) {
+                return Err(
+                    ir::error(
+                        ir::ErrorKind::Unsupported,
+                        "package path cannot be spelled in an explicit Go assembler symbol",
+                    ),
+                )
+            }
+        }
+    }
+    Ok(InternalContext { arch, prefix: import_path.replace(".", "·").replace("/", "∕") })
+}
+
+pub struct InternalMove {
+    pub from: string,
+    pub to: string,
+    pub ty: ir::Type,
+}
+
+impl InternalContext {
+    pub fn symbol(self: InternalContext, name: string) -> string {
+        self.prefix + "·" + name + "<ABIInternal>(SB)"
+    }
+
+    pub fn qualify(self: InternalContext, assembly: string) -> string {
+        assembly.replace(" ·", " " + self.prefix + "·").replace("$·", "$" + self.prefix + "·")
+    }
+
+    pub fn plan(self: InternalContext, sig: ir::Signature) -> InternalPlan {
+        internal_signature(GoRuntimeProfile::Go1_26, self.arch, sig)
+    }
+
+    pub fn frame_plan(self: InternalContext, sig: ir::Signature) -> Plan {
+        let layout = self.plan(sig);
+        let parameters = Vec::new();
+        let results = Vec::new();
+        for i in 0..layout.parameters.len() {
+            let ty = sig.parameter_types()[i];
+            let offset = match layout.parameters[i] {
+                Stack(n) => n,
+                Register(_) => layout.spill_offsets[i].unwrap_or(0),
+            };
+            parameters.push(Slot { ty, offset, size: internal_width(ty) });
+        }
+        for i in 0..layout.results.len() {
+            let ty = sig.result_types()[i];
+            let offset = match layout.results[i] {
+                Stack(n) => n,
+                Register(_) => 0,
+            };
+            results.push(Slot { ty, offset, size: internal_width(ty) });
+        }
+        Plan { parameters, results, argument_bytes: layout.frame_bytes }
+    }
+
+    pub fn outgoing(self: InternalContext, function: ir::Function) -> Result[isize, ir::Error] {
+        let mut size = outgoing_bytes(function)?;
+        for block in function.blocks() {
+            for inst in block.instructions {
+                let bytes = match inst.operation {
+                    Call(target, _) => self.plan(target.signature()).frame_bytes,
+                    CallIndirect(sig, _, _) => self.plan(sig).frame_bytes + 8,
+                    _ => 0,
+                };
+                if size < bytes {
+                    size = bytes;
+                }
+            }
+        }
+        Ok(size)
+    }
+
+    pub fn stack(self: InternalContext, offset: isize) -> string {
+        match self.arch {
+            Amd64 => f"{offset}(SP)",
+            Arm64 => f"{offset+8}(RSP)",
+        }
+    }
+
+    pub fn call_slot(self: InternalContext, loc: InternalLocation) -> string {
+        match loc {
+            Register(r) => r,
+            Stack(n) => self.stack(n),
+        }
+    }
+
+    pub fn arg_slot(self: InternalContext, loc: InternalLocation, index: isize) -> string {
+        match loc {
+            Register(r) => r,
+            Stack(n) => f"r{index}+{n}(FP)",
+        }
+    }
+
+    pub fn scratch(self: InternalContext) -> string {
+        match self.arch {
+            Amd64 => "R12",
+            Arm64 => "R16",
+        }
+    }
+
+    pub fn move_value(
+        self: InternalContext,
+        lines: Vec[string],
+        from: string,
+        to: string,
+        ty: ir::Type,
+    ) -> () {
+        self.move_width(lines, from, to, ty, false);
+    }
+
+    fn move_width(
+        self: InternalContext,
+        lines: Vec[string],
+        from: string,
+        to: string,
+        ty: ir::Type,
+        wide: bool,
+    ) -> () {
+        if from == to {
+            return
+        }
+        let temp = self.scratch();
+        let arm = self.arch == InternalArch::Arm64;
+        let from_fp = from.starts_with(
+            if arm {
+                "F"
+            } else {
+                "X"
+            },
+        );
+        let to_fp = to.starts_with(
+            if arm {
+                "F"
+            } else {
+                "X"
+            },
+        );
+        let width = internal_width(ty);
+        let load = if from_fp {
+            if arm {
+                "FMOVD"
+            } else {
+                "MOVQ"
+            }
+        } else if from.starts_with("$") {
+            if arm {
+                "MOVD"
+            } else {
+                "MOVQ"
+            }
+        } else if arm {
+            match width {
+                1 => if ty == ir::Type::Bool {
+                    "MOVBU"
+                } else {
+                    "MOVB"
+                },
+                2 => "MOVH",
+                4 => if ty == ir::Type::I32 {
+                    "MOVW"
+                } else {
+                    "MOVWU"
+                },
+                _ => "MOVD",
+            }
+        } else {
+            match width {
+                1 => if ty == ir::Type::Bool {
+                    "MOVBQZX"
+                } else {
+                    "MOVBQSX"
+                },
+                2 => "MOVWQSX",
+                4 => if ty == ir::Type::I32 {
+                    "MOVLQSX"
+                } else {
+                    "MOVL"
+                },
+                _ => "MOVQ",
+            }
+        };
+        let store = if to_fp {
+            if arm {
+                "FMOVD"
+            } else {
+                "MOVQ"
+            }
+        } else if wide || !to.ends_with(")") {
+            if arm {
+                "MOVD"
+            } else {
+                "MOVQ"
+            }
+        } else if arm {
+            match width {
+                1 => "MOVB",
+                2 => "MOVH",
+                4 => "MOVW",
+                _ => "MOVD",
+            }
+        } else {
+            match width {
+                1 => "MOVB",
+                2 => "MOVW",
+                4 => "MOVL",
+                _ => "MOVQ",
+            }
+        };
+        if from != temp {
+            lines.push(f"    {load} {from}, {temp}");
+        }
+        if to != temp {
+            lines.push(f"    {store} {temp}, {to}");
+        }
+    }
+
+    pub fn move_all(self: InternalContext, lines: Vec[string], moves: Vec[InternalMove], wide: bool) -> () {
+        let pending = Vec::new();
+        for m in moves {
+            if m.from != m.to {
+                pending.push(m);
+            }
+        }
+        while !pending.is_empty() {
+            let mut ready = -1;
+            for i in 0..pending.len() {
+                let mut blocked = false;
+                for other in pending {
+                    if other.from == pending[i].to {
+                        blocked = true;
+                        break;
+                    }
+                }
+                if !blocked {
+                    ready = i;
+                    break;
+                }
+            }
+            if ready >= 0 {
+                let m = pending.remove(ready);
+                self.move_width(lines, m.from, m.to, m.ty, wide);
+            } else {
+                let temp = match self.arch {
+                    Amd64 => "R13",
+                    Arm64 => "R17",
+                };
+                let from = pending[0].from;
+                self.move_value(lines, from, temp, ir::Type::I64);
+                for i in 0..pending.len() {
+                    if pending[i].from == from {
+                        pending[i] = InternalMove { from: temp, ..pending[i] };
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn entry(self: InternalContext, lines: Vec[string], f: ir::Function, frame_bytes: isize) -> () {
+        let sig = f.signature();
+        let plan = self.plan(sig);
+        let types = f.parameter_types();
+        let name = f.name();
+        let bytes = plan.frame_bytes;
+        lines.push("#ifndef RODATA\n#include \"textflag.h\"\n#endif");
+        lines.push("TEXT " + self.symbol(name) + f", NOSPLIT|NOFRAME, $0-{bytes}");
+        for i in 0..plan.parameters.len() {
+            if let Register(register) = plan.parameters[i] {
+                let off = plan.spill_offsets[i].unwrap_or(0);
+                self.move_value(lines, register, f"p{i}+{off}(FP)", types[i]);
+            }
+        }
+        let jump = match self.arch {
+            Amd64 => "JMP",
+            Arm64 => "B",
+        };
+        lines.push(f"    {jump} goirBody_{name}<>(SB)");
+        lines.push(f"TEXT goirBody_{name}<>(SB), ${frame_bytes}-{bytes}");
+    }
+}
+
+impl InternalContext {
+    pub fn call(
+        self: InternalContext,
+        lines: Vec[string],
+        sig: ir::Signature,
+        arguments: Vec[string],
+        results: Vec[string],
+        callee: string,
+        indirect: bool,
+    ) -> () {
+        let layout = self.plan(sig);
+        let temp = self.scratch();
+        if indirect {
+            self.move_value(lines, callee, self.stack(layout.frame_bytes), ir::Type::Ptr);
+        }
+        let movements = Vec::new();
+        let inputs = sig.parameter_types();
+        for i in 0..arguments.len() {
+            movements.push(
+                InternalMove {
+                    from: arguments[i],
+                    to: self.call_slot(layout.parameters[i]),
+                    ty: inputs[i],
+                },
+            );
+        }
+        self.move_all(lines, movements, false);
+        let target = if indirect {
+            self.move_value(lines, self.stack(layout.frame_bytes), temp, ir::Type::Ptr);
+            match self.arch {
+                Amd64 => temp,
+                Arm64 => "(" + temp + ")",
+            }
+        } else {
+            self.symbol(callee)
+        };
+        lines.push("    CALL " + target);
+        let outputs = sig.result_types();
+        movements.clear();
+        for i in 0..results.len() {
+            movements.push(
+                InternalMove {
+                    from: self.call_slot(layout.results[i]),
+                    to: results[i],
+                    ty: outputs[i],
+                },
+            );
+        }
+        self.move_all(lines, movements, true);
+    }
+
+    pub fn emit_return(
+        self: InternalContext,
+        lines: Vec[string],
+        sig: ir::Signature,
+        values: Vec[string],
+    ) -> () {
+        let layout = self.plan(sig);
+        let outputs = sig.result_types();
+        let movements = Vec::new();
+        for i in 0..values.len() {
+            movements.push(
+                InternalMove {
+                    from: values[i],
+                    to: self.arg_slot(layout.results[i], i),
+                    ty: outputs[i],
+                },
+            );
+        }
+        self.move_all(lines, movements, false);
+        lines.push("    RET");
+    }
+}

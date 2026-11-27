@@ -81,6 +81,9 @@ pub fn emit_for_target(function: ir::Function, target: Target, options: regalloc
         options,
         regalloc::Algorithm::Global,
     )?;
+    if target.calling_convention == CallingConvention::ABIInternal {
+        return emit_cooperative_function(allocation, ctx_for(target, "generated")?)
+    }
     emit_selected(allocation, Vec::new())
 }
 
@@ -92,6 +95,9 @@ pub fn emit_module_for_target_with_algorithm(
     algorithm: regalloc::Algorithm,
 ) -> Result[Package, ir::Error] {
     target.validate_options(options)?;
+    if target.calling_convention == CallingConvention::ABIInternal {
+        return emit_cooperative_module(name, name, module, target, options, algorithm)
+    }
     if target.architecture == Architecture::Arm64 {
         return Ok(
             target_package(arm64::emit_module_with_algorithm(name, module, options, algorithm)?),

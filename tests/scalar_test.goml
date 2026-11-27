@@ -173,7 +173,7 @@ fn target_validates_abi_cpu_features_and_register_capabilities() -> () {
         testing::expect_ok(target.register_pool(mach::RegClass::Float), "float pool")[0],
         "X3",
     );
-    testing::assert_err(
+    testing::assert_ok(
         amd64::Target {
             calling_convention: amd64::CallingConvention::ABIInternal,
             ..amd64::Target::standard(),

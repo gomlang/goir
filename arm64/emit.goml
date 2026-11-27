@@ -35,13 +35,27 @@ pub fn emit_function(lines: Vec[string], allocation: regalloc::Allocation) -> Re
     (string, isize),
     ir::Error,
 ] {
+    emit_runtime_function(lines, allocation, Option::None)
+}
+
+pub fn emit_runtime_function(
+    lines: Vec[string],
+    allocation: regalloc::Allocation,
+    internal: Option[abi::InternalContext],
+) -> Result[(string, isize), ir::Error] {
     let machine = allocation.function();
     if machine.architecture() != mach::Architecture::Arm64 {
         return Err(ir::error(ir::ErrorKind::InvalidArgument, "expected arm64 allocation"))
     }
     let source = machine.source();
-    let plan = abi::abi0_64_signature(source.signature())?;
-    let outgoing = abi::outgoing_bytes(source)?;
+    let plan = match internal {
+        Some(ctx) => ctx.frame_plan(source.signature()),
+        None => abi::abi0_64_signature(source.signature())?,
+    };
+    let outgoing = match internal {
+        Some(ctx) => ctx.outgoing(source)?,
+        None => abi::outgoing_bytes(source)?,
+    };
     let spills = 8 + outgoing;
     let locals = (spills + allocation.stack_slots() * 8 + 15) / 16 * 16;
     let saved = allocation.preserved_lanes();
@@ -52,7 +66,7 @@ pub fn emit_function(lines: Vec[string], allocation: regalloc::Allocation) -> Re
     }
     let frame = Frame { spills, locals };
     let name = source.name();
-    let maps = if source.has_managed_references() {
+    let maps = if source.has_managed_references() || internal.is_some() {
         let actual_frame = ((frame_bytes + 8) / 16 + 1) * 16;
         Option::Some(abi::allocated_maps(allocation, plan, spills, locals, (actual_frame - 8) / 8)?)
     } else {
@@ -66,12 +80,15 @@ pub fn emit_function(lines: Vec[string], allocation: regalloc::Allocation) -> Re
         lines.push(out.locals.assembly(locals_symbol)?);
     }
     let flags = if machine.preserves_call_lanes() {
-        lines.push("#include \"textflag.h\"");
+        lines.push("#ifndef RODATA\n#include \"textflag.h\"\n#endif");
         "NOSPLIT, "
     } else {
         ""
     };
-    lines.push(f"TEXT ·{name}(SB), {flags}${frame_bytes}-{plan.argument_bytes}");
+    match internal {
+        Some(ctx) => ctx.entry(lines, source, frame_bytes),
+        None => lines.push(f"TEXT ·{name}(SB), {flags}${frame_bytes}-{plan.argument_bytes}"),
+    }
     if maps.is_some() {
         lines.push(f"    FUNCDATA $FUNCDATA_ArgsPointerMaps, {args_symbol}<>(SB)");
         lines.push(f"    FUNCDATA $FUNCDATA_LocalsPointerMaps, {locals_symbol}<>(SB)");
@@ -109,7 +126,7 @@ pub fn emit_function(lines: Vec[string], allocation: regalloc::Allocation) -> Re
                 checked = checked || op.is_checked_shift();
                 division = division || op.is_division();
             }
-            emit_instruction(lines, inst, frame, machine, label)?;
+            emit_instruction(lines, inst, frame, machine, label, internal)?;
             abi::annotate(lines, start, source, original[n].locations[pos])?;
             label += 1;
         }
@@ -118,19 +135,31 @@ pub fn emit_function(lines: Vec[string], allocation: regalloc::Allocation) -> Re
         let term = original[n].terminator;
         match term {
             Return(values) => {
-                for i in 0..values.len() {
-                    let slot = plan.results[i];
-                    move_bits(lines, place(block.terminator_operands[i].location, spills), "R10");
-                    lines.push("    " + abi_opcode(slot.ty) + f" R10, r{i}+{slot.offset}(FP)");
+                if let Some(ctx) = internal {
+                    let sources = Vec::new();
+                    for binding in block.terminator_operands {
+                        sources.push(place(binding.location, spills));
+                    }
+                    ctx.emit_return(lines, source.signature(), sources);
+                } else {
+                    for i in 0..values.len() {
+                        let slot = plan.results[i];
+                        move_bits(
+                            lines,
+                            place(block.terminator_operands[i].location, spills),
+                            "R10",
+                        );
+                        lines.push("    " + abi_opcode(slot.ty) + f" R10, r{i}+{slot.offset}(FP)");
+                    }
+                    for i in 0..saved.len() {
+                        move_bits(
+                            lines,
+                            f"{saved_base+i*8}(RSP)",
+                            place(regalloc::Location::Register(saved[i]), 0),
+                        );
+                    }
+                    lines.push("    RET");
                 }
-                for i in 0..saved.len() {
-                    move_bits(
-                        lines,
-                        f"{saved_base+i*8}(RSP)",
-                        place(regalloc::Location::Register(saved[i]), 0),
-                    );
-                }
-                lines.push("    RET");
             },
             Trap(_) => lines.push("    UNDEF"),
             Jump(_) => transfer(lines, block.edges[0], frame, n + 1),

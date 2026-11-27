@@ -91,9 +91,6 @@ impl TargetIsa {
     }
 
     pub fn validate(self: TargetIsa) -> Result[(), ir::Error] {
-        if self.calling_convention != CallingConvention::ABI0 {
-            return Result::Err(ir::error(ir::ErrorKind::Unsupported, "target requires Go ABI0"))
-        }
         if self.go_major != 1 || self.go_minor != 26 {
             return Result::Err(ir::error(ir::ErrorKind::Unsupported, "target requires Go 1.26"))
         }

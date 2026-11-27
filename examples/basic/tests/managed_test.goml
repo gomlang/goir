@@ -71,6 +71,35 @@ fn generated_managed_frames_keep_references_across_gc_and_stack_growth() -> () {
     testing::assert_ok(
         module.define(install, testing::expect_ok(writer.finish(), "writer function")),
     );
+    let wide_types = Vec::new();
+    let wide_decls = Vec::new();
+    let wide_args = Vec::new();
+    let wide_vals = Vec::new();
+    let wide_go_types = Vec::new();
+    let wide_outputs = Vec::new();
+    for i in 0..18 {
+        wide_types.push(ir::Type::I16);
+        wide_types.push(ir::Type::F32);
+        wide_decls.push(f"i{i} int16");
+        wide_decls.push(f"f{i} float32");
+        wide_go_types.push("int16");
+        wide_go_types.push("float32");
+        wide_args.push(f"i{17-i}");
+        wide_args.push(f"f{17-i}");
+        wide_vals.push(f"-{100+i}");
+        wide_vals.push(f"{200+i}.25");
+        wide_outputs.push(f"a{i}");
+        wide_outputs.push(f"b{i}");
+    }
+    let wide_sig = testing::expect_ok(ir::Signature::new(wide_types, wide_types), "wide");
+    let wide = testing::expect_ok(module.declare("Wide", wide_sig), "entry");
+    let native = testing::expect_ok(module.import("GoWide", wide_sig), "helper");
+    let forward = testing::expect_ok(ir::Builder::for_function(wide), "wide builder");
+    let args = testing::expect_ok(forward.parameters(forward.entry()), "wide inputs");
+    let ptr = testing::expect_ok(forward.function_addr(native), "helper address");
+    let out = testing::expect_ok(forward.call_indirect(wide_sig, ptr, args), "wide indirect");
+    testing::assert_ok(forward.ret(out));
+    testing::assert_ok(module.define(wide, testing::expect_ok(forward.finish(), "wide body")));
     let finished = testing::expect_ok(module.finish(), "module");
     let output = testing::expect_ok(amd64::emit_module("generated", finished), "generate assembly");
     let dir = path::join(
@@ -101,6 +130,24 @@ fn generated_managed_frames_keep_references_across_gc_and_stack_growth() -> () {
             "package generated\nimport (\"runtime\";\"sync\";\"testing\";\"unsafe\")\ntype node struct { pad uintptr; child *byte }\nfunc TestWriteBarrier(t *testing.T) { nodes:=make([]node,2000); done:=make(chan struct{}); var wg sync.WaitGroup; wg.Add(1); go func(){defer wg.Done(); for {select {case <-done:return;default:runtime.GC()}}}(); for i:=range nodes {p:=Produce(); *p=byte(i); if Install((*byte)(unsafe.Pointer(&nodes[i])),p)!=p {t.Fatal(i)}}; close(done); wg.Wait(); runtime.GC(); for i:=range nodes {if *nodes[i].child!=byte(i){t.Fatal(i)}} }\n",
         ),
     );
+    let wide_test = Vec::from_array(
+        [
+            "package generated",
+            "import \"testing\"",
+            "func GoWide(" + wide_decls.join(",") + ") (" + wide_go_types.join(",") + ") {return "
+                + wide_args.join(",")
+                + "}",
+            "func TestWide(t *testing.T){",
+            wide_outputs.join(",") + ":=Wide(" + wide_vals.join(",") + ")",
+        ],
+    );
+    for i in 0..18 {
+        wide_test.push(f"if a{i} != -{117-i} || b{i} != {217-i}.25 {{ t.Fatal({i},a{i},b{i}) }}");
+    }
+    wide_test.push("}");
+    testing::assert_ok(
+        fs::write_file_structured(path::join(dir, "wide_test.go"), wide_test.join("\n") + "\n"),
+    );
     let result = run_go(dir, Vec::from_array(["test", "-count=1", "-timeout=30s", "-v", "."]));
     testing::assert(result.contains("PASS"));
     let target = amd64::Target {
@@ -119,33 +166,86 @@ fn generated_managed_frames_keep_references_across_gc_and_stack_growth() -> () {
         "arm64 managed",
     );
     testing::assert_ok(fs::write_file_structured(path::join(dir, "hold_arm64.s"), arm.assembly));
-    let cross = testing::expect_ok(
-        process::Command::new("go").args(Vec::from_array(["test", "-c", "-o", "test-arm64", "."])).current_dir(
-            dir,
-        ).env("GOOS", "linux").env("GOARCH", "arm64").env("CGO_ENABLED", "0").env(
-            "GOTOOLCHAIN",
-            "local",
-        ).output_timeout_structured(time::Duration::from_seconds(90)),
-        "arm64 link",
-    );
-    if cross.status().code().unwrap_or(-1) != 0 {
-        testing::fail(testing::expect_ok(cross.stderr().to_string_utf8(), "stderr"));
-    }
-    let qemu = env::var_structured("GOIR_QEMU_AARCH64").unwrap_or(
-        process::look_path_structured("qemu-aarch64").unwrap_or(""),
-    );
-    if qemu != "" {
-        let run = testing::expect_ok(
-            process::Command::new(qemu).args(
-                Vec::from_array([path::join(dir, "test-arm64"), "-test.v"]),
-            ).output_timeout_structured(time::Duration::from_seconds(90)),
-            "arm64 managed GC",
-        );
-        if run.status().code().unwrap_or(-1) != 0 {
-            testing::fail(
-                testing::expect_ok(run.stdout().to_string_utf8(), "stdout")
-                    + testing::expect_ok(run.stderr().to_string_utf8(), "stderr"),
+    for internal in Vec::from_array([false, true]) {
+        if internal {
+            for arch in Vec::from_array([amd64::Architecture::Amd64, amd64::Architecture::Arm64]) {
+                let t = if arch == amd64::Architecture::Amd64 {
+                    amd64::Target::standard()
+                } else {
+                    target
+                };
+                let pkg = testing::expect_ok(
+                    amd64::emit_cooperative_module(
+                        "generated",
+                        "managedprobe",
+                        finished,
+                        amd64::Target {
+                            calling_convention: amd64::CallingConvention::ABIInternal,
+                            ..t,
+                        },
+                        regalloc::Options::standard(),
+                        regalloc::Algorithm::Global,
+                    ),
+                    "internal managed",
+                );
+                let file = if arch == amd64::Architecture::Amd64 {
+                    "hold_amd64.s"
+                } else {
+                    "hold_arm64.s"
+                };
+                testing::assert_ok(fs::write_file_structured(path::join(dir, file), pkg.assembly));
+                testing::assert_ok(
+                    fs::write_file_structured(path::join(dir, "hold.go"), pkg.declarations),
+                );
+            }
+            let result = run_go(
+                dir,
+                Vec::from_array(
+                    [
+                        "test",
+                        "-asmflags=managedprobe=-p runtime",
+                        "-count=1",
+                        "-timeout=30s",
+                        "-v",
+                        ".",
+                    ],
+                ),
             );
+            testing::assert(result.contains("PASS"));
+        }
+        let goargs = Vec::from_array(["test", "-c", "-o", "test-arm64"]);
+        if internal {
+            goargs.push("-asmflags=managedprobe=-p runtime");
+        }
+        goargs.push(".");
+        let cross = testing::expect_ok(
+            process::Command::new("go").args(goargs).current_dir(dir).env("GOOS", "linux").env(
+                "GOARCH",
+                "arm64",
+            ).env("CGO_ENABLED", "0").env("GOTOOLCHAIN", "local").output_timeout_structured(
+                time::Duration::from_seconds(90),
+            ),
+            "arm64 link",
+        );
+        if cross.status().code().unwrap_or(-1) != 0 {
+            testing::fail(testing::expect_ok(cross.stderr().to_string_utf8(), "stderr"));
+        }
+        let qemu = env::var_structured("GOIR_QEMU_AARCH64").unwrap_or(
+            process::look_path_structured("qemu-aarch64").unwrap_or(""),
+        );
+        if qemu != "" {
+            let run = testing::expect_ok(
+                process::Command::new(qemu).args(
+                    Vec::from_array([path::join(dir, "test-arm64"), "-test.v"]),
+                ).output_timeout_structured(time::Duration::from_seconds(90)),
+                "arm64 managed GC",
+            );
+            if run.status().code().unwrap_or(-1) != 0 {
+                testing::fail(
+                    testing::expect_ok(run.stdout().to_string_utf8(), "stdout")
+                        + testing::expect_ok(run.stderr().to_string_utf8(), "stderr"),
+                );
+            }
         }
     }
     testing::assert_ok(fs::remove_dir_all(dir));

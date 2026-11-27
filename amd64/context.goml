@@ -167,7 +167,11 @@ impl CompilerContext {
             shared.graph(),
         )?;
         let phase = Instant::now();
-        let compiled = emit_selected(profiled.allocation, self.lines)?;
+        let compiled = if target.calling_convention == CallingConvention::ABIInternal {
+            emit_cooperative_function(profiled.allocation, ctx_for(target, "generated")?)?
+        } else {
+            emit_selected(profiled.allocation, self.lines)?
+        };
         let emission_ns = phase.elapsed().as_nanoseconds();
         self.completed.set(self.completed.get() + 1);
         Result::Ok(

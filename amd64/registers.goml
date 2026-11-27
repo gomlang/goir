@@ -56,6 +56,7 @@ fn allocated_instruction(
     locals: isize,
     function: mach::Function,
     serial: Ref[isize],
+    internal: Option[abi::InternalContext],
 ) -> Result[(), ir::Error] {
     emit_edits(lines, instruction.before, base)?;
     let operands = instruction.operands;
@@ -331,10 +332,43 @@ fn allocated_instruction(
         FunctionAddr { target, .. } => {
             abi::validate_identifier(target.name())?;
             lines.push(
-                "    LEAQ ·" + target.name() + "(SB), " + place_at(operands[0].location, base),
+                "    LEAQ "
+                    + (match internal {
+                        Some(ctx) => ctx.symbol(target.name()),
+                        None => "·" + target.name() + "(SB)",
+                    })
+                    + ", "
+                    + place_at(operands[0].location, base),
             );
         },
         Call { arguments, results, .. } | CallIndirect { arguments, results, .. } => {
+            if let Some(ctx) = internal {
+                let (sig, target, indirect, first_result) = match instruction.instruction {
+                    Call { target, .. } => (
+                        target.signature(),
+                        target.name(),
+                        false,
+                        arguments.len(),
+                    ),
+                    CallIndirect { signature, .. } => (
+                        signature,
+                        place_at(operands[arguments.len()].location, base),
+                        true,
+                        arguments.len() + 1,
+                    ),
+                    _ => return Err(ir::error(ir::ErrorKind::InvalidState, "expected native call")),
+                };
+                let args = Vec::new();
+                let outputs = Vec::new();
+                for i in 0..arguments.len() {
+                    args.push(place_at(operands[i].location, base));
+                }
+                for i in 0..results.len() {
+                    outputs.push(place_at(operands[first_result + i].location, base));
+                }
+                ctx.call(lines, sig, args, outputs, target, indirect);
+                return emit_edits(lines, instruction.after, base)
+            }
             let (signature, destination, result_start) = match instruction.instruction {
                 Call { target, .. } => {
                     abi::validate_identifier(target.name())?;
@@ -446,6 +480,15 @@ fn emit_allocated_lines(allocation: regalloc::Allocation, header: bool, lines: V
     Compiled,
     ir::Error,
 ] {
+    emit_runtime_lines(allocation, header, lines, Option::None)
+}
+
+fn emit_runtime_lines(
+    allocation: regalloc::Allocation,
+    header: bool,
+    lines: Vec[string],
+    internal: Option[abi::InternalContext],
+) -> Result[Compiled, ir::Error] {
     lines.clear();
     if allocation.register_count() > 14 {
         return Result::Err(
@@ -457,8 +500,14 @@ fn emit_allocated_lines(allocation: regalloc::Allocation, header: bool, lines: V
     }
     let function = allocation.function().source();
     let declaration = scalar_declaration(function)?;
-    let plan = abi::amd64_abi0(function)?;
-    let base = abi::outgoing_bytes(function)?;
+    let plan = match internal {
+        Some(ctx) => ctx.frame_plan(function.signature()),
+        None => abi::amd64_abi0(function)?,
+    };
+    let base = match internal {
+        Some(ctx) => ctx.outgoing(function)?,
+        None => abi::outgoing_bytes(function)?,
+    };
     let stack_slots = base / 8 + allocation.stack_slots() + ((function.local_bytes() + 7) / 8);
     let locals = base + allocation.stack_slots() * 8;
     let saved = allocation.preserved_lanes();
@@ -475,7 +524,7 @@ fn emit_allocated_lines(allocation: regalloc::Allocation, header: bool, lines: V
         lines.push("#include \"funcdata.h\"");
         lines.push("");
     }
-    let maps = if function.has_managed_references() {
+    let maps = if function.has_managed_references() || internal.is_some() {
         Option::Some(abi::allocated_maps(allocation, plan, base, locals, stack_slots)?)
     } else {
         Option::None
@@ -488,12 +537,15 @@ fn emit_allocated_lines(allocation: regalloc::Allocation, header: bool, lines: V
         lines.push(out.locals.assembly(locals_symbol)?);
     }
     let flags = if allocation.function().preserves_call_lanes() {
-        lines.push("#include \"textflag.h\"");
+        lines.push("#ifndef RODATA\n#include \"textflag.h\"\n#endif");
         "NOSPLIT, "
     } else {
         ""
     };
-    lines.push(f"TEXT ·{name}(SB), {flags}${frame_bytes}-{argument_bytes}");
+    match internal {
+        Some(ctx) => ctx.entry(lines, function, frame_bytes),
+        None => lines.push(f"TEXT ·{name}(SB), {flags}${frame_bytes}-{argument_bytes}"),
+    }
     if maps.is_some() {
         lines.push(f"    FUNCDATA $FUNCDATA_ArgsPointerMaps, {args_symbol}<>(SB)");
         lines.push(f"    FUNCDATA $FUNCDATA_LocalsPointerMaps, {locals_symbol}<>(SB)");
@@ -532,7 +584,15 @@ fn emit_allocated_lines(allocation: regalloc::Allocation, header: bool, lines: V
             }
             let instruction = block.instructions[pos];
             let start = lines.len();
-            allocated_instruction(lines, instruction, base, locals, allocation.function(), serial)?;
+            allocated_instruction(
+                lines,
+                instruction,
+                base,
+                locals,
+                allocation.function(),
+                serial,
+                internal,
+            )?;
             abi::annotate(lines, start, function, blocks[index].locations[pos])?;
         }
         let start = lines.len();
@@ -540,23 +600,31 @@ fn emit_allocated_lines(allocation: regalloc::Allocation, header: bool, lines: V
         match blocks[index].terminator {
             Trap(_) => lines.push("    UD2"),
             Return(values) => {
-                for position in 0..values.len() {
-                    let source = block.terminator_operands[position].location;
-                    let register = if register_location(source) {
-                        place_at(source, base)
-                    } else {
-                        "AX"
-                    };
-                    move_operand(lines, place_at(source, base), register);
-                    let slot = plan.results[position];
-                    let offset = slot.offset;
-                    let opcode = abi_store_opcode(slot.ty);
-                    lines.push(f"    {opcode} " + register + f", r{position}+{offset}(FP)");
+                if let Some(ctx) = internal {
+                    let sources = Vec::new();
+                    for binding in block.terminator_operands {
+                        sources.push(place_at(binding.location, base));
+                    }
+                    ctx.emit_return(lines, function.signature(), sources);
+                } else {
+                    for position in 0..values.len() {
+                        let source = block.terminator_operands[position].location;
+                        let register = if register_location(source) {
+                            place_at(source, base)
+                        } else {
+                            "AX"
+                        };
+                        move_operand(lines, place_at(source, base), register);
+                        let slot = plan.results[position];
+                        let offset = slot.offset;
+                        let opcode = abi_store_opcode(slot.ty);
+                        lines.push(f"    {opcode} " + register + f", r{position}+{offset}(FP)");
+                    }
+                    for i in 0..saved.len() {
+                        lines.push(f"    MOVQ {saved_base+i*8}(SP), " + physical(saved[i]));
+                    }
+                    lines.push("    RET");
                 }
-                for i in 0..saved.len() {
-                    lines.push(f"    MOVQ {saved_base+i*8}(SP), " + physical(saved[i]));
-                }
-                lines.push("    RET");
             },
             BrTable { default, targets, .. } => {
                 move_operand(lines, place_at(block.terminator_operands[0].location, base), "AX");
