@@ -39,6 +39,38 @@ def prepare_driver(source, stage):
     entry = "    let generated = match go_backend::lower_with_source_names(anf_value) {"
     if source_text.count(entry) != 1:
         raise RuntimeError("the staged link hook expects GoML v0.1.62")
+    test_entry = "    let generated = match go_backend::lower_tests_with_source_names("
+    if source_text.count(test_entry) != 1:
+        raise RuntimeError("the staged test-link hook expects GoML v0.1.62")
+    test_driver = source_text.index("fn run_test_link_command(")
+    inventory_entry = "    let linked_dependencies = Vec::from_array([world.prelude.core_value]);"
+    test_source = source_text[test_driver:]
+    if test_source.count(inventory_entry) != 1:
+        raise RuntimeError("the staged inventory hook expects GoML v0.1.62")
+    source_text = source_text[:test_driver] + test_source.replace(inventory_entry, '''
+    if let Ok(_) = env::var_structured("GOML_NATIVE_ANF_TEST_INVENTORY") {
+        if let Err(message) = output_transaction(command.output, || {
+            ensure_parent(command.output)?;
+            ensure_parent(command.manifest)?;
+            atomic_write_text(command.output, "package main\\nfunc main() {}\\n")?;
+            atomic_write_text(command.manifest, encode_test_manifest(tests))
+        }) {
+            fail("error[native-test-inventory]: " + message)
+        }
+        return
+    }
+''' + inventory_entry)
+    source_text = source_text.replace(test_entry, '''
+    if let Ok(directory) = env::var_structured("GOML_NATIVE_ANF_TEST_OUTPUT") {
+        if let Err(message) = goir_native::emit_test_library(anf_value, directory) {
+            fail("error[native-anf-test]: " + message)
+        }
+        if let Err(message) = atomic_write_text(command.manifest, encode_test_manifest(tests)) {
+            fail("error[native-test-manifest]: " + message)
+        }
+        return
+    }
+''' + test_entry)
     driver.write_text(source_text.replace("package main;", "package main;\n\nuse module::goir_native;\nuse std::env;", 1).replace(entry, '''
     if let Ok(directory) = env::var_structured("GOML_NATIVE_ANF_OUTPUT") {
         if let Err(message) = goir_native::emit_executable(anf_value, directory) {
