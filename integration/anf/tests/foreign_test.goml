@@ -1,0 +1,76 @@
+package tests;
+
+use ecosystem::goir_anf as adapter;
+use gomlc::anf;
+use gomlc::repr;
+use std::testing;
+
+fn foreign_wrapper(name: string, callee: repr::Callable, input: repr::Type, output: repr::Type) -> anf::Function {
+    let arg = anf::Imm::Var { name: "input", ty: input };
+    let call = anf::Value::Call {
+        func: anf::Imm::Callable {
+            callable: callee,
+            ty: repr::Type::Func { params: Vec::from_array([input]), ret_ty: output },
+        },
+        args: Vec::from_array([arg]),
+        ty: output,
+    };
+    anf::Function {
+        name,
+        origin: anf::FunctionOrigin::Source,
+        root: true,
+        trait_impl: None,
+        params: Vec::from_array([("input", input)]),
+        ret_ty: output,
+        body: anf::Block {
+            binds: Vec::from_array(
+                [anf::Bind::Let(anf::LetBind { name: "result", value: call, ty: output })],
+            ),
+            term: anf::Term::Return(anf::Imm::Var { name: "result", ty: output }),
+        },
+    }
+}
+
+#[test]
+fn foreign_functions_preserve_multiple_results_and_method_receivers() -> () {
+    let duration = repr::Type::External { import_path: "time", name: "Duration", args: Vec::new() };
+    let tuple = repr::Type::Tuple { items: Vec::from_array([repr::Type::Float64, repr::Type::Int]) };
+    let file = anf::File {
+        functions: Vec::from_array(
+            [
+                foreign_wrapper(
+                    "split",
+                    repr::Callable::GoForeign {
+                        binding: "split",
+                        import_path: "math",
+                        symbol: "Frexp",
+                    },
+                    repr::Type::Float64,
+                    tuple,
+                ),
+                foreign_wrapper(
+                    "duration",
+                    repr::Callable::GoMethod { binding: "duration", symbol: "Milliseconds" },
+                    duration,
+                    repr::Type::Int64,
+                ),
+            ],
+        ),
+        enums: Vec::new(),
+        structs: Vec::new(),
+        type_instances: Vec::new(),
+        constants: Vec::new(),
+        statics: Vec::new(),
+        closure_defs: Vec::new(),
+    };
+    let native = testing::expect_ok(adapter::lower_with_runtime(file), "lower Go foreign calls");
+    native_oracle(
+        native.module,
+        native.runtime,
+        "package generated\nimport (\"testing\";\"time\";\"unsafe\")\nfunc TestForeign(t *testing.T){p:="
+            + adapter::symbol_name("split")
+            + "(12);v:=(*struct{f float64;e int64})(unsafe.Pointer(p));if v.f!=0.75||v.e!=4{t.Fatal(*v)};d:=3*time.Second;if n:="
+            + adapter::symbol_name("duration")
+            + "((*byte)(unsafe.Pointer(&d)));n!=3000{t.Fatal(n)}}",
+    );
+}

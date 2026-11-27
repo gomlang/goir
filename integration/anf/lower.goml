@@ -335,6 +335,7 @@ pub fn lower_with_runtime(file: anf::File) -> Result[NativeModule, ir::Error] {
         constants.insert(c.name, c.value);
     }
     let runtime = Runtime {
+        foreign_imports: Vec::new(),
         hooks: Vec::new(),
         codecs: HashMap::new(),
         static_names: HashMap::new(),
@@ -399,7 +400,8 @@ pub fn lower_with_runtime(file: anf::File) -> Result[NativeModule, ir::Error] {
             } else {
                 "import (\"unsafe\"; \"fmt\"; \"runtime\"; \"sync\")\n" + standard_support(runtime)
                     + "\nvar _ unsafe.Pointer\nvar _=fmt.Print\ntype gomlNativeMap[K comparable,V any] struct{ values map[K]V; seen map[K]bool; order []K }\n"
-                    + once_runtime() + "\n"
+                    + once_runtime()
+                    + "\n"
                     + runtime.declarations.join("\n")
                     + "\n"
             },

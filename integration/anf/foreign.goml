@@ -8,16 +8,19 @@ use gomlc::repr;
 use gomlc::resources;
 
 fn standard_support(runtime: Runtime) -> string {
-    if runtime.hooks.is_empty() {
+    if runtime.hooks.is_empty() && runtime.foreign_imports.is_empty() {
         return ""
     }
     let items = Vec::new();
+    if !runtime.foreign_imports.is_empty() {
+        items.push(backend::Item::ImportGroup(runtime.foreign_imports));
+    }
     backend::emit_runtime_hook_items(items, runtime.hooks, Vec::new());
     let code = backend::encode_package(backend::File { items }, "main");
     code.byte_slice("package main".byte_len(), code.byte_len())
 }
 
-fn host_type(t: repr::Type) -> Result[string, ir::Error] {
+fn host_type(runtime: Runtime, t: repr::Type) -> Result[string, ir::Error] {
     Ok(
         match t {
             Unit | Never => "struct{}",
@@ -35,6 +38,26 @@ fn host_type(t: repr::Type) -> Result[string, ir::Error] {
             Float32 => "float32",
             Float64 => "float64",
             String => "string",
+            GoPointer { elem } => "*" + host_type(runtime, elem)?,
+            GoMap { key, value } => "map[" + host_type(runtime, key)? + "]"
+                + host_type(runtime, value)?,
+            External { import_path, name, args } => {
+                let parameters = Vec::new();
+                for arg in args {
+                    parameters.push(host_type(runtime, arg)?);
+                }
+                let suffix = if parameters.is_empty() {
+                    ""
+                } else {
+                    "[" + parameters.join(",") + "]"
+                };
+                let qualifier = if import_path == "" {
+                    ""
+                } else {
+                    foreign_package(runtime, import_path) + "."
+                };
+                qualifier + name + suffix
+            },
             Tuple { .. } => backend::type_name(t),
             VecType { elem } => "*"
                 + backend::go_generated_ident(
@@ -43,6 +66,14 @@ fn host_type(t: repr::Type) -> Result[string, ir::Error] {
             _ => return Err(unsupported("standard runtime type " + backend::encode_type(t))),
         },
     )
+}
+
+fn foreign_package(runtime: Runtime, path: string) -> string {
+    let alias = backend::go_hashed_ident("ffi_import", path);
+    if !runtime.foreign_imports.contains((alias, path)) {
+        runtime.foreign_imports.push((alias, path));
+    }
+    alias
 }
 
 fn codec_name(t: repr::Type, encode: bool) -> string {
@@ -79,14 +110,14 @@ impl Lowerer {
             return Ok(fn_name)
         }
         let native = abi::go_type(native_type(t)?);
-        let host = host_type(t)?;
+        let host = host_type(self.runtime, t)?;
         let mut body = "";
         match t {
-            String => {
+            String | External { .. } | GoPointer { .. } | GoMap { .. } => {
                 body = if encode {
                     "return (*byte)(unsafe.Pointer(&v))"
                 } else {
-                    "return *(*string)(unsafe.Pointer(v))"
+                    "return *(*" + host + ")(unsafe.Pointer(v))"
                 };
             },
             Tuple { items } => {
@@ -96,7 +127,7 @@ impl Lowerer {
                 for i in 0..items.len() {
                     let el = items[i];
                     let storage = abi::go_type(native_type(el)?);
-                    fields.push(f"_{i} " + host_type(el)?);
+                    fields.push(f"_{i} " + host_type(self.runtime, el)?);
                     layout.push(f"F{i} " + storage);
                     let size = native_type(el)?.memory_bytes();
                     if size < 8 {
@@ -129,7 +160,7 @@ impl Lowerer {
             },
             VecType { elem } => {
                 let name = host.byte_slice(1, host.byte_len());
-                let elem_host = host_type(elem)?;
+                let elem_host = host_type(self.runtime, elem)?;
                 let elem_native = abi::go_type(native_type(elem)?);
                 let c = self.codec(elem, encode)?;
                 if self.runtime.codecs.get(name).is_none() {
@@ -174,6 +205,49 @@ impl Lowerer {
         );
         self.runtime.codecs.insert(fn_name, true);
         Ok(fn_name)
+    }
+
+    fn go_foreign_call(
+        self: Lowerer,
+        callable: anf::Imm,
+        path: string,
+        symbol: string,
+        method: bool,
+        values: Vec[ir::Value],
+    ) -> Result[Vec[ir::Value], ir::Error] {
+        let (params, ret) = match anf::imm_type(callable) {
+            Func { params, ret_ty } => (params, ret_ty),
+            _ => return Err(unsupported(symbol)),
+        };
+        let args = Vec::new();
+        for i in 0..params.len() {
+            args.push(self.codec(params[i], false)? + f"(a{i})");
+        }
+        let receiver = if method {
+            if args.is_empty() {
+                return Err(unsupported("missing receiver for " + symbol))
+            }
+            args.remove(0)
+        } else {
+            foreign_package(self.runtime, path)
+        };
+        let call = receiver + "." + symbol + "(" + args.join(",") + ")";
+        let body = match ret {
+            Unit | Never => call,
+            Tuple { items } => {
+                let names = Vec::new();
+                for i in 0..items.len() {
+                    names.push(f"r{i}");
+                }
+                names.join(",") + ":=" + call + ";return " + self.codec(ret, true)? + "("
+                    + host_type(self.runtime, ret)?
+                    + "{"
+                    + names.join(",")
+                    + "})"
+            },
+            _ => "return " + self.codec(ret, true)? + "(" + call + ")",
+        };
+        self.runtime_call(signature(params, ret)?, values, body)
     }
 
     fn task_callback(self: Lowerer, t: repr::Type, index: isize) -> Result[string, ir::Error] {

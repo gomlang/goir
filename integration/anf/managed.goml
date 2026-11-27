@@ -13,6 +13,7 @@ pub struct NativeModule {
 }
 
 struct Runtime {
+    foreign_imports: Vec[(string, string)],
     hooks: Vec[resources::RuntimeHook],
     codecs: HashMap[string, bool],
     static_names: HashMap[string, bool],
@@ -163,8 +164,15 @@ impl Lowerer {
                     && values.len() == 1 {
                     return Ok(Vec::from_array([b.bitcast(values[0])?]))
                 }
-                return Err(unsupported("Go foreign call " + import_path + "." + symbol))
+                return self.go_foreign_call(func, import_path, symbol, false, values)
             },
+            Callable { callable: repr::Callable::GoMethod { symbol, .. }, .. } => return self.go_foreign_call(
+                func,
+                "",
+                symbol,
+                true,
+                values,
+            ),
             Callable { callable: repr::Callable::Runtime(key), .. } if key.starts_with("std.") => return self.standard_call(
                 key,
                 func,
