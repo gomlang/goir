@@ -10,7 +10,7 @@ integration/anf/validate.sh /path/to/goml
 
 The tests compile GoML source through the real frontend and execute generated amd64 Go assembly. The `native` example accepts a single source file with a unit-returning `main` and an output directory. Build the output directory with `go build .`.
 
-The bootstrap workload links the matching GoML compiler and its standard-library dependencies through the production ANF pipeline. The adapter emits an O2 amd64 executable and typed Go runtime helpers. The qualification runs a standard-library program through both the original and native compilers, compares their generated Go and checks the program output. The native compiler then rebuilds the standard-library world and compiler packages in a separate toolchain prefix.
+The bootstrap workload links the matching GoML compiler and its standard-library dependencies through the production ANF pipeline. The adapter emits an O2 amd64 executable and typed Go runtime helpers. The qualification runs a standard-library program through both the original and native compilers, compares their generated Go and checks the program output. The native compiler then rebuilds the standard-library world and compiler packages in a separate toolchain prefix. Qualification compares the packed world and each standard-library and compiler package’s Core and interface artifacts byte for byte against the reference build.
 
 ```sh
 python3 integration/anf/bootstrap.py /path/to/goml

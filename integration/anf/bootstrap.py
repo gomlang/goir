@@ -2,6 +2,7 @@
 """Build a staged GoML compiler with a native ANF link, then compile a linked workload."""
 
 import argparse
+import filecmp
 import json
 import os
 from pathlib import Path
@@ -109,6 +110,37 @@ def install_compiler(executable, prefix, source):
     return dest
 
 
+def compare_artifact(label, expected, actual):
+    if not expected.is_file():
+        raise RuntimeError(f"{label}: missing reference artifact {expected}")
+    if not actual.is_file():
+        raise RuntimeError(f"{label}: missing rebuilt artifact {actual}")
+    if not filecmp.cmp(expected, actual, shallow=False):
+        raise RuntimeError(f"{label}: rebuilt artifact {actual} differs from reference {expected}")
+
+
+def compare_packages(label, expected, actual):
+    def paths(root, suffix):
+        return {p.relative_to(root) for p in root.rglob("*" + suffix) if p.is_file()}
+
+    for suffix in (".core", ".interface"):
+        reference = paths(expected, suffix)
+        if not reference:
+            raise RuntimeError(f"{label}: no reference {suffix} artifacts under {expected}")
+        rebuilt = paths(actual, suffix)
+        for path in sorted(reference | rebuilt):
+            package = "::".join(path.parent.parts)
+            compare_artifact(f"{label} package {package} ({path.name})", expected / path, actual / path)
+
+
+def compare_world(reference_prefix, native_prefix):
+    reference = reference_prefix / "lib/compiler"
+    rebuilt = native_prefix / "lib/compiler"
+    compare_packages("standard library", reference / "build/pkg", rebuilt / "build/pkg")
+    compare_artifact("packed compiler world", reference / "compiler-world-v2.gaf",
+                     rebuilt / "compiler-world-v2.gaf")
+
+
 def qualify_compiler(compiler, reference, stage):
     # The production compiler resolves builtin and standard sources relative to bin/gomlc.
     check = stage / "compiler-smoke"
@@ -181,9 +213,13 @@ def main():
             alias.symlink_to(program.relative_to(stage))
             qualify_compiler(program, compiler, stage)
             # Build a separate compiler world with the newly linked native compiler.
-            native = install_compiler(program, stage / "native-rebuild-toolchain", source)
+            native_prefix = stage / "native-rebuild-toolchain"
+            native = install_compiler(program, native_prefix, source)
+            compare_world(compiler.parent.parent, native_prefix)
+            rebuilt = stage / "native-rebuild"
             run(["goml", "build", "--jobs", "4", "--compiler", str(native),
-                 "--target-dir", str(stage / "native-rebuild")], project)
+                 "--target-dir", str(rebuilt)], project)
+            compare_packages("compiler", target / "build/pkg", rebuilt / "build/pkg")
         return
     raise RuntimeError("link plan contains no entry " + args.entry)
 
