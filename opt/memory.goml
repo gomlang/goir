@@ -261,20 +261,7 @@ fn promote_slots(checked: ir::VerifiedFunction, budget: Ref[isize]) -> Result[
     for _ in source {
         outgoing.push(Vec::new());
     }
-    let order = graph.reverse_postorder();
-    let depths = Vec::new();
-    for index in 0..source.len() {
-        let mut depth = 0;
-        for candidate in 0..source.len() {
-            spend(budget)?;
-            if graph.dominates(candidate, index)? {
-                depth += 1;
-            }
-        }
-        depths.push(depth);
-    }
-    order.sort_by(|left, right| depths[left] - depths[right]);
-    for index in order {
+    for index in graph.reverse_postorder() {
         let state = incoming[index];
         for instruction in source[index].instructions {
             spend(budget)?;
