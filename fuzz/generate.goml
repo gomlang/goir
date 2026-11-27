@@ -158,7 +158,14 @@ pub fn generate(seed: u64) -> Result[Case, ir::Error] {
     let next = b.unary(unary_ops[(random(state) % unary_ops.len().to_u64()).to_isize()], combined)?;
     let flag = b.icmp(ir::IntCC::UnsignedLess, previous, next)?;
     let signed = random(state) & 1 == 0;
-    let to_float = if signed {
+    let single = random(state) & 1 == 0;
+    let to_float = if single {
+        if signed {
+            ir::IntConversion::SintToFloat32
+        } else {
+            ir::IntConversion::UintToFloat32
+        }
+    } else if signed {
         ir::IntConversion::SintToFloat
     } else {
         ir::IntConversion::UintToFloat
@@ -200,9 +207,22 @@ pub fn generate(seed: u64) -> Result[Case, ir::Error] {
             ir::FloatUnaryOp::Nearest,
         ],
     );
-    let combined_float = b.fbinary(float_op, picked, float_value)?;
+    let combined_float = if single {
+        b.fbinary(
+            float_op,
+            b.convert(ir::IntConversion::FloatDemote, picked)?,
+            b.convert(ir::IntConversion::FloatDemote, float_value)?,
+        )?
+    } else {
+        b.fbinary(float_op, picked, float_value)?
+    };
+    let rounded = b.funary(unary[(random(state) % unary.len().to_u64()).to_isize()], combined_float)?;
     let float_bits = b.bitcast(
-        b.funary(unary[(random(state) % unary.len().to_u64()).to_isize()], combined_float)?,
+        if single {
+            b.convert(ir::IntConversion::FloatPromote, rounded)?
+        } else {
+            rounded
+        },
     )?;
     let scrambled = b.binary(ir::BinaryOp::Xor, float_bits, counter)?;
     b.stack_store(float_slot, b.bitcast(scrambled)?)?;
@@ -237,6 +257,7 @@ pub fn manifest(case: Case) -> string {
                 I8(value) => f"arg=i8:{value}",
                 I16(value) => f"arg=i16:{value}",
                 I32(value) => f"arg=i32:{value}",
+                F32(value) => f"arg=f32bits:{float32_to_bits(value)}",
                 F64(value) => f"arg=f64bits:{float64_to_bits(value)}",
                 Bool(value) => f"arg=bool:{value}",
             },

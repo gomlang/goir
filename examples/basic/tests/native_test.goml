@@ -89,6 +89,7 @@ fn literal(value: ir::Datum) -> string {
         I8(integer) => f"int8({integer})",
         I16(integer) => f"int16({integer})",
         I32(integer) => f"int32({integer})",
+        F32(value) => f"math.Float32frombits({float32_to_bits(value)})",
         F64(value) => f"math.Float64frombits({float64_to_bits(value)})",
         Bool(boolean) => if boolean {
             "true"
@@ -100,6 +101,7 @@ fn literal(value: ir::Datum) -> string {
 
 fn result_mismatch(name: string, expected: ir::Datum) -> string {
     match expected {
+        F32(value) => "math.Float32bits(" + name + f") != {float32_to_bits(value)}",
         F64(value) => "math.Float64bits(" + name + f") != {float64_to_bits(value)}",
         _ => name + " != " + literal(expected),
     }

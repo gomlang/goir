@@ -304,7 +304,10 @@ impl Instruction {
                     Clobber::Fixed(FixedReg::X1),
                 ],
             ),
-            Convert { op: ir::IntConversion::UintToFloat, .. } => Vec::from_array(
+            Convert { op: ir::IntConversion::UintToFloat, .. } | Convert {
+                op: ir::IntConversion::UintToFloat32,
+                ..,
+            } => Vec::from_array(
                 [Clobber::Flags, Clobber::Fixed(FixedReg::AX), Clobber::Fixed(FixedReg::CX)],
             ),
             Immediate { .. } | Lea { .. } | StackLoad { .. } | Convert { .. } => Vec::new(),
@@ -575,7 +578,7 @@ impl Function {
 }
 
 fn class_for_type(ty: ir::Type) -> RegClass {
-    if ty == ir::Type::F64 {
+    if ty.is_float() {
         RegClass::Float
     } else {
         RegClass::Integer

@@ -174,6 +174,10 @@ impl Builder {
         self.ins(Operation::Constant(Datum::I32(value)))
     }
 
+    pub fn f32const(self: Builder, value: f32) -> Result[Value, Error] {
+        self.ins(Operation::Constant(Datum::F32(value)))
+    }
+
     pub fn fconst(self: Builder, value: f64) -> Result[Value, Error] {
         self.ins(Operation::Constant(Datum::F64(value)))
     }

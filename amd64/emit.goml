@@ -100,18 +100,18 @@ fn instruction(
         FloatBinary(op, left, right) => {
             load(lines, left, "X0", base);
             load(lines, right, "X1", base);
-            emit_float_binary(lines, op, "X1", "X0", serial);
+            emit_float_binary(lines, op, function.value_type(left)?, "X1", "X0", serial);
             save(lines, value.results[0], "X0", base);
             return Result::Ok(())
         },
         FloatCompare(cc, left, right) => {
             load(lines, left, "X0", base);
             load(lines, right, "X1", base);
-            float_compare(lines, cc);
+            float_compare(lines, cc, function.value_type(left)?);
         },
         FloatUnary(op, input) => {
             load(lines, input, "X0", base);
-            emit_float_unary(lines, op, serial);
+            emit_float_unary(lines, op, function.value_type(input)?, serial);
             save(lines, value.results[0], "X0", base);
             return Ok(())
         },
@@ -120,13 +120,19 @@ fn instruction(
             emit_unary(lines, op, function.value_type(input)?, serial);
         },
         Convert(op, input) => {
-            load(lines, input, "AX", base);
-            if op == ir::IntConversion::UintToFloat || op == ir::IntConversion::SintToFloat {
-                emit_conversion(lines, op, function.value_type(input)?, "AX", "X0", serial);
+            let ty = function.value_type(input)?;
+            let source = if ty.is_float() {
+                "X1"
+            } else {
+                "AX"
+            };
+            load(lines, input, source, base);
+            if function.value_type(value.results[0])?.is_float() {
+                emit_conversion(lines, op, ty, source, "X0", serial);
                 save(lines, value.results[0], "X0", base);
                 return Result::Ok(())
             }
-            emit_conversion(lines, op, function.value_type(input)?, "AX", "AX", serial);
+            emit_conversion(lines, op, ty, source, "AX", serial);
         },
         StackLoad(slot) => {
             let offset = locals + slot.index() * 8;
@@ -330,9 +336,9 @@ pub fn emit_stack_module(name: string, module: ir::Module) -> Result[Package, ir
     ir::verify_module(module)?;
     for target in module.references() {
         abi::validate_identifier(target.name())?;
-        if Vec::from_array(["init", "main", "int64", "int32", "int16", "int8", "float64", "bool"]).contains(
-            target.name(),
-        ) {
+        if Vec::from_array(
+            ["init", "main", "int64", "int32", "int16", "int8", "float32", "float64", "bool"],
+        ).contains(target.name()) {
             return Result::Err(
                 ir::error(
                     ir::ErrorKind::InvalidArgument,
@@ -419,6 +425,7 @@ fn emit_conversion(
     let opcode = match op {
         FloatToSintSat(target) => return float_to_integer(
             lines,
+            ty,
             target,
             true,
             false,
@@ -428,6 +435,7 @@ fn emit_conversion(
         ),
         FloatToUintSat(target) => return float_to_integer(
             lines,
+            ty,
             target,
             false,
             false,
@@ -437,6 +445,7 @@ fn emit_conversion(
         ),
         FloatToSintTrap(target) => return float_to_integer(
             lines,
+            ty,
             target,
             true,
             true,
@@ -446,6 +455,7 @@ fn emit_conversion(
         ),
         FloatToUintTrap(target) => return float_to_integer(
             lines,
+            ty,
             target,
             false,
             true,
@@ -456,15 +466,27 @@ fn emit_conversion(
         SignExtendTo(_) => integer_move(ty, true),
         ZeroExtendTo(_) => integer_move(ty, false),
         TruncateTo(target) => integer_move(target, target != ir::Type::I32),
-        SintToFloat => if ty == ir::Type::I32 {
-            "CVTSL2SD"
+        FloatPromote => "CVTSS2SD",
+        FloatDemote => "CVTSD2SS",
+        SintToFloat | SintToFloat32 => (if ty == ir::Type::I32 {
+            "CVTSL2"
         } else {
-            "CVTSQ2SD"
-        },
-        UintToFloat => {
+            "CVTSQ2"
+        })
+            + (if op == ir::IntConversion::SintToFloat32 {
+                "SS"
+            } else {
+                "SD"
+            }),
+        UintToFloat | UintToFloat32 => {
+            let suffix = if op == ir::IntConversion::UintToFloat32 {
+                "SS"
+            } else {
+                "SD"
+            };
             if ty != ir::Type::I64 {
                 lines.push("    " + integer_move(ty, false) + " " + src + ", AX");
-                lines.push("    CVTSQ2SD AX, " + dst);
+                lines.push("    CVTSQ2" + suffix + " AX, " + dst);
             } else {
                 let label = serial.get();
                 serial.set(label + 1);
@@ -475,39 +497,52 @@ fn emit_conversion(
                 lines.push("    ANDQ $1, CX");
                 lines.push("    SHRQ $1, AX");
                 lines.push("    ORQ CX, AX");
-                lines.push("    CVTSQ2SD AX, " + dst);
-                lines.push("    ADDSD " + dst + ", " + dst);
+                lines.push("    CVTSQ2" + suffix + " AX, " + dst);
+                lines.push("    ADD" + suffix + " " + dst + ", " + dst);
                 lines.push(f"    JMP uint_done{label}");
                 lines.push(f"uint_small{label}:");
-                lines.push("    CVTSQ2SD AX, " + dst);
+                lines.push("    CVTSQ2" + suffix + " AX, " + dst);
                 lines.push(f"uint_done{label}:");
             }
             return
         },
-        Bitcast => "MOVQ",
+        Bitcast => if ty == ir::Type::I32 || ty == ir::Type::F32 {
+            "MOVL"
+        } else {
+            "MOVQ"
+        },
         SignExtend => "MOVLQSX",
         ZeroExtend | Truncate => "MOVL",
     };
     lines.push("    " + opcode + " " + src + ", " + dst);
 }
 
+fn float_suffix(ty: ir::Type) -> string {
+    if ty == ir::Type::F32 {
+        "SS"
+    } else {
+        "SD"
+    }
+}
+
 fn emit_float_binary(
     lines: Vec[string],
     op: ir::FloatOp,
+    ty: ir::Type,
     right: string,
     dst: string,
     serial: Ref[isize],
 ) -> () {
     let opcode = match op {
-        Add => "ADDSD",
-        Sub => "SUBSD",
-        Mul => "MULSD",
-        Div => "DIVSD",
+        Add => "ADD",
+        Sub => "SUB",
+        Mul => "MUL",
+        Div => "DIV",
         Fmin | Fmax => {
             let label = serial.get();
             serial.set(label + 1);
             let minimum = op == ir::FloatOp::Fmin;
-            lines.push(f"    UCOMISD {right}, {dst}");
+            lines.push("    UCOMI" + float_suffix(ty) + f" {right}, {dst}");
             lines.push(f"    JPS float_nan{label}");
             let keep = if minimum {
                 "JCS"
@@ -523,7 +558,13 @@ fn emit_float_binary(
             lines.push(f"    {take} float_take{label}");
             // Equal zeroes can differ in sign. Keep the preferred sign when present.
             lines.push(f"    MOVQ {dst}, AX");
-            lines.push("    TESTQ AX, AX");
+            lines.push(
+                if ty == ir::Type::F32 {
+                    "    TESTL AX, AX"
+                } else {
+                    "    TESTQ AX, AX"
+                },
+            );
             let signed = if minimum {
                 "JMI"
             } else {
@@ -531,16 +572,22 @@ fn emit_float_binary(
             };
             lines.push(f"    {signed} float_done{label}");
             lines.push(f"float_take{label}:");
-            lines.push(f"    MOVSD {right}, {dst}");
+            lines.push("    MOV" + float_suffix(ty) + f" {right}, {dst}");
             lines.push(f"    JMP float_done{label}");
             lines.push(f"float_nan{label}:");
-            lines.push("    MOVQ $9221120237041090560, AX");
+            lines.push(
+                if ty == ir::Type::F32 {
+                    "    MOVL $2143289344, AX"
+                } else {
+                    "    MOVQ $9221120237041090560, AX"
+                },
+            );
             lines.push(f"    MOVQ AX, {dst}");
             lines.push(f"float_done{label}:");
             return
         },
     };
-    lines.push(f"    {opcode} {right}, {dst}");
+    lines.push("    " + opcode + float_suffix(ty) + f" {right}, {dst}");
 }
 
 fn abi_load_opcode(ty: ir::Type) -> string {
@@ -548,7 +595,7 @@ fn abi_load_opcode(ty: ir::Type) -> string {
         I64 | F64 => "MOVQ",
         I8 => "MOVBQSX",
         I16 => "MOVWQSX",
-        I32 => "MOVL",
+        I32 | F32 => "MOVL",
         Bool => "MOVBQZX",
     }
 }
@@ -558,13 +605,13 @@ fn abi_store_opcode(ty: ir::Type) -> string {
         I64 | F64 => "MOVQ",
         I8 => "MOVB",
         I16 => "MOVW",
-        I32 => "MOVL",
+        I32 | F32 => "MOVL",
         Bool => "MOVB",
     }
 }
 
-fn float_compare(lines: Vec[string], cc: ir::FloatCC) -> () {
-    lines.push("    UCOMISD X1, X0");
+fn float_compare(lines: Vec[string], cc: ir::FloatCC, ty: ir::Type) -> () {
+    lines.push("    UCOMI" + float_suffix(ty) + " X1, X0");
     let opcode = match cc {
         Equal => "SETEQ",
         NotEqual => "SETNE",

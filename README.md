@@ -54,7 +54,7 @@ registry dependencies track the repository default branch. Sources use `.goml`.
 
 | Area | Supported API |
 | --- | --- |
-| Types | `Type::I8`, `Type::I16`, `Type::I32`, `Type::I64`, `Type::F64`, `Type::Bool` |
+| Types | `Type::I8`, `Type::I16`, `Type::I32`, `Type::I64`, `Type::F32`, `Type::F64`, `Type::Bool` |
 | Handles | Function-specific `Value`, `Block` and `StackSlot`, with `index()` |
 | Constants | `iconst`, `i8const`, `i16const`, `i32const`, `fconst`, `bconst`, `Operation::Constant` |
 | Integer operations | `Add`, `Sub`, `Mul`, `And`, `Or`, `Xor`, masked `Shl`/`ShrU`/`ShrS`, rotations `Rotl`/`Rotr`, checked `ShlChecked`/`ShrUChecked`/`ShrSChecked`, `DivS`/`DivU`/`RemS`/`RemU` |
@@ -173,7 +173,7 @@ right shifts and sign fill for arithmetic right shifts. The original masked
 shift operations retain their semantics. Dead trapping operations remain
 observable after optimization; successful constant operations can be folded.
 
-`F64` implements binary64 addition, subtraction, multiplication and division
+`F32` and `F64` implement binary32 and binary64 addition, subtraction, multiplication and division
 without fast-math identities, reassociation or contraction. Comparisons follow
 IEEE behavior: equality, less-than and less-or-equal are false if either operand
 is NaN; not-equal is true. Positive and negative zero compare equal. Arithmetic
@@ -189,7 +189,10 @@ preserves signed zero, infinity and NaN payloads. Nearest rounds ties to even.
 `Datum::bits()` and `datum_from_bits(type, bits)` expose scalar bit patterns.
 `Datum` equality compares both type and bits, so it distinguishes signed zeros
 and treats matching NaN payloads as equal. Use `fcmp` for floating-point numeric
-comparison. Printed floating-point constants use `fconst_bits` with an unsigned
+comparison. `fpromote` widens F32 to F64 and `fdemote` rounds F64 to F32.
+`bitcast` reinterprets same-width integer and floating bits including signaling NaNs.
+The `sint_to_f32` and `uint_to_f32` conversions round directly to binary32.
+Printed binary32 constants use `f32const_bits`. Printed binary64 constants use `fconst_bits` with an unsigned
 64-bit bit pattern, avoiding decimal round-trip loss.
 
 A `StackSlot` owns exactly one scalar of a declared type. Slots are initialized
@@ -329,7 +332,7 @@ context use. Context copies share mutable storage and require serialized use.
 
 `abi::amd64_abi0` reports input/result `Slot` records and the TEXT argument size.
 Each ABI slot contains its type, byte offset and size. `I64` and `F64` use eight
-bytes with eight-byte alignment, `I32` uses four bytes with four-byte alignment,
+bytes with eight-byte alignment, `I32` and `F32` use four bytes with four-byte alignment,
 and booleans use one byte. Results start after inputs rounded up to eight-byte alignment. The declared argument size ends at the last
 result, without adding trailing result padding. For a function without results
 it ends at the last input, without adding input padding.
@@ -537,7 +540,7 @@ allocate and compile stages optimize by default; `--no-opt` selects original IR.
 `--integer-registers` and `--float-registers` set the class quotas independently.
 `--registers` sets both quotas together. `--package`, `--algorithm`, `--target` and `--cpu` select emission
 settings. Currently the only target profile is `linux-amd64-go1.26-abi0`.
-F64 arguments can use `f64bits:U64` to preserve NaNs and signed zero.
+Floating arguments can use `f32bits:U32` or `f64bits:U64` to preserve NaNs and signed zero.
 
 `cli::parse` and `cli::execute` expose the command logic as library APIs;
 execution returns text and artifacts before the executable writes files.

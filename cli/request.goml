@@ -80,6 +80,22 @@ pub fn parse_datum(text: string) -> Result[ir::Datum, ir::Error] {
             ),
         )
     }
+    if let Some(value) = prefix(text, "f32bits:") {
+        return Ok(
+            ir::Datum::F32(
+                float32_from_bits(
+                    num::parse_uint_bits(value, 10, 32).map_err(|_| invalid("invalid float bits"))?.to_u32(),
+                ),
+            ),
+        )
+    }
+    if let Some(value) = prefix(text, "f32:") {
+        return Ok(
+            ir::Datum::F32(
+                num::parse_float32_structured(value).map_err(|_| invalid("invalid f32 argument"))?,
+            ),
+        )
+    }
     if let Some(value) = prefix(text, "f64bits:") {
         return Result::Ok(
             ir::Datum::F64(
@@ -109,6 +125,7 @@ pub fn datum_text(value: ir::Datum) -> string {
         I8(value) => f"i8:{value}",
         I16(value) => f"i16:{value}",
         I32(value) => f"i32:{value}",
+        F32(value) => f"f32bits:{float32_to_bits(value)}",
         F64(value) => f"f64bits:{float64_to_bits(value)}",
         Bool(value) => f"bool:{value}",
     }

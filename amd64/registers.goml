@@ -102,11 +102,12 @@ fn allocated_instruction(
                 place_at(operands[1].location, base),
             );
         },
-        FloatBinaryStack { op, slot, .. } => {
+        FloatBinaryStack { op, slot, dst, .. } => {
             let offset = locals + slot.index() * 8;
             emit_float_binary(
                 lines,
                 op,
+                function.register_type(dst)?,
                 f"{offset}(SP)",
                 place_at(operands[1].location, base),
                 serial,
@@ -147,14 +148,15 @@ fn allocated_instruction(
                     + place_at(operands[3].location, base),
             );
         },
-        FloatBinary { op, .. } => emit_float_binary(
+        FloatBinary { op, dst, .. } => emit_float_binary(
             lines,
             op,
+            function.register_type(dst)?,
             place_at(operands[1].location, base),
             place_at(operands[2].location, base),
             serial,
         ),
-        FloatCompare { cc, .. } => float_compare(lines, cc),
+        FloatCompare { cc, left, .. } => float_compare(lines, cc, function.register_type(left)?),
         FloatSelect { .. } => {
             let label = serial.get();
             serial.set(label + 1);
@@ -163,7 +165,12 @@ fn allocated_instruction(
             lines.push("    MOVQ X1, X0");
             lines.push(f"select_done{label}:");
         },
-        FloatUnary { op, .. } => emit_float_unary(lines, op, serial),
+        FloatUnary { op, dst, .. } => emit_float_unary(
+            lines,
+            op,
+            function.register_type(dst)?,
+            serial,
+        ),
         Unary { op, dst, .. } => emit_unary(lines, op, function.register_type(dst)?, serial),
         Convert { op, value, .. } => emit_conversion(
             lines,
@@ -479,9 +486,9 @@ pub fn emit_module_with_algorithm(
     ir::verify_module(module)?;
     for target in module.references() {
         abi::validate_identifier(target.name())?;
-        if Vec::from_array(["init", "main", "int64", "int32", "int16", "int8", "float64", "bool"]).contains(
-            target.name(),
-        ) {
+        if Vec::from_array(
+            ["init", "main", "int64", "int32", "int16", "int8", "float32", "float64", "bool"],
+        ).contains(target.name()) {
             return Result::Err(
                 ir::error(
                     ir::ErrorKind::InvalidArgument,

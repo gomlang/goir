@@ -173,6 +173,7 @@ fn typed_rotation() -> ir::Function {
 
 fn typed_literal(value: ir::Datum) -> string {
     match value {
+        F32(_) => "math.Float32frombits(" + value.bits().to_u32().to_string() + ")",
         F64(_) => "math.Float64frombits(" + value.bits().to_u64().to_string() + ")",
         I8(integer) => "int8(" + integer.to_string() + ")",
         I16(integer) => "int16(" + integer.to_string() + ")",
@@ -188,6 +189,7 @@ fn typed_literal(value: ir::Datum) -> string {
 
 fn typed_expect(lines: Vec[string], source: string, expected: ir::Datum, label: string) -> () {
     let test = match expected {
+        F32(_) => "math.Float32bits(" + source + ") != " + expected.bits().to_u32().to_string(),
         F64(value) => if value != value {
             "!math.IsNaN(" + source + ")"
         } else {
@@ -266,6 +268,7 @@ fn typed_corpus() -> Vec[TypedCases] {
     }
     corpus.push(TypedCases { function: typed_rotation(), cases });
     corpus.push(float_unary_corpus());
+    corpus.push(float32_corpus());
     corpus.extend(typed_edge_corpus());
     corpus.extend(memory_optimizer_corpus());
     corpus
@@ -390,6 +393,14 @@ fn native_i32_f64_stack_slots_and_float_edges_match_interpreter() -> () {
                     "if r0 != float64(tc.p0) || r1 != float64(uint32(tc.p0)) || r2 != float64(tc.p1) || r3 != float64(uint64(tc.p1)) { t.Fatal(index, r0, r1, r2, r3) }",
                 );
             }
+            if item.function.name() == "SinglePrecision" {
+                lines.push(
+                    "for i,w := range []float32{tc.p0+tc.p1,tc.p0-tc.p1,tc.p0*tc.p1,tc.p0/tc.p1,min(tc.p0,tc.p1),max(tc.p0,tc.p1),-tc.p0,float32(math.Abs(float64(tc.p0))),float32(math.Sqrt(float64(tc.p0))),float32(math.Floor(float64(tc.p0))),float32(math.Ceil(float64(tc.p0))),float32(math.Trunc(float64(tc.p0))),float32(math.RoundToEven(float64(tc.p0)))} { got := [...]float32{r0,r1,r2,r3,r4,r5,r6,r7,r8,r9,r10,r11,r12}[i]; if math.Float32bits(got) != math.Float32bits(w) && !(math.IsNaN(float64(got)) && math.IsNaN(float64(w))) { t.Fatal(index, i, got, w) } }",
+                );
+                lines.push(
+                    "if r14 != float32(tc.p2) || r15 != float32(uint64(tc.p2)) {t.Fatal(index, r14, r15)}",
+                );
+            }
             if item.function.name() == "FloatUnary" {
                 lines.push(
                     "for i,w := range []float64{-tc.p0,math.Abs(tc.p0),math.Sqrt(tc.p0),math.Floor(tc.p0),math.Ceil(tc.p0),math.Trunc(tc.p0),math.RoundToEven(tc.p0)} { got := [...]float64{r0,r1,r2,r3,r4,r5,r6}[i]; if math.Float64bits(got) != math.Float64bits(w) && !(math.IsNaN(got) && math.IsNaN(w)) { t.Fatalf(\"case %d op %d: %x want %x\", index,i,math.Float64bits(got),math.Float64bits(w)) } }",
@@ -401,7 +412,13 @@ fn native_i32_f64_stack_slots_and_float_edges_match_interpreter() -> () {
                 );
             }
             for position in 0..results.len() {
-                let condition = if results[position] == ir::Type::F64 {
+                let condition = if results[position] == ir::Type::F32 {
+                    if position < 4 {
+                        f"math.Float32bits(r{position}) != math.Float32bits(tc.w{position}) && !(math.IsNaN(float64(r{position})) && math.IsNaN(float64(tc.w{position})))"
+                    } else {
+                        f"math.Float32bits(r{position}) != math.Float32bits(tc.w{position})"
+                    }
+                } else if results[position] == ir::Type::F64 {
                     if item.function.name() == "Floating" && position < 4 {
                         f"math.Float64bits(r{position}) != math.Float64bits(tc.w{position}) && !(math.IsNaN(r{position}) && math.IsNaN(tc.w{position}))"
                     } else {

@@ -1,0 +1,85 @@
+package tests;
+
+use ecosystem::goir as ir;
+use ecosystem::goir::reader;
+use ecosystem::goir::opt;
+use ecosystem::goir::cli;
+use std::testing;
+
+#[test]
+fn binary32_constants_roundtrip_and_fold_at_single_precision() -> () {
+    let b = testing::expect_ok(
+        ir::Builder::new(
+            "Single",
+            Vec::new(),
+            Vec::from_array([ir::Type::F32, ir::Type::I32, ir::Type::F64, ir::Type::F32]),
+        ),
+        "builder",
+    );
+    let x = testing::expect_ok(b.f32const(float32_from_bits(0x4b800000)), "2^24");
+    let one = testing::expect_ok(b.f32const(1.0), "one");
+    let sum = testing::expect_ok(b.fbinary(ir::FloatOp::Add, x, one), "rounded sum");
+    let bits = testing::expect_ok(b.i32const(0x7f801234), "signaling NaN bits");
+    let payload = testing::expect_ok(
+        b.bitcast(testing::expect_ok(b.bitcast(bits), "as float")),
+        "as i32",
+    );
+    let promoted = testing::expect_ok(b.convert(ir::IntConversion::FloatPromote, sum), "promote");
+    let midpoint = testing::expect_ok(b.fconst(1.000000059604644775390625), "midpoint");
+    let demoted = testing::expect_ok(
+        b.convert(ir::IntConversion::FloatDemote, midpoint),
+        "round to even",
+    );
+    testing::assert_err(b.fbinary(ir::FloatOp::Add, one, promoted));
+    testing::assert_ok(b.ret(Vec::from_array([sum, payload, promoted, demoted])));
+    let text = testing::expect_ok(ir::display(testing::expect_ok(b.finish(), "finish")), "display");
+    let parsed = testing::expect_ok(reader::read(text), "read");
+    testing::assert_eq(testing::expect_ok(ir::display(parsed), "display parsed"), text);
+    let folded = testing::expect_ok(opt::simplify(parsed), "fold");
+    for inst in folded.blocks()[0].instructions {
+        match inst.operation {
+            Constant(_) => (),
+            _ => testing::assert(false),
+        }
+    }
+    for f in Vec::from_array([parsed, folded]) {
+        let results = testing::expect_ok(ir::interpret(f, Vec::new(), 100), "run");
+        testing::assert_eq(results[0].bits(), 0x4b800000);
+        testing::assert_eq(results[1].bits(), 0x7f801234);
+        testing::assert_eq(results[2], ir::Datum::F64(16777216.0));
+        testing::assert_eq(results[3], ir::Datum::F32(1.0));
+    }
+    let argument = testing::expect_ok(cli::parse_datum("f32bits:2141196852"), "f32 CLI bits");
+    testing::assert_eq(cli::datum_text(argument), "f32bits:2141196852");
+    testing::assert_err(cli::parse_datum("f32bits:4294967296"));
+}
+
+#[test]
+fn binary32_traps_and_saturates_after_rounding_towards_zero() -> () {
+    for (bits, valid, sat) in Vec::from_array(
+        [
+            (0xbf000000, true, 0),
+            (0xbf800000, false, 0),
+            (0x4f800000, false, -1),
+            (0x7f800042, false, 0),
+        ],
+    ) {
+        let x = ir::Datum::F32(float32_from_bits(bits));
+        testing::assert_eq(
+            testing::expect_ok(
+                ir::evaluate_conversion(ir::IntConversion::FloatToUintSat(ir::Type::I32), x),
+                "sat",
+            ),
+            ir::Datum::I32(sat),
+        );
+        let result = ir::evaluate_conversion(ir::IntConversion::FloatToUintTrap(ir::Type::I32), x);
+        if valid {
+            testing::assert_ok(result);
+        } else {
+            testing::assert_eq(
+                testing::expect_err(result, "trap").kind,
+                ir::ErrorKind::ArithmeticTrap,
+            );
+        }
+    }
+}

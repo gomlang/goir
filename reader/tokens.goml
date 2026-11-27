@@ -92,6 +92,7 @@ fn type_name(cursor: Cursor) -> Result[ir::Type, ir::Error] {
         "i8" => Result::Ok(ir::Type::I8),
         "i16" => Result::Ok(ir::Type::I16),
         "i32" => Result::Ok(ir::Type::I32),
+        "f32" => Ok(ir::Type::F32),
         "f64" => Result::Ok(ir::Type::F64),
         "bool" => Result::Ok(ir::Type::Bool),
         _ => Result::Err(syntax(cursor.line, "unknown value type")),

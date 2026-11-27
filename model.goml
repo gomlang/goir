@@ -6,6 +6,7 @@ pub enum Type {
     I8,
     I16,
     I32,
+    F32,
     F64,
     Bool,
 }
@@ -19,6 +20,10 @@ impl Type {
             I64 => 64,
             _ => 0,
         }
+    }
+
+    pub fn is_float(self: Type) -> bool {
+        self == Type::F32 || self == Type::F64
     }
 }
 
@@ -104,6 +109,10 @@ pub enum IntConversion {
     ZeroExtend,
     Truncate,
     Bitcast,
+    FloatPromote,
+    FloatDemote,
+    SintToFloat32,
+    UintToFloat32,
     SintToFloat,
     UintToFloat,
     FloatToSintSat(Type),
@@ -211,6 +220,7 @@ pub enum Datum {
     I8(i8),
     I16(i16),
     I32(i32),
+    F32(f32),
     F64(f64),
     Bool(bool),
 }
@@ -222,6 +232,7 @@ impl Datum {
             I8(_) => Type::I8,
             I16(_) => Type::I16,
             I32(_) => Type::I32,
+            F32(_) => Type::F32,
             F64(_) => Type::F64,
             Bool(_) => Type::Bool,
         }
@@ -523,6 +534,14 @@ fn require_type(function: Function, value: Value, ty: Type) -> Result[(), Error]
     Result::Ok(())
 }
 
+fn require_float(function: Function, value: Value) -> Result[Type, Error] {
+    let ty = function.value_type(value)?;
+    if !ty.is_float() {
+        return Err(error(ErrorKind::TypeMismatch, "expected floating operand"))
+    }
+    Ok(ty)
+}
+
 fn operation_types(function: Function, operation: Operation) -> Result[Vec[Type], Error] {
     match operation {
         Constant(value) => Result::Ok(Vec::from_array([value.value_type()])),
@@ -541,17 +560,16 @@ fn operation_types(function: Function, operation: Operation) -> Result[Vec[Type]
             Result::Ok(Vec::from_array([ty]))
         },
         FloatBinary(_, left, right) | FloatCompare(_, left, right) => {
-            require_type(function, left, Type::F64)?;
-            require_type(function, right, Type::F64)?;
+            let ty = require_float(function, left)?;
+            require_type(function, right, ty)?;
             let ty = match operation {
-                FloatBinary(_, _, _) => Type::F64,
+                FloatBinary(_, _, _) => ty,
                 _ => Type::Bool,
             };
             Result::Ok(Vec::from_array([ty]))
         },
         FloatUnary(_, value) => {
-            require_type(function, value, Type::F64)?;
-            Result::Ok(Vec::from_array([Type::F64]))
+            Result::Ok(Vec::from_array([require_float(function, value)?]))
         },
         Unary(_, value) => {
             let ty = require_integer_pair(function, value, value)?;
@@ -559,6 +577,12 @@ fn operation_types(function: Function, operation: Operation) -> Result[Vec[Type]
         },
         Convert(conversion, value) => {
             let (input, output) = match conversion {
+                FloatPromote => (Type::F32, Type::F64),
+                FloatDemote => (Type::F64, Type::F32),
+                SintToFloat32 | UintToFloat32 => (
+                    require_integer_pair(function, value, value)?,
+                    Type::F32,
+                ),
                 SintToFloat | UintToFloat => (
                     require_integer_pair(function, value, value)?,
                     Type::F64,
@@ -569,14 +593,19 @@ fn operation_types(function: Function, operation: Operation) -> Result[Vec[Type]
                             error(ErrorKind::TypeMismatch, "expected integer conversion target"),
                         )
                     } else {
-                        (Type::F64, ty)
+                        (require_float(function, value)?, ty)
                     }
                 },
                 Bitcast => match function.value_type(value)? {
+                    I32 => (Type::I32, Type::F32),
+                    F32 => (Type::F32, Type::I32),
                     I64 => (Type::I64, Type::F64),
                     F64 => (Type::F64, Type::I64),
                     _ => return Result::Err(
-                        error(ErrorKind::TypeMismatch, "bitcast requires i64 or f64"),
+                        error(
+                            ErrorKind::TypeMismatch,
+                            "bitcast requires an integer or float of equal width",
+                        ),
                     ),
                 },
                 SignExtendTo(target) | ZeroExtendTo(target) | TruncateTo(target) => {

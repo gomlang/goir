@@ -25,6 +25,7 @@ fn candidate(source: ir::Function, block: isize, instruction: isize, remove: boo
                 I8 => ir::Datum::I8(0),
                 I16 => ir::Datum::I16(0),
                 I32 => ir::Datum::I32(0),
+                F32 => ir::Datum::F32(0.0),
                 F64 => ir::Datum::F64(0.0),
                 Bool => ir::Datum::Bool(false),
             };

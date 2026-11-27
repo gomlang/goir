@@ -122,12 +122,22 @@ fn instruction(cursor: Cursor, references: Vec[ir::FuncRef]) -> Result[ParsedIns
                 )?.to_i32(),
             ),
         ),
-        "fconst_bits" => ParsedOperation::Constant(
+        "f32const_bits" | "fconst_bits" => ParsedOperation::Constant(
             ir::datum_from_bits(
-                ir::Type::F64,
-                num::parse_uint_bits(cursor.next()?, 10, 64).map_err(
-                    |_| syntax(cursor.line, "invalid f64 bits"),
-                )?.to_i64(),
+                if name == "fconst_bits" {
+                    ir::Type::F64
+                } else {
+                    ir::Type::F32
+                },
+                num::parse_uint_bits(
+                    cursor.next()?,
+                    10,
+                    if name == "fconst_bits" {
+                        64
+                    } else {
+                        32
+                    },
+                ).map_err(|_| syntax(cursor.line, "invalid float bits"))?.to_i64(),
             ),
         ),
         "fadd" | "fsub" | "fmul" | "fdiv" | "fmin" | "fmax" => {
@@ -191,8 +201,12 @@ fn instruction(cursor: Cursor, references: Vec[ir::FuncRef]) -> Result[ParsedIns
                 value_id(cursor)?,
             )
         },
-        "sextend" | "uextend" | "ireduce" | "bitcast" | "sint_to_float" | "uint_to_float" => ParsedOperation::Convert(
+        "sextend" | "uextend" | "ireduce" | "bitcast" | "fpromote" | "fdemote" | "sint_to_f32" | "uint_to_f32" | "sint_to_float" | "uint_to_float" => ParsedOperation::Convert(
             match name {
+                "fpromote" => ir::IntConversion::FloatPromote,
+                "fdemote" => ir::IntConversion::FloatDemote,
+                "sint_to_f32" => ir::IntConversion::SintToFloat32,
+                "uint_to_f32" => ir::IntConversion::UintToFloat32,
                 "sint_to_float" => ir::IntConversion::SintToFloat,
                 "uint_to_float" => ir::IntConversion::UintToFloat,
                 "bitcast" => ir::IntConversion::Bitcast,

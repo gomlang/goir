@@ -40,13 +40,27 @@ fn evaluate(function: Function, operation: Operation, values: Vec[i64], slots: V
         } else {
             values[no.slot]
         },
-        FloatBinary(op, left, right) => float_binary(op, values[left.slot], values[right.slot]),
-        FloatCompare(cc, left, right) => if float_compare(cc, values[left.slot], values[right.slot]) {
+        FloatBinary(op, left, right) => typed_float_binary(
+            function.values[left.slot].ty,
+            op,
+            values[left.slot],
+            values[right.slot],
+        ),
+        FloatCompare(cc, left, right) => if typed_float_compare(
+            function.values[left.slot].ty,
+            cc,
+            values[left.slot],
+            values[right.slot],
+        ) {
             1
         } else {
             0
         },
-        FloatUnary(op, value) => float_unary(op, values[value.slot]),
+        FloatUnary(op, value) => typed_float_unary(
+            function.values[value.slot].ty,
+            op,
+            values[value.slot],
+        ),
         Unary(op, value) => evaluate_unary(
             op,
             datum_from_bits(function.values[value.slot].ty, values[value.slot]),

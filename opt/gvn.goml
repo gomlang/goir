@@ -51,6 +51,7 @@ fn expression_key(operation: ir::Operation) -> string {
         Constant(ir::Datum::I8(value)) => f"i8:{value}",
         Constant(ir::Datum::I16(value)) => f"i16:{value}",
         Constant(ir::Datum::I32(value)) => f"i32:{value}",
+        Constant(ir::Datum::F32(value)) => f"f32:{float32_to_bits(value)}",
         Constant(ir::Datum::F64(value)) => f"f64:{float64_to_bits(value)}",
         Constant(ir::Datum::Bool(value)) => if value {
             "bool:true"

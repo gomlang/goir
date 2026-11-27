@@ -10,6 +10,7 @@ fn float_limit(lines: Vec[string], value: f64) -> () {
 
 fn float_to_integer(
     lines: Vec[string],
+    source_type: ir::Type,
     ty: ir::Type,
     signed: bool,
     trapping: bool,
@@ -28,7 +29,15 @@ fn float_to_integer(
     };
     let upper = float64_from_bits((1023 + exponent).to_u64() << 52);
     let mask: u64 = 0xffffffffffffffff >> (64 - width).to_isize();
-    lines.push("    MOVQ " + src + ", X0");
+    lines.push(
+        (if source_type == ir::Type::F32 {
+            "    CVTSS2SD "
+        } else {
+            "    MOVQ "
+        })
+            + src
+            + ", X0",
+    );
     float_limit(lines, upper);
     lines.push("    UCOMISD X1, X0");
     lines.push(f"    JPS cvt_nan{label}");

@@ -143,7 +143,7 @@ fn lower_source(source: ir::Function) -> Result[Function, ir::Error] {
             let dst = results[0];
             instructions.push(
                 match instruction.operation {
-                    Constant(value) => if value.value_type() == ir::Type::F64 {
+                    Constant(value) => if value.value_type().is_float() {
                         Instruction::FloatImmediate { dst, bits: value.bits() }
                     } else {
                         Instruction::Immediate { dst, value: value.bits() }
@@ -162,7 +162,7 @@ fn lower_source(source: ir::Function) -> Result[Function, ir::Error] {
                         left: reg(identity, left, source)?,
                         right: reg(identity, right, source)?,
                     },
-                    Select(condition, yes, no) => if types[dst.slot] == ir::Type::F64 {
+                    Select(condition, yes, no) => if types[dst.slot].is_float() {
                         Instruction::FloatSelect {
                             dst,
                             condition: reg(identity, condition, source)?,

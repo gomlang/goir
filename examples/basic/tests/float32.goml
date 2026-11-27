@@ -1,0 +1,121 @@
+package tests;
+
+use ecosystem::goir as ir;
+use std::testing;
+
+fn float32_corpus() -> TypedCases {
+    let types = Vec::new();
+    for _ in 0..16 {
+        types.push(ir::Type::F32);
+    }
+    types.extend(
+        Vec::from_array(
+            [
+                ir::Type::I32,
+                ir::Type::F64,
+                ir::Type::I32,
+                ir::Type::I64,
+                ir::Type::Bool,
+                ir::Type::F32,
+            ],
+        ),
+    );
+    let b = testing::expect_ok(
+        ir::Builder::new(
+            "SinglePrecision",
+            Vec::from_array([ir::Type::F32, ir::Type::F32, ir::Type::I64]),
+            types,
+        ),
+        "f32 builder",
+    );
+    let p = testing::expect_ok(b.parameters(b.entry()), "inputs");
+    let out = Vec::new();
+    for op in Vec::from_array(
+        [
+            ir::FloatOp::Add,
+            ir::FloatOp::Sub,
+            ir::FloatOp::Mul,
+            ir::FloatOp::Div,
+            ir::FloatOp::Fmin,
+            ir::FloatOp::Fmax,
+        ],
+    ) {
+        out.push(testing::expect_ok(b.fbinary(op, p[0], p[1]), "binary"));
+    }
+    for op in Vec::from_array(
+        [
+            ir::FloatUnaryOp::Neg,
+            ir::FloatUnaryOp::Abs,
+            ir::FloatUnaryOp::Sqrt,
+            ir::FloatUnaryOp::Floor,
+            ir::FloatUnaryOp::Ceil,
+            ir::FloatUnaryOp::Trunc,
+            ir::FloatUnaryOp::Nearest,
+        ],
+    ) {
+        out.push(testing::expect_ok(b.funary(op, p[0]), "unary"));
+    }
+    let condition = testing::expect_ok(b.fcmp(ir::FloatCC::Less, p[0], p[1]), "compare");
+    out.push(testing::expect_ok(b.select(condition, p[0], p[1]), "select"));
+    for op in Vec::from_array([ir::IntConversion::SintToFloat32, ir::IntConversion::UintToFloat32]) {
+        out.push(testing::expect_ok(b.convert(op, p[2]), "integer to single"));
+    }
+    out.push(testing::expect_ok(b.bitcast(p[0]), "float bits"));
+    out.push(testing::expect_ok(b.convert(ir::IntConversion::FloatPromote, p[0]), "promote"));
+    out.push(
+        testing::expect_ok(
+            b.convert(ir::IntConversion::FloatToSintSat(ir::Type::I32), p[0]),
+            "signed",
+        ),
+    );
+    out.push(
+        testing::expect_ok(
+            b.convert(ir::IntConversion::FloatToUintSat(ir::Type::I64), p[0]),
+            "unsigned",
+        ),
+    );
+    out.push(condition);
+    let wide_bits = testing::expect_ok(b.bitcast(p[2]), "wide input");
+    out.push(testing::expect_ok(b.convert(ir::IntConversion::FloatDemote, wide_bits), "demote"));
+    testing::assert_ok(b.ret(out));
+    let bits: Vec[u32] = Vec::from_array(
+        [
+            0,
+            0x80000000,
+            1,
+            0x80000001,
+            0x7f7fffff,
+            0x00800000,
+            0x3f000000,
+            0x40200000,
+            0xc0600000,
+            0x7f800000,
+            0xff800000,
+            0x7fc00042,
+            0xff800123,
+        ],
+    );
+    let inputs = Vec::new();
+    for x in bits {
+        for y in bits {
+            inputs.push(
+                Vec::from_array(
+                    [
+                        ir::Datum::F32(float32_from_bits(x)),
+                        ir::Datum::F32(float32_from_bits(y)),
+                        ir::Datum::I64(
+                            if x == 0x7fc00042 {
+                                0x7ff1234500000000
+                            } else if x & 1 == 1 {
+                                -9223372036854775807
+                            } else {
+                                4611686293305294849
+                            },
+                        ),
+                    ],
+                ),
+            );
+        }
+    }
+    TypedCases { function: testing::expect_ok(b.finish(), "single"), cases: inputs }
+}

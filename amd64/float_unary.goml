@@ -2,9 +2,16 @@ package amd64;
 
 use ecosystem::goir as ir;
 
-fn emit_float_unary(lines: Vec[string], op: ir::FloatUnaryOp, serial: Ref[isize]) -> () {
+fn emit_float_unary(lines: Vec[string], op: ir::FloatUnaryOp, ty: ir::Type, serial: Ref[isize]) -> () {
     let label = serial.get();
     serial.set(label + 1);
+    let single = ty == ir::Type::F32;
+    let suffix = float_suffix(ty);
+    let sign_bit = if single {
+        31
+    } else {
+        63
+    };
     match op {
         Neg | Abs => {
             lines.push("    MOVQ X0, AX");
@@ -13,33 +20,44 @@ fn emit_float_unary(lines: Vec[string], op: ir::FloatUnaryOp, serial: Ref[isize]
             } else {
                 "BTRQ"
             };
-            lines.push(f"    {opcode} $63, AX");
+            lines.push(f"    {opcode} ${sign_bit}, AX");
             lines.push("    MOVQ AX, X0");
         },
         Sqrt => {
-            lines.push("    SQRTSD X0, X0");
-            lines.push("    UCOMISD X0, X0");
+            lines.push(f"    SQRT{suffix} X0, X0");
+            lines.push(f"    UCOMI{suffix} X0, X0");
             lines.push(f"    JPC unary_done{label}");
-            lines.push("    MOVQ $9221120237041090560, AX");
+            lines.push(
+                if single {
+                    "    MOVL $2143289344, AX"
+                } else {
+                    "    MOVQ $9221120237041090560, AX"
+                },
+            );
             lines.push("    MOVQ AX, X0");
             lines.push(f"unary_done{label}:");
         },
         Ceil | Floor | Trunc | Nearest => {
             lines.push("    MOVQ X0, DX");
             lines.push("    MOVQ DX, AX");
-            lines.push("    SHLQ $1, AX");
-            lines.push("    SHRQ $53, AX");
-            // At and above 2^52 the input is already integral, infinite or NaN.
-            lines.push("    CMPQ AX, $1075");
+            if single {
+                lines.push("    SHLL $1, AX");
+                lines.push("    SHRL $24, AX");
+                lines.push("    CMPL AX, $150");
+            } else {
+                lines.push("    SHLQ $1, AX");
+                lines.push("    SHRQ $53, AX");
+                lines.push("    CMPQ AX, $1075");
+            }
             lines.push(f"    JGE unary_done{label}");
             if op == ir::FloatUnaryOp::Nearest {
-                lines.push("    CVTSD2SQ X0, AX");
+                lines.push(f"    CVT{suffix}2SQ X0, AX");
             } else {
-                lines.push("    CVTTSD2SQ X0, AX");
+                lines.push(f"    CVTT{suffix}2SQ X0, AX");
             }
             if op == ir::FloatUnaryOp::Floor || op == ir::FloatUnaryOp::Ceil {
-                lines.push("    CVTSQ2SD AX, X1");
-                lines.push("    UCOMISD X1, X0");
+                lines.push(f"    CVTSQ2{suffix} AX, X1");
+                lines.push(f"    UCOMI{suffix} X1, X0");
                 let skip = if op == ir::FloatUnaryOp::Floor {
                     "JCC"
                 } else {
@@ -54,10 +72,10 @@ fn emit_float_unary(lines: Vec[string], op: ir::FloatUnaryOp, serial: Ref[isize]
                 lines.push(f"    {adjust} AX");
                 lines.push(f"unary_integral{label}:");
             }
-            lines.push("    CVTSQ2SD AX, X0");
+            lines.push(f"    CVTSQ2{suffix} AX, X0");
             // Conversion through an integer loses the sign of a zero result.
-            lines.push("    SHRQ $63, DX");
-            lines.push("    SHLQ $63, DX");
+            lines.push(f"    SHRQ ${sign_bit}, DX");
+            lines.push(f"    SHLQ ${sign_bit}, DX");
             lines.push("    MOVQ X0, AX");
             lines.push("    ORQ DX, AX");
             lines.push("    MOVQ AX, X0");
