@@ -1,5 +1,6 @@
 package cli;
 
+use module::target as profile;
 use ecosystem::goir as ir;
 use module::isa;
 use module::filetest;
@@ -133,8 +134,9 @@ pub fn execute(request: Request, source: string) -> Result[Output, ir::Error] {
                 }
                 texts.join("\n")
             },
-            Compile => isa::emit_module(
+            Compile => isa::emit_module_at(
                 request.package_name,
+                request.import_path,
                 module,
                 request.target,
                 request.options,
@@ -144,8 +146,9 @@ pub fn execute(request: Request, source: string) -> Result[Output, ir::Error] {
         };
         return Result::Ok(Output { text, artifacts })
     }
-    let output = isa::emit_module(
+    let output = isa::emit_module_at(
         request.package_name,
+        request.import_path,
         module,
         request.target,
         request.options,
@@ -174,7 +177,12 @@ pub fn execute(request: Request, source: string) -> Result[Output, ir::Error] {
             name: "target.txt",
             contents: "target=" + request.target.operating_system.name() + "-"
                 + request.target.architecture.name()
-                + "-go1.26-abi0\ncpu_features="
+                + (if request.target.calling_convention == profile::CallingConvention::ABIInternal {
+                    "-go1.26-abiinternal\nasmflags=" + request.import_path + "=-p runtime"
+                } else {
+                    "-go1.26-abi0"
+                })
+                + "\ncpu_features="
                 + features.join(",")
                 + "\nalgorithm="
                 + request.algorithm.debug()

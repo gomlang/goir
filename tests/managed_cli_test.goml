@@ -1,0 +1,44 @@
+package tests;
+
+use ecosystem::goir::cli;
+use std::testing;
+
+#[test]
+fn cli_compiles_versioned_internal_assembly_with_its_package_import_path() -> () {
+    let source = "function F(i64) -> (i64) {\nblock0(v0: i64):\nreturn v0\n}";
+    for arch in Vec::from_array(["amd64", "arm64"]) {
+        let request = testing::expect_ok(
+            cli::parse(
+                Vec::from_array(
+                    [
+                        "compile",
+                        "input",
+                        "--out",
+                        "out",
+                        "--package",
+                        "nativepkg",
+                        "--import-path",
+                        "example.org/compiler/nativepkg",
+                        "--target",
+                        "linux-" + arch + "-go1.26-abiinternal",
+                    ],
+                ),
+            ),
+            "internal target",
+        );
+        let result = testing::expect_ok(cli::execute(request, source), "compile");
+        let mut metadata = false;
+        let mut entry = false;
+        for artifact in result.artifacts {
+            if artifact.name == "target.txt" {
+                metadata = artifact.contents.contains(
+                    "asmflags=example.org/compiler/nativepkg=-p runtime",
+                );
+            }
+            if artifact.name.ends_with(".s") {
+                entry = artifact.contents.contains("example·org∕compiler∕nativepkg·F<ABIInternal>");
+            }
+        }
+        testing::assert(metadata && entry);
+    }
+}

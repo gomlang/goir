@@ -16,7 +16,29 @@ pub fn emit_module(
     options: regalloc::Options,
     algorithm: regalloc::Algorithm,
 ) -> Result[abi::Package, ir::Error] {
+    emit_module_at(name, name, module, target, options, algorithm)
+}
+
+pub fn emit_module_at(
+    name: string,
+    import_path: string,
+    module: ir::Module,
+    target: profile::TargetIsa,
+    options: regalloc::Options,
+    algorithm: regalloc::Algorithm,
+) -> Result[abi::Package, ir::Error] {
     target.validate_options(options)?;
+    if target.calling_convention == profile::CallingConvention::ABIInternal {
+        let out = amd64::emit_cooperative_module(
+            name,
+            import_path,
+            module,
+            amd64::Target::from_isa(target),
+            options,
+            algorithm,
+        )?;
+        return Ok(abi::Package { assembly: out.assembly, declarations: out.declarations })
+    }
     match target.architecture {
         Arm64 => arm64::emit_module_with_algorithm(name, module, options, algorithm),
         Amd64 => {
