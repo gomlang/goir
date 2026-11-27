@@ -93,7 +93,7 @@ fn allocated_instruction(
             serial,
         ),
         BinaryStack { op, dst, slot, .. } => {
-            let offset = locals + slot.index() * 8;
+            let offset = locals + function.source().stack_descriptor(slot)?.offset;
             emit_binary(
                 lines,
                 op,
@@ -103,7 +103,7 @@ fn allocated_instruction(
             );
         },
         FloatBinaryStack { op, slot, dst, .. } => {
-            let offset = locals + slot.index() * 8;
+            let offset = locals + function.source().stack_descriptor(slot)?.offset;
             emit_float_binary(
                 lines,
                 op,
@@ -181,7 +181,7 @@ fn allocated_instruction(
             serial,
         ),
         StackLoad { slot, .. } => {
-            let offset = locals + slot.index() * 8;
+            let offset = locals + function.source().stack_descriptor(slot)?.offset;
             lines.push(f"    MOVQ {offset}(SP), " + place_at(operands[0].location, base));
         },
         StackStore { slot, .. } => {
@@ -192,7 +192,7 @@ fn allocated_instruction(
                 "AX"
             };
             move_operand(lines, place_at(source, base), register);
-            let offset = locals + slot.index() * 8;
+            let offset = locals + function.source().stack_descriptor(slot)?.offset;
             lines.push("    MOVQ " + register + f", {offset}(SP)");
         },
         FunctionAddr { target, .. } => {
@@ -326,7 +326,7 @@ fn emit_allocated_lines(allocation: regalloc::Allocation, header: bool, lines: V
     let declaration = scalar_declaration(function)?;
     let plan = abi::amd64_abi0(function)?;
     let base = outgoing_bytes(function)?;
-    let stack_slots = base / 8 + allocation.stack_slots() + function.stack_slots().len();
+    let stack_slots = base / 8 + allocation.stack_slots() + ((function.local_bytes() + 7) / 8);
     let locals = base + allocation.stack_slots() * 8;
     let frame_bytes = stack_slots * 8;
     if frame_bytes > 32768 {

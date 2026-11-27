@@ -238,13 +238,35 @@ impl Builder {
     }
 
     pub fn stack_slot(self: Builder, ty: Type) -> Result[StackSlot, Error] {
+        self.allocate_slot(StackKind::PrivateScalar(ty), 8, 8)
+    }
+
+    pub fn addressable_slot(self: Builder, size: isize, align: isize) -> Result[StackSlot, Error] {
+        self.allocate_slot(StackKind::Addressable, size, align)
+    }
+
+    fn allocate_slot(self: Builder, kind: StackKind, size: isize, align: isize) -> Result[
+        StackSlot,
+        Error,
+    ] {
         self.require_open()?;
         if self.function.slots.len() >= self.function.limits.max_values
             || self.function.slots.len() >= 4096 {
             return Result::Err(error(ErrorKind::LimitExceeded, "stack slot limit exceeded"))
         }
         let slot = StackSlot { slot: self.function.slots.len(), owner: self.function.identity };
-        self.function.slots.push(ty);
+        if size < 1 || align < 1 || align > 8 || (align & (align - 1)) != 0 {
+            return Result::Err(
+                error(ErrorKind::InvalidArgument, "invalid stack allocation size or alignment"),
+            )
+        }
+        let offset = ((self.function.local_bytes() + align - 1) / align) * align;
+        if size > 1048576 - offset {
+            return Result::Err(
+                error(ErrorKind::LimitExceeded, "stack allocation exceeds IR frame limit"),
+            )
+        }
+        self.function.slots.push(StackSlotDesc { kind, size, align, offset });
         Result::Ok(slot)
     }
 

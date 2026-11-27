@@ -485,7 +485,19 @@ pub fn read_with_references(source: string, references: Vec[ir::FuncRef]) -> Res
             return Result::Err(syntax(cursor.line, "stack slots must have consecutive indices"))
         }
         cursor.expect(":")?;
-        slots.push(builder.stack_slot(type_name(cursor)?)?);
+        if cursor.peek() == "bytes" {
+            cursor.expect("bytes")?;
+            let size = num::parse_int_structured(cursor.next()?).map_err(
+                |_| syntax(cursor.line, "invalid stack slot size"),
+            )?;
+            cursor.expect("align")?;
+            let align = num::parse_int_structured(cursor.next()?).map_err(
+                |_| syntax(cursor.line, "invalid stack alignment"),
+            )?;
+            slots.push(builder.addressable_slot(size, align)?);
+        } else {
+            slots.push(builder.stack_slot(type_name(cursor)?)?);
+        }
         cursor.end()?;
         position += 1;
     }

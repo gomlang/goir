@@ -186,6 +186,11 @@ fn promote_slots(checked: ir::VerifiedFunction, budget: Ref[isize]) -> Result[
     if slots.is_empty() {
         return Result::Ok(checked)
     }
+    for slot in slots {
+        if function.stack_descriptor(slot)?.kind == ir::StackKind::Addressable {
+            return local_memory(checked, budget)
+        }
+    }
     let source = function.blocks();
     let live = slot_liveness(source, slots.len(), budget)?;
     if !promotion_fits(function, live, budget)? {

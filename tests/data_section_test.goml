@@ -38,3 +38,24 @@ fn module_data_survives_roundtrip_and_emits_exact_initial_bytes() -> () {
         testing::assert(emitted.assembly.contains("GLOBL ·Counter(SB), NOPTR, $5"));
     }
 }
+
+#[test]
+fn aggregate_slots_share_an_aligned_frame_with_scalar_slots() -> () {
+    let b = testing::expect_ok(ir::Builder::new("Frame", Vec::new(), Vec::new()), "builder");
+    let first = testing::expect_ok(b.addressable_slot(3, 1), "packed");
+    let second = testing::expect_ok(b.addressable_slot(5, 4), "aligned");
+    let scalar = testing::expect_ok(b.stack_slot(ir::Type::I32), "scalar");
+    testing::assert_err(b.addressable_slot(7, 3));
+    testing::assert_err(b.addressable_slot(0, 1));
+    testing::assert_err(b.stack_load(first));
+    testing::assert_ok(b.ret(Vec::new()));
+    let f = testing::expect_ok(b.finish(), "function");
+    testing::assert_eq(testing::expect_ok(f.stack_descriptor(first), "first").offset, 0);
+    testing::assert_eq(testing::expect_ok(f.stack_descriptor(second), "second").offset, 4);
+    testing::assert_eq(testing::expect_ok(f.stack_descriptor(scalar), "scalar").offset, 16);
+    let text = testing::expect_ok(ir::display(f), "display");
+    let restored = testing::expect_ok(reader::read(text), "read");
+    testing::assert_eq(restored.local_bytes(), 24);
+    testing::assert_eq(testing::expect_ok(amd64::emit(restored), "allocated").frame_bytes, 24);
+    testing::assert_eq(testing::expect_ok(amd64::emit_stack(restored), "stack").frame_bytes, 24);
+}

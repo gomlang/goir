@@ -135,12 +135,12 @@ fn instruction(
             emit_conversion(lines, op, ty, source, "AX", serial);
         },
         StackLoad(slot) => {
-            let offset = locals + slot.index() * 8;
+            let offset = locals + function.stack_descriptor(slot)?.offset;
             lines.push(f"    MOVQ {offset}(SP), AX");
         },
         StackStore(slot, input) => {
             load(lines, input, "AX", base);
-            let offset = locals + slot.index() * 8;
+            let offset = locals + function.stack_descriptor(slot)?.offset;
             lines.push(f"    MOVQ AX, {offset}(SP)");
             return Result::Ok(())
         },
@@ -222,7 +222,7 @@ fn emit_stack_function(function: ir::Function, header: bool) -> Result[Compiled,
     }
     let base = outgoing_bytes(function)?;
     let stack_slots = base / 8 + function.value_count() + temporary_slots
-        + function.stack_slots().len();
+        + ((function.local_bytes() + 7) / 8);
     let locals = base + (function.value_count() + temporary_slots) * 8;
     let frame_bytes = stack_slots * 8;
     if frame_bytes > 32768 {
@@ -660,8 +660,8 @@ fn float_compare(lines: Vec[string], cc: ir::FloatCC, ty: ir::Type) -> () {
 }
 
 fn initialize_slots(lines: Vec[string], function: ir::Function, base: isize) -> () {
-    for slot in function.stack_slots() {
-        let offset = base + slot.index() * 8;
+    for word in 0..((function.local_bytes() + 7) / 8) {
+        let offset = base + word * 8;
         lines.push(f"    MOVQ $0, {offset}(SP)");
     }
 }

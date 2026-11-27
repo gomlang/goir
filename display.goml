@@ -141,7 +141,14 @@ pub fn display(function: Function) -> Result[string, Error] {
         ],
     );
     for index in 0..function.slots.len() {
-        lines.push(f"    slot{index}: " + function.slots[index].name());
+        let desc = function.slots[index];
+        lines.push(
+            f"    slot{index}: "
+                + match desc.kind {
+                    PrivateScalar(ty) => ty.name(),
+                    Addressable => f"bytes {desc.size} align {desc.align}",
+                },
+        );
     }
     for block in function.body {
         let parameters = Vec::new();

@@ -304,6 +304,19 @@ struct ValueData {
     position: isize,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum StackKind {
+    PrivateScalar(Type),
+    Addressable,
+}
+
+pub struct StackSlotDesc {
+    pub kind: StackKind,
+    pub size: isize,
+    pub align: isize,
+    pub offset: isize,
+}
+
 pub struct Limits {
     pub max_blocks: isize,
     pub max_values: isize,
@@ -332,7 +345,7 @@ pub struct Function {
     outputs: Vec[Type],
     body: Vec[BlockData],
     values: Vec[ValueData],
-    slots: Vec[Type],
+    slots: Vec[StackSlotDesc],
     limits: Limits,
 }
 
@@ -425,7 +438,25 @@ impl Function {
 
     pub fn stack_slot_type(self: Function, slot: StackSlot) -> Result[Type, Error] {
         check_stack_slot(self, slot)?;
+        match self.slots[slot.slot].kind {
+            PrivateScalar(ty) => Result::Ok(ty),
+            Addressable => Result::Err(
+                error(ErrorKind::TypeMismatch, "addressable slots require memory operations"),
+            ),
+        }
+    }
+
+    pub fn stack_descriptor(self: Function, slot: StackSlot) -> Result[StackSlotDesc, Error] {
+        check_stack_slot(self, slot)?;
         Result::Ok(self.slots[slot.slot])
+    }
+
+    pub fn local_bytes(self: Function) -> isize {
+        if self.slots.is_empty() {
+            return 0
+        }
+        let last = self.slots[self.slots.len() - 1];
+        last.offset + last.size
     }
 
     pub fn value_count(self: Function) -> isize {
