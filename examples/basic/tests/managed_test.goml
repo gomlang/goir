@@ -4,6 +4,8 @@ use ecosystem::goir as ir;
 use ecosystem::goir::amd64;
 use ecosystem::goir::regalloc;
 use std::env;
+use std::num;
+use ecosystem::goir::fuzz;
 use std::process;
 use std::time;
 use std::utf8;
@@ -170,6 +172,33 @@ fn generated_managed_frames_keep_references_across_gc_and_stack_growth() -> () {
     let out = testing::expect_ok(forward.call_indirect(wide_sig, ptr, args), "wide indirect");
     testing::assert_ok(forward.ret(out));
     testing::assert_ok(module.define(wide, testing::expect_ok(forward.finish(), "wide body")));
+    let pause = testing::expect_ok(
+        module.import(
+            "ManagedYield",
+            testing::expect_ok(ir::Signature::new(Vec::new(), Vec::new()), "yield signature"),
+        ),
+        "yield",
+    );
+    let start = testing::expect_ok(
+        num::parse_int_structured(env::var_structured("GOIR_FUZZ_START").unwrap_or("0")),
+        "managed seed",
+    );
+    testing::assert(start >= 0);
+    let rows = Vec::new();
+    for n in 0..12 {
+        let seed = start.to_u64() + n.to_u64();
+        let case = testing::expect_ok(
+            fuzz::managed_case(module, seed, pause),
+            "managed fuzz seed " + seed.to_string(),
+        );
+        rows.push(
+            "{" + case.entry.name() + "," + case.when_true.to_string() + ","
+                + case.when_false.to_string()
+                + ","
+                + seed.to_string()
+                + "}",
+        );
+    }
     let finished = testing::expect_ok(module.finish(), "module");
     let output = testing::expect_ok(amd64::emit_module("generated", finished), "generate assembly");
     let dir = path::join(
@@ -223,6 +252,10 @@ fn generated_managed_frames_keep_references_across_gc_and_stack_growth() -> () {
             "package generated\nimport (\"testing\";\"unsafe\")\nfunc CaptureAddress(p *byte) int64 {return int64(uintptr(unsafe.Pointer(p)))}\nfunc TestStackReferenceRelocated(t *testing.T) { ch:=make(chan [3]uintptr); go func(){var x byte=39;before:=uintptr(unsafe.Pointer(&x));seen:=uintptr(Relocate(&x));after:=uintptr(unsafe.Pointer(&x));ch<-[3]uintptr{before,seen,after}}();a:=<-ch;if a[0]==a[2]||a[1]!=a[2]{t.Fatalf(\"stack addresses before %x observed %x after %x\",a[0],a[1],a[2])}}\nfunc TestNilClosurePanics(t *testing.T){defer func(){if recover()==nil{t.Fatal(\"nil closure returned\")}}();Invoke(nil,1)}\n",
         ),
     );
+    let stress = "package generated\nimport (\"runtime\";\"testing\";\"unsafe\")\nfunc ManagedYield(){runtime.Gosched()}\nfunc TestManagedSeeds(t *testing.T){cases:=[]struct{run func(*byte,*byte,*byte,*byte,bool)*byte;yes,no int;seed uint64}{"
+        + rows.join(",")
+        + "};stop:=make(chan struct{});ready:=make(chan struct{});done:=make(chan struct{});go func(){defer close(done);close(ready);for{select{case <-stop:return;default:runtime.GC()}}}();<-ready;defer func(){close(stop);<-done}();for _,c:=range cases{for i:=0;i<32;i++{var roots [3]*byte;var children [3]*byte;for j:=range children{children[j]=new(byte);*children[j]=byte(j+i)};flag:=i%2==0;expected:=c.no;if flag{expected=c.yes};got:=c.run((*byte)(unsafe.Pointer(&roots)),children[0],children[1],children[2],flag);if got!=children[expected]||*got!=byte(expected+i){t.Fatalf(\"seed %d iteration %d expected child %d\",c.seed,i,expected)}}}}";
+    testing::assert_ok(fs::write_file_structured(path::join(dir, "seeded_test.go"), stress));
     let wide_test = Vec::from_array(
         [
             "package generated",

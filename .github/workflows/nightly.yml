@@ -41,8 +41,8 @@ jobs:
           restore-keys: goir-benchmark-v1-
       - name: Exercise GC and native differential corpus
         run: |
-          goml test --example basic managed --timeout 300s
           export GOIR_FUZZ_START=$((GITHUB_RUN_NUMBER * 10000 % 2100000000))
+          goml test --example basic managed --timeout 300s
           GOIR_FUZZ_SEEDS=10000 goml test --example basic native_seeded_modules --timeout 7200s
       - name: Measure compiler and generated code
         env:

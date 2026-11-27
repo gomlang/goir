@@ -1,0 +1,62 @@
+package fuzz;
+
+use ecosystem::goir as ir;
+
+pub struct ManagedCase {
+    pub entry: ir::FuncRef,
+    pub when_true: isize,
+    pub when_false: isize,
+}
+
+/// Generate a mixed stack record and a chain of dependent heap pointer loads and barrier stores.
+pub fn managed_case(module: ir::ModuleBuilder, seed: u64, pause: ir::FuncRef) -> Result[
+    ManagedCase,
+    ir::Error,
+] {
+    let state = Ref::new(seed ^ 0xd1b54a32d192ed03);
+    let gc = ir::Type::GcRef;
+    let signature = ir::Signature::new(
+        Vec::from_array([gc, gc, gc, gc, ir::Type::Bool]),
+        Vec::from_array([gc]),
+    )?;
+    let entry = module.declare(f"ManagedSeed{seed}", signature)?;
+    let b = ir::Builder::for_function(entry)?;
+    let args = b.parameters(b.entry())?;
+    let flags = ir::MemFlags { region: ir::AliasRegion::Heap, aligned: true, notrap: true };
+    let owners = Vec::from_array([0, 1, 2]);
+    let fields = Vec::from_array([ir::Type::I64, gc, gc, ir::Type::I64, gc]);
+    let record = b.stack_record(fields)?;
+    let slots = Vec::from_array([record.field(1)?, record.field(2)?, record.field(4)?]);
+    for i in 0..3 {
+        b.stack_store(slots[i], args[1 + i])?;
+        b.store_gc_ref(args[0], (i * 8).to_i32(), args[i + 1])?;
+    }
+    let steps = 3 + (random(state) % 8).to_isize();
+    for k in 0..steps {
+        let from = (random(state) % 3).to_isize();
+        let to = (random(state) % 3).to_isize();
+        let from_heap = random(state) % 2 == 0;
+        let v = if from_heap {
+            b.load(gc, args[0], (from * 8).to_i32(), 8, ir::MemExtend::Exact, flags)?
+        } else {
+            b.stack_load(slots[from])?
+        };
+        if k % 3 == 0 {
+            let _ = b.call(pause, Vec::new())?;
+        }
+        b.store_gc_ref(args[0], (to * 8).to_i32(), v)?;
+        owners[to] = if from_heap {
+            owners[from]
+        } else {
+            from
+        };
+    }
+    let first = (random(state) % 3).to_isize();
+    let second = (random(state) % 3).to_isize();
+    let yes = b.load(gc, args[0], (first * 8).to_i32(), 8, ir::MemExtend::Exact, flags)?;
+    let no = b.stack_load(slots[second])?;
+    let out = b.select(args[4], yes, no)?;
+    b.ret(Vec::from_array([out]))?;
+    module.define(entry, b.finish()?)?;
+    Ok(ManagedCase { entry, when_true: owners[first], when_false: second })
+}
