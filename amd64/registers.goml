@@ -777,14 +777,13 @@ fn emit_target_package(
             )
         }
         symbols.insert(function.name(), true);
-        let compiled = emit_allocated_function(
-            regalloc::allocate_with_algorithm(
-                target.lower_verified(ir::verified(function)?)?.with_calls(calls),
-                options,
-                algorithm,
-            )?,
-            false,
+        let context = |e: ir::Error| ir::error(e.kind, function.name() + ": " + e.message);
+        let verified = ir::verified(function).map_err(context)?;
+        let machine = target.lower_verified(verified).map_err(context)?.with_calls(calls);
+        let allocation = regalloc::allocate_with_algorithm(machine, options, algorithm).map_err(
+            context,
         )?;
+        let compiled = emit_allocated_function(allocation, false).map_err(context)?;
         assembly.push(compiled.assembly);
         declarations.push(compiled.declaration);
     }
