@@ -345,8 +345,10 @@ fn allocate_in_workspace(
     let weights = value_weights(function, block_weights, budget)?;
     let global_evictions = if algorithm == Algorithm::Global && register_limit > 0 {
         let regs = Vec::new();
+        let queued = Vec::new();
         for index in 0..function.register_count() {
             regs.push(function.register(index)?);
+            queued.push(false);
         }
         promote_ranges(
             function,
@@ -358,6 +360,7 @@ fn allocate_in_workspace(
             homes,
             slot_owners,
             options,
+            queued,
             budget,
         )?
     } else {

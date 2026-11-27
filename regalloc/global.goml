@@ -129,13 +129,10 @@ fn promote_ranges(
     homes: Vec[isize],
     owners: Vec[Vec[mach::Reg]],
     options: Options,
+    queued: Vec[bool],
     budget: Ref[isize],
 ) -> Result[isize, ir::Error] {
     let heap = Vec::new();
-    let queued = Vec::new();
-    for _ in 0..function.register_count() {
-        queued.push(false);
-    }
     for reg in registers {
         if let Location::Stack(_) = locations[reg.index()] {
             priority_push(heap, reg.index(), costs, queued);
@@ -217,7 +214,7 @@ fn global_costs(function: mach::Function, live: Liveness, weights: Vec[isize], b
 
 struct RegionCosts {
     keys: Vec[isize],
-    uses: Vec[Vec[isize]],
+    uses: HashMap[(isize, isize), isize],
 }
 
 fn region_costs(
@@ -228,7 +225,6 @@ fn region_costs(
 ) -> Result[RegionCosts, ir::Error] {
     let blocks = function.blocks();
     let keys = Vec::new();
-    let leaders = Vec::new();
     let depths = Vec::new();
     for block in blocks {
         keys.push(block.index + blocks.len());
@@ -243,44 +239,20 @@ fn region_costs(
             }
         }
     }
-    for key in keys {
-        if !leaders.contains(key) {
-            leaders.push(key);
-        }
-    }
-    if function.register_count() > 0 && leaders.len() > 1048576 / function.register_count() {
-        return Result::Err(
-            ir::error(ir::ErrorKind::LimitExceeded, "global allocation region matrix exceeds limit"),
-        )
-    }
-    let uses = Vec::new();
-    for _ in leaders {
-        let values = Vec::new();
-        for _ in 0..function.register_count() {
-            spend(budget)?;
-            values.push(0);
-        }
-        uses.push(values);
-    }
-    for index in 0..keys.len() {
-        let mut selected = 0;
-        while leaders[selected] != keys[index] {
-            spend(budget)?;
-            selected = selected + 1;
-        }
-        keys[index] = selected;
-    }
+    let uses: HashMap[(isize, isize), isize] = HashMap::new();
     for block in blocks {
-        let costs = uses[keys[block.index]];
+        let region = keys[block.index];
         for instruction in block.instructions {
             for reg in instruction.uses() {
                 spend(budget)?;
-                costs[reg.index()] = costs[reg.index()] + 8;
+                let key = (region, reg.index());
+                uses.insert(key, uses.get(key).unwrap_or(0) + 8);
             }
         }
         for reg in block.terminator.uses() {
             spend(budget)?;
-            costs[reg.index()] = costs[reg.index()] + 1;
+            let key = (region, reg.index());
+            uses.insert(key, uses.get(key).unwrap_or(0) + 1);
         }
     }
     Result::Ok(RegionCosts { keys, uses })
@@ -307,7 +279,7 @@ fn placements_for(
     }
     if algorithm == Algorithm::LinearScan
         || (options.integer_registers == 0 && options.float_registers == 0)
-        || function.blocks().len() == 1
+        || live.local_ranges.len() == 1
         || !has_spills {
         for intervals in live.local_ranges {
             let items = Vec::new();
@@ -323,49 +295,46 @@ fn placements_for(
     }
     let constants = constants_for(function);
     let mut evictions = 0;
-    let regional = if algorithm == Algorithm::Global {
-        Option::Some(region_costs(function, graph, block_weights, budget)?)
-    } else {
-        Option::None
-    };
-    for block in function.blocks() {
-        let locations = copy_vec(canonical);
-        let regs = Vec::new();
-        let costs = Vec::new();
-        let spans = Vec::new();
-        for _ in 0..function.register_count() {
-            costs.push(0);
-            spans.push(Option::None);
-        }
-        for interval in live.local_ranges[block.index] {
+    let regional = region_costs(function, graph, block_weights, budget)?;
+    let locations = copy_vec(canonical);
+    let costs = Vec::with_capacity(canonical.len());
+    let spans = Vec::with_capacity(canonical.len());
+    let queued = Vec::with_capacity(canonical.len());
+    for _ in canonical {
+        costs.push(0);
+        spans.push(Option::None);
+        queued.push(false);
+    }
+    for block in 0..live.local_ranges.len() {
+        let regs = Vec::with_capacity(live.local_ranges[block].len());
+        for interval in live.local_ranges[block] {
             spend(budget)?;
             let index = interval.reg.index();
             regs.push(interval.reg);
-            spans[index] = Option::Some(Segment { start: interval.start, end: interval.end });
-            if let Some(weights) = regional {
-                costs[index] = if constants[index].is_some() {
-                    1
-                } else {
-                    1
-                        + weights.uses[weights.keys[block.index]][index] * 1024
-                            / (interval.end - interval.start + 2)
-                };
-            }
+            locations[index] = canonical[index];
+            spans[index] = Some(Segment { start: interval.start, end: interval.end });
+            costs[index] = if constants[index].is_some() {
+                1
+            } else {
+                1
+                    + regional.uses.get((regional.keys[block], index)).unwrap_or(0) * 1024
+                        / (interval.end - interval.start + 2)
+            };
         }
-        if algorithm == Algorithm::Global && block.index != 0 {
-            evictions = evictions
-                + promote_ranges(
-                    function,
-                    live,
-                    regs,
-                    locations,
-                    costs,
-                    spans,
-                    homes,
-                    owners,
-                    options,
-                    budget,
-                )?;
+        if block != 0 {
+            evictions += promote_ranges(
+                function,
+                live,
+                regs,
+                locations,
+                costs,
+                spans,
+                homes,
+                owners,
+                options,
+                queued,
+                budget,
+            )?;
         }
         let placements = Vec::new();
         for reg in regs {

@@ -191,12 +191,11 @@ fn cold_weights_propagate_through_trap_only_edges() -> () {
     testing::assert_eq(weights[trap.index()], 0);
 }
 
-#[test]
-fn sparse_block_liveness_charges_for_present_values() -> () {
+fn sparse_chain(length: isize) -> mach::Function {
     let types = Vec::from_array([ir::Type::I64]);
     let b = testing::expect_ok(ir::Builder::new("SparseChain", types, types), "builder");
     let mut current = b.entry();
-    for _ in 0..384 {
+    for _ in 0..length {
         let parameter = testing::expect_ok(b.parameters(current), "parameter")[0];
         let one = testing::expect_ok(b.iconst(1), "one");
         let sum = testing::expect_ok(b.binary(ir::BinaryOp::Add, parameter, one), "sum");
@@ -206,7 +205,12 @@ fn sparse_block_liveness_charges_for_present_values() -> () {
         current = next;
     }
     testing::assert_ok(b.ret(testing::expect_ok(b.parameters(current), "result")));
-    let m = testing::expect_ok(mach::lower(testing::expect_ok(b.finish(), "function")), "machine");
+    testing::expect_ok(mach::lower(testing::expect_ok(b.finish(), "function")), "machine")
+}
+
+#[test]
+fn sparse_block_liveness_charges_for_present_values() -> () {
+    let m = sparse_chain(384);
     let live = testing::expect_ok(analyze_with_budget(m, Ref::new(40000)), "sparse liveness work");
     testing::assert(live.intervals().len() == m.register_count());
     for block in m.blocks() {
@@ -214,6 +218,24 @@ fn sparse_block_liveness_charges_for_present_values() -> () {
         testing::assert(!ranges.is_empty());
         for r in ranges {
             testing::assert(r.start <= r.end);
+        }
+    }
+}
+
+#[test]
+fn regional_costs_scale_with_uses_across_large_sparse_functions() -> () {
+    let m = sparse_chain(1024);
+    let graph = testing::expect_ok(allocation_graph(m, Ref::new(100000)), "graph");
+    let counts = testing::expect_ok(
+        region_costs(m, graph, graph.block_weights(), Ref::new(10000)),
+        "region costs",
+    );
+    testing::assert(counts.keys.len() * m.register_count() > 1048576);
+    testing::assert(counts.uses.len() <= 4 * counts.keys.len());
+    for block in m.blocks() {
+        let region = counts.keys[block.index];
+        if !block.parameters.is_empty() {
+            testing::assert(counts.uses.get((region, block.parameters[0].index())).unwrap_or(0) > 0);
         }
     }
 }
