@@ -46,15 +46,48 @@ def test_plan(project, compiler, target, jobs):
             "--jobs", str(jobs)]
     checked([*args, "--no-run"], project, env=dict(os.environ, GOML_NATIVE_ANF_TEST_INVENTORY="1"))
     result = checked([*args, "--dry-run"], project, stdout=subprocess.PIPE)
-    links = [cmd for line in result.stdout.splitlines() if (cmd := shlex.split(line))[1:2] == ["test-link"]]
+    commands = [shlex.split(line) for line in result.stdout.splitlines()]
+    links = [cmd for cmd in commands if cmd[1:2] == ["test-link"]]
     if not links:
         raise ValueError(f"missing reference test links for {project}")
-    return links
+    # Each package's test Core references production interfaces. Reuse the driver's
+    # dependency graph so unrelated packages and their test roots stay out of the link.
+    deps = {}
+    roots = {}
+    for cmd in commands:
+        if cmd[1:2] not in (["build"], ["test-build"]) or "--package" not in cmd:
+            continue
+        core = cmd[cmd.index("--output") + 1] + ".core"
+        deps[core] = [
+            str(Path(cmd[i + 1]).with_suffix(".core"))
+            for i, arg in enumerate(cmd) if arg == "--interface-path"
+        ]
+        if cmd[1] == "test-build":
+            roots[cmd[cmd.index("--package") + 1]] = core
+    return links, deps, roots
 
 
-def native_link(compiler, project, directory, link, package):
+def core_inputs(package, deps, roots):
+    pending = [roots[package]]
+    inputs = set()
+    while pending:
+        core = pending.pop()
+        if core in inputs:
+            continue
+        if core not in deps:
+            if not Path(core).is_file():
+                raise ValueError(f"missing Core dependency {core}")
+        inputs.add(core)
+        pending.extend(deps.get(core, ()))
+    return sorted(inputs)
+
+
+
+def native_link(compiler, project, directory, link, package, inputs):
     args = []
-    it = iter(link[2:])
+    start = link.index("--input") + 1
+    end = next(i for i in range(start, len(link)) if link[i].startswith("--"))
+    it = iter(link[2:start] + inputs + link[end:])
     for arg in it:
         if arg == "--package":
             next(it)
@@ -94,14 +127,14 @@ func main() {
     return source, symbols
 
 
-def run_package(project, compiler, stage, package, link, expected, args):
+def run_package(project, compiler, stage, package, link, inputs, expected, args):
     target = stage / "native-tests" / package.replace("::", "/")
     target.mkdir(parents=True, exist_ok=True)
     # The hook must produce a fresh package, manifest and assembly for this invocation.
     directory = Path(tempfile.mkdtemp(dir=target))
     print("native package", directory, flush=True)
     try:
-        tests = native_link(compiler, project, directory, link, package)
+        tests = native_link(compiler, project, directory, link, package, inputs)
         actual = inventory(tests)
         if actual != expected:
             raise ValueError(f"{package}: native test manifest differs from reference")
@@ -178,14 +211,14 @@ def main():
         project = root / path
         all_counts = Counter()
         with stage_lock(stage, suite):
-            links = test_plan(project, reference_compiler, stage / (project.name + "-baseline"), args.jobs)
+            links, deps, roots = test_plan(project, reference_compiler, stage / (project.name + "-baseline"), args.jobs)
         for link in links:
             inventory_path = Path(link[link.index("--manifest")+1])
             reference = inventory(json.loads(inventory_path.read_text()))
             for package in sorted({case[0] for case in reference.values()}):
                 expected = {k:v for k,v in reference.items() if v[0]==package}
                 all_counts[package] += len(expected)
-                eligible.append((package,project,link,expected))
+                eligible.append((package, project, link, core_inputs(package, deps, roots), expected))
         if dict(sorted(all_counts.items())) != counts[suite]:
             raise ValueError(f"{suite}: upstream manifest counts differ from the v0.1.62 inventory: {all_counts}")
     if args.package:
@@ -197,10 +230,10 @@ def main():
     if not selected:
         parser.error("no packages selected for this shard")
     reports = []
-    for package, project, link, expected in selected:
+    for package, project, link, inputs, expected in selected:
         print(f"{package}: {len(expected)} upstream tests",flush=True)
         try:
-            reports.append(run_package(project, compiler, stage, package, link, expected, args))
+            reports.append(run_package(project, compiler, stage, package, link, inputs, expected, args))
         except (subprocess.SubprocessError, OSError, ValueError) as error:
             print(f"{package}: {error}", flush=True)
             reports.append({"package": package, "found": len(expected), "passed": 0,
