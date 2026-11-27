@@ -286,7 +286,7 @@ fn deferred_native_closures_run_in_lifo_order_on_panic() -> () {
 
 #[test]
 fn discarded_index_still_checks_vector_bounds() -> () {
-    let src = "fn check(i:isize)->(){let v=Vec::from_array([19,27]);let _=v[i];}\nfn main()->(){check(0);}";
+    let src = "fn check(i:isize)->(){let v=Vec::from_array([19,27]);let m:HashMap[string,isize]=HashMap::new();let _=m.insert(\"n\",1);let _=m.get(\"n\");let _=v[i];}\nfn main()->(){check(0);}";
     let file = compiler::compile_source("check.goml", src);
     let n = testing::expect_ok(adapter::lower_with_runtime(file.anf_value), "lower bounds check");
     let f = adapter::symbol_name("check");
