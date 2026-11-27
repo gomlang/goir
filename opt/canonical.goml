@@ -225,6 +225,7 @@ fn convert_diamonds(checked: ir::VerifiedFunction, budget: Ref[isize]) -> Result
                         spend(budget)?;
                         block.instructions.push(
                             ir::Instruction {
+                                location: ins.location,
                                 results: ins.results,
                                 operation: resolve_operation(ins.operation, aliases, budget)?,
                             },
@@ -236,6 +237,7 @@ fn convert_diamonds(checked: ir::VerifiedFunction, budget: Ref[isize]) -> Result
                     spend(budget)?;
                     block.instructions.push(
                         ir::Instruction {
+                            location: block.terminator_location,
                             results: Vec::from_array([join.parameters[i]]),
                             operation: ir::Operation::Select(
                                 c,

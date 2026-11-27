@@ -32,7 +32,11 @@ fn candidate(source: ir::Function, block: isize, instruction: isize, remove: boo
                 Bool => ir::Datum::Bool(false),
             };
             instructions.push(
-                ir::Instruction { results: item.results, operation: ir::Operation::Constant(value) },
+                ir::Instruction {
+                    location: item.location,
+                    results: item.results,
+                    operation: ir::Operation::Constant(value),
+                },
             );
         }
     }

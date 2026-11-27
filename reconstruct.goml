@@ -22,6 +22,7 @@ impl Reconstruction {
         )?;
         let mut function = engine.function;
         function.module_identity = source.module_identity;
+        function.sites = source.sites;
         function.slots = copy_vec(source.slots);
         engine.function = function;
         Result::Ok(Reconstruction { source, engine })
@@ -138,11 +139,21 @@ impl Reconstruction {
 }
 
 impl VerifiedFunction {
-    pub fn with_scalar_slots(self: VerifiedFunction, types:Vec[Type]) -> Result[VerifiedFunction,Error] {
-        let cloned = rewrite_verified(self,self.function().blocks())?;
+    pub fn with_scalar_slots(self: VerifiedFunction, types: Vec[Type]) -> Result[
+        VerifiedFunction,
+        Error,
+    ] {
+        let cloned = rewrite_verified(self, self.function().blocks())?;
         let function = cloned.function();
-        let builder = Builder { function, current:Ref::new(function.body[0].id), finished:Ref::new(false) };
-        for ty in types { builder.stack_slot(ty)?; }
+        let builder = Builder {
+            location: Ref::new(None),
+            function,
+            current: Ref::new(function.body[0].id),
+            finished: Ref::new(false),
+        };
+        for ty in types {
+            builder.stack_slot(ty)?;
+        }
         verified(function)
     }
 }

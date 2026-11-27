@@ -152,7 +152,13 @@ fn eliminate_with_calls(
             Return(values) => ir::Terminator::Return(values),
         };
         output.push(
-            ir::BlockData { id: block.id, parameters, instructions, terminator: Option::Some(term) },
+            ir::BlockData {
+                terminator_location: block.terminator_location,
+                id: block.id,
+                parameters,
+                instructions,
+                terminator: Option::Some(term),
+            },
         );
     }
     Result::Ok(output)

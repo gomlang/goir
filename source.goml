@@ -1,0 +1,111 @@
+package goir;
+
+#[derive(Debug,PartialEq,Eq,Hash)]
+pub struct SourceLoc {
+    slot: u32,
+}
+
+impl SourceLoc {
+    pub fn index(self: SourceLoc) -> u32 {
+        self.slot
+    }
+}
+
+pub struct SourcePoint {
+    pub file: string,
+    pub line: u32,
+    pub column: u32,
+    pub inlined_at: Option[SourceLoc],
+}
+
+pub struct SourceMap {
+    points: Vec[SourcePoint],
+    indices: HashMap[(string, u32, u32, u32), SourceLoc],
+}
+
+impl SourceMap {
+    fn new() -> SourceMap {
+        SourceMap { points: Vec::new(), indices: HashMap::new() }
+    }
+
+    fn get(self: SourceMap, id: SourceLoc) -> Result[SourcePoint, Error] {
+        if id.slot.to_isize() >= self.points.len() {
+            return Err(error(ErrorKind::InvalidHandle, "invalid source location"))
+        }
+        Ok(self.points[id.slot.to_isize()])
+    }
+
+    fn add(self: SourceMap, p: SourcePoint) -> Result[SourceLoc, Error] {
+        if p.file.len() == 0 || p.file.len() > 4096 || p.line == 0 || p.file.contains("\n")
+            || p.file.contains("\r") {
+            return Err(error(ErrorKind::InvalidArgument, "invalid source coordinate"))
+        }
+        let parent = if let Some(loc) = p.inlined_at {
+            self.get(loc)?;
+            loc.slot + 1
+        } else {
+            0
+        };
+        let key = (p.file, p.line, p.column, parent);
+        if let Some(id) = self.indices.get(key) {
+            return Ok(id)
+        }
+        if self.points.len() >= 262144 {
+            return Err(error(ErrorKind::LimitExceeded, "source table limit exceeded"))
+        }
+        let id = SourceLoc { slot: self.points.len().to_u32() };
+        self.points.push(p);
+        self.indices.set(key, id);
+        Ok(id)
+    }
+
+    fn clone_map(self: SourceMap) -> Result[SourceMap, Error] {
+        let out = SourceMap::new();
+        for point in self.points {
+            out.add(point)?;
+        }
+        Ok(out)
+    }
+}
+
+impl ModuleBuilder {
+    pub fn intern_source(self: ModuleBuilder, point: SourcePoint) -> Result[SourceLoc, Error] {
+        self.require_open()?;
+        self.module.sites.get().add(point)
+    }
+}
+
+impl Module {
+    pub fn source_point(self: Module, id: SourceLoc) -> Result[SourcePoint, Error] {
+        self.sites.get().get(id)
+    }
+}
+
+impl Builder {
+    pub fn set_source(self: Builder, loc: Option[SourceLoc]) -> Result[(), Error] {
+        self.require_open()?;
+        if let Some(id) = loc {
+            self.function.sites.get().get(id)?;
+        }
+        self.location.set(loc);
+        Ok(())
+    }
+
+    pub fn intern_source(self: Builder, point: SourcePoint) -> Result[SourceLoc, Error] {
+        self.require_open()?;
+        self.function.sites.get().add(point)
+    }
+}
+
+impl Function {
+    pub fn source_point(self: Function, id: SourceLoc) -> Result[SourcePoint, Error] {
+        self.sites.get().get(id)
+    }
+}
+
+fn source_prefix(location: Option[SourceLoc]) -> string {
+    match location {
+        Some(id) => f"at s{id.index()} ",
+        None => "",
+    }
+}

@@ -46,6 +46,7 @@ fn reduce_arithmetic(checked: ir::VerifiedFunction, budget: Ref[isize]) -> Resul
                     };
                     if let Some(unary) = replacement {
                         block.instructions[pos] = ir::Instruction {
+                            location: ins.location,
                             results: ins.results,
                             operation: ir::Operation::Unary(unary, value),
                         };

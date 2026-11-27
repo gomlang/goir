@@ -191,7 +191,9 @@ fn promote_slots(checked: ir::VerifiedFunction, budget: Ref[isize]) -> Result[
     let mut addressable = false;
     for block in source {
         for ins in block.instructions {
-            if let ir::Operation::StackAddr(_,_) = ins.operation { addressable = true; }
+            if let ir::Operation::StackAddr(_, _) = ins.operation {
+                addressable = true;
+            }
         }
     }
     let live = slot_liveness(source, slots.len(), budget)?;
@@ -200,7 +202,9 @@ fn promote_slots(checked: ir::VerifiedFunction, budget: Ref[isize]) -> Result[
     }
     let graph = analysis::analyze_verified(checked, budget)?.graph();
     let reconstruction = ir::Reconstruction::new(checked)?;
-    if !addressable { reconstruction.remove_stack_slots()?; }
+    if !addressable {
+        reconstruction.remove_stack_slots()?;
+    }
     let blocks = Vec::from_array([reconstruction.entry()]);
     for index in 1..source.len() {
         let types = Vec::new();
@@ -234,6 +238,7 @@ fn promote_slots(checked: ir::VerifiedFunction, budget: Ref[isize]) -> Result[
                     let value = reconstruction.reserve_value(blocks[index], ty)?;
                     instructions.push(
                         ir::Instruction {
+                            location: None,
                             results: Vec::from_array([value]),
                             operation: ir::Operation::Constant(zero_datum(ty)),
                         },
@@ -250,6 +255,7 @@ fn promote_slots(checked: ir::VerifiedFunction, budget: Ref[isize]) -> Result[
         incoming.push(state);
         output.push(
             ir::BlockData {
+                terminator_location: block.terminator_location,
                 id: blocks[index],
                 parameters: reconstruction.parameters(blocks[index])?,
                 instructions,
@@ -289,6 +295,7 @@ fn promote_slots(checked: ir::VerifiedFunction, budget: Ref[isize]) -> Result[
                 },
                 _ => output[index].instructions.push(
                     ir::Instruction {
+                        location: instruction.location,
                         results: mapped_values(values, instruction.results, budget)?,
                         operation: rebuilt_operation(
                             reconstruction,
@@ -376,15 +383,31 @@ fn local_memory(checked: ir::VerifiedFunction, budget: Ref[isize]) -> Result[
                             operation
                         };
                         instructions.push(
-                            ir::Instruction { results: instruction.results, operation },
+                            ir::Instruction {
+                                location: instruction.location,
+                                results: instruction.results,
+                                operation,
+                            },
                         );
                     },
                 },
                 StackStore(slot, value) => {
                     state[slot.index()] = Option::Some(value);
-                    instructions.push(ir::Instruction { results: instruction.results, operation });
+                    instructions.push(
+                        ir::Instruction {
+                            location: instruction.location,
+                            results: instruction.results,
+                            operation,
+                        },
+                    );
                 },
-                _ => instructions.push(ir::Instruction { results: instruction.results, operation }),
+                _ => instructions.push(
+                    ir::Instruction {
+                        location: instruction.location,
+                        results: instruction.results,
+                        operation,
+                    },
+                ),
             }
         }
         let mut block = blocks[index];
@@ -398,12 +421,14 @@ fn local_memory(checked: ir::VerifiedFunction, budget: Ref[isize]) -> Result[
             spend(budget)?;
             instructions.push(
                 ir::Instruction {
+                    location: instruction.location,
                     results: instruction.results,
                     operation: resolve_operation(instruction.operation, aliases, budget)?,
                 },
             );
         }
         blocks[index] = ir::BlockData {
+            terminator_location: block.terminator_location,
             id: block.id,
             parameters: block.parameters,
             instructions,

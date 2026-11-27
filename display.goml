@@ -1,5 +1,8 @@
 package goir;
 
+use std::bytes;
+use std::encoding::hex;
+
 impl Type {
     pub fn name(self: Type) -> string {
         match self {
@@ -155,6 +158,25 @@ pub fn display_verified(checked: VerifiedFunction) -> Result[string, Error] {
                 + ") {",
         ],
     );
+    for p in function.sites.get().points {
+        let path = hex::encode(bytes::Bytes::from_string(p.file));
+        let parts = Vec::new();
+        let mut pos = 0;
+        while pos < path.len() {
+            let end = if pos + 128 < path.len() {
+                pos + 128
+            } else {
+                path.len()
+            };
+            parts.push(path.byte_slice(pos, end));
+            pos = end;
+        }
+        let parent = match p.inlined_at {
+            Some(id) => f"s{id.index()}",
+            None => "-",
+        };
+        lines.push(f"    source {p.line} {p.column} {parent} " + parts.join(" "));
+    }
     for index in 0..function.slots.len() {
         let desc = function.slots[index];
         lines.push(
@@ -181,11 +203,14 @@ pub fn display_verified(checked: VerifiedFunction) -> Result[string, Error] {
             } else {
                 results.join(", ") + " = "
             };
-            lines.push("    " + prefix + operation_text(instruction.operation));
+            lines.push(
+                "    " + source_prefix(instruction.location) + prefix
+                    + operation_text(instruction.operation),
+            );
         }
         let term = block.terminator.ok_or(error(ErrorKind::ControlFlow, "missing terminator"))?;
         lines.push(
-            "    "
+            "    " + source_prefix(block.terminator_location)
                 + match term {
                     BrTable { index, default, targets } => {
                         let edges = Vec::from_array([edge_text(default)]);

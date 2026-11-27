@@ -247,6 +247,7 @@ pub fn rewrite_verified(checked: VerifiedFunction, body: Vec[BlockData]) -> Resu
             }
             instructions.push(
                 Instruction {
+                    location: instruction.location,
                     results,
                     operation: rewritten_operation(source, identity, values, instruction.operation)?,
                 },
@@ -258,6 +259,7 @@ pub fn rewrite_verified(checked: VerifiedFunction, body: Vec[BlockData]) -> Resu
         let terminator = rewritten_terminator(source, blocks, values, term)?;
         output.push(
             BlockData {
+                terminator_location: block.terminator_location,
                 id: blocks[block.id.slot].ok_or(
                     error(ErrorKind::InvalidHandle, "missing rewritten block"),
                 )?,
@@ -268,6 +270,7 @@ pub fn rewrite_verified(checked: VerifiedFunction, body: Vec[BlockData]) -> Resu
         );
     }
     let function = Function {
+        sites: source.sites,
         identity,
         module_identity: source.module_identity,
         name_value: source.name_value,

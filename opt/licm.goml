@@ -100,6 +100,7 @@ fn reconstruct_hoist(
                 let instruction = block.instructions[position];
                 instructions.push(
                     ir::Instruction {
+                        location: instruction.location,
                         results: mapped_values(values, instruction.results, budget)?,
                         operation: rebuilt_operation(
                             reconstruction,
@@ -146,6 +147,7 @@ fn reconstruct_hoist(
         };
         output.push(
             ir::BlockData {
+                terminator_location: source[index].terminator_location,
                 id: blocks[index],
                 parameters: reconstruction.parameters(blocks[index])?,
                 instructions,
@@ -158,6 +160,7 @@ fn reconstruct_hoist(
         spend(budget)?;
         instructions.push(
             ir::Instruction {
+                location: instruction.location,
                 results: mapped_values(values, instruction.results, budget)?,
                 operation: rebuilt_operation(reconstruction, instruction.operation, values, budget)?,
             },
@@ -166,6 +169,7 @@ fn reconstruct_hoist(
     let parameters = reconstruction.parameters(preheader)?;
     output.push(
         ir::BlockData {
+            terminator_location: None,
             id: preheader,
             parameters,
             instructions,

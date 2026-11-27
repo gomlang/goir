@@ -293,11 +293,14 @@ fn emit_stack_function(function: ir::Function, header: bool) -> Result[Compiled,
         let index = block.id.index();
         lines.push(f"block{index}:");
         for value in block.instructions {
+            let start = lines.len();
             instruction(lines, value, base, function, locals, serial)?;
+            annotate(lines, start, function, value.location)?;
         }
         let term = block.terminator.ok_or(
             ir::error(ir::ErrorKind::ControlFlow, "missing terminator"),
         )?;
+        let start = lines.len();
         match term {
             Trap(_) => lines.push("    UD2"),
             Return(values) => {
@@ -336,6 +339,7 @@ fn emit_stack_function(function: ir::Function, header: bool) -> Result[Compiled,
                 transfer(lines, yes, blocks, base + function.value_count() * 8, base);
             },
         }
+        annotate(lines, start, function, block.terminator_location)?;
     }
     append_fill_routine(lines, function);
     Result::Ok(
@@ -925,4 +929,16 @@ fn emit_binary(
     }
     lines.push("    " + typed_binary_opcode(op, ty) + " " + source + ", " + destination);
     normalize_small(lines, ty, destination);
+}
+
+fn annotate(lines: Vec[string], start: isize, function: ir::Function, location: Option[ir::SourceLoc]) -> Result[(), ir::Error] {
+    if let Some(id) = location {
+        let point = function.source_point(id)?;
+        let file = point.file.replace("\\", "\\\\").replace("\"", "\\\"");
+        let directive = f"#line {point.line} " + "\"" + file + "\"\n";
+        for i in start..lines.len() {
+            if lines[i].starts_with("    ") { lines[i] = directive + lines[i]; }
+        }
+    }
+    Ok(())
 }

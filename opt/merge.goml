@@ -74,6 +74,7 @@ fn merge_chains(checked: ir::VerifiedFunction, budget: Ref[isize]) -> Result[
                 spend(budget)?;
                 instructions.push(
                     ir::Instruction {
+                        location: instruction.location,
                         results: instruction.results,
                         operation: resolve_operation(instruction.operation, aliases, budget)?,
                     },
@@ -82,6 +83,7 @@ fn merge_chains(checked: ir::VerifiedFunction, budget: Ref[isize]) -> Result[
             if next[current] < 0 {
                 output.push(
                     ir::BlockData {
+                        terminator_location: block.terminator_location,
                         id: blocks[head].id,
                         parameters: blocks[head].parameters,
                         instructions,

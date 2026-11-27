@@ -118,6 +118,9 @@ pub fn verify(function: Function) -> Result[(), Error] {
     for index in 0..count {
         charge(remaining)?;
         let block = function.body[index];
+        if let Some(loc) = block.terminator_location {
+            function.source_point(loc)?;
+        }
         check_block(function, block.id)?;
         if block.id.slot != index {
             return Result::Err(
@@ -145,6 +148,9 @@ pub fn verify(function: Function) -> Result[(), Error] {
         for position in 0..block.instructions.len() {
             charge(remaining)?;
             let instruction = block.instructions[position];
+            if let Some(loc) = instruction.location {
+                function.source_point(loc)?;
+            }
             let types = operation_types(function, instruction.operation)?;
             if instruction.results.len() != types.len() {
                 return Result::Err(

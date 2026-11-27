@@ -1,6 +1,7 @@
 package goir;
 
 pub struct Builder {
+    location: Ref[Option[SourceLoc]],
     function: Function,
     current: Ref[Block],
     finished: Ref[bool],
@@ -45,6 +46,7 @@ impl Builder {
             values.push(ValueData { ty, block: entry, position: -1 });
         }
         let function = Function {
+            sites: Ref::new(SourceMap::new()),
             identity,
             module_identity: Option::None,
             name_value: name,
@@ -53,6 +55,7 @@ impl Builder {
             body: Vec::from_array(
                 [
                     BlockData {
+                        terminator_location: None,
                         id: entry,
                         parameters,
                         instructions: Vec::new(),
@@ -64,7 +67,14 @@ impl Builder {
             slots: Vec::new(),
             limits,
         };
-        Result::Ok(Builder { function, current: Ref::new(entry), finished: Ref::new(false) })
+        Result::Ok(
+            Builder {
+                location: Ref::new(None),
+                function,
+                current: Ref::new(entry),
+                finished: Ref::new(false),
+            },
+        )
     }
 
     pub fn entry(self: Builder) -> Block {
@@ -91,7 +101,13 @@ impl Builder {
             function.values.push(ValueData { ty, block, position: -1 });
         }
         function.body.push(
-            BlockData { id: block, parameters, instructions: Vec::new(), terminator: Option::None },
+            BlockData {
+                terminator_location: None,
+                id: block,
+                parameters,
+                instructions: Vec::new(),
+                terminator: Option::None,
+            },
         );
         Result::Ok(block)
     }
@@ -112,6 +128,7 @@ impl Builder {
         )?;
         let mut function = builder.function;
         function.module_identity = Option::Some(target.owner);
+        function.sites = Ref::new(target.sites.get().clone_map()?);
         builder.function = function;
         Result::Ok(builder)
     }
@@ -167,7 +184,11 @@ impl Builder {
             results.push(value);
         }
         function.body[block.slot].instructions.push(
-            Instruction { results, operation: copy_operation(operation) },
+            Instruction {
+                location: self.location.get(),
+                results,
+                operation: copy_operation(operation),
+            },
         );
         Result::Ok(copy_vec(results))
     }
@@ -330,6 +351,7 @@ impl Builder {
         check_terminator(self.function, term)?;
         let index = self.current.get().slot;
         let mut block = self.function.body[index];
+        block.terminator_location = self.location.get();
         block.terminator = Option::Some(copy_terminator(term));
         self.function.body[index] = block;
         Result::Ok(())

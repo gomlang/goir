@@ -477,9 +477,13 @@ fn emit_allocated_lines(allocation: regalloc::Allocation, header: bool, lines: V
     for block in allocated {
         let index = block.index;
         lines.push(f"block{index}:");
-        for instruction in block.instructions {
+        for pos in 0..block.instructions.len() {
+            let instruction = block.instructions[pos];
+            let start = lines.len();
             allocated_instruction(lines, instruction, base, locals, allocation.function(), serial)?;
+            annotate(lines, start, function, blocks[index].locations[pos])?;
         }
+        let start = lines.len();
         emit_edits(lines, block.terminal_edits, base)?;
         match blocks[index].terminator {
             Trap(_) => lines.push("    UD2"),
@@ -539,6 +543,7 @@ fn emit_allocated_lines(allocation: regalloc::Allocation, header: bool, lines: V
                 emit_allocated_edge(lines, block.edges[0], base, index + 1)?;
             },
         }
+        annotate(lines, start, function, blocks[index].terminator_location)?;
     }
     append_fill_routine(lines, function);
     Result::Ok(

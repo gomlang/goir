@@ -114,7 +114,9 @@ fn match_private_stack_load(previous: Instruction, instruction: Instruction, use
 
 fn fold_private_stack_loads(block: Block, uses: Vec[isize]) -> Block {
     let output = Vec::new();
-    for instruction in block.instructions {
+    let locations = Vec::new();
+    for pos in 0..block.instructions.len() {
+        let instruction = block.instructions[pos];
         let matched = if output.is_empty() {
             Option::None
         } else {
@@ -123,12 +125,16 @@ fn fold_private_stack_loads(block: Block, uses: Vec[isize]) -> Block {
         match matched {
             Some(selected) => {
                 let _ = output.pop();
+                let _ = locations.pop();
                 output.push(selected);
             },
             None => output.push(instruction),
         }
+        locations.push(block.locations[pos]);
     }
     Block {
+        locations,
+        terminator_location: block.terminator_location,
         index: block.index,
         parameters: block.parameters,
         instructions: output,

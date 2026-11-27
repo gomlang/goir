@@ -67,6 +67,7 @@ fn tail_key(
     }
     for ins in block.instructions {
         spend(budget)?;
+        if let Some(loc) = ins.location { parts.push(f"source/{loc.index()}"); }
         match tail_opcode(ins.operation) {
             Some(opcode) => parts.push("op/" + opcode),
             None => return Ok(None),
@@ -85,6 +86,7 @@ fn tail_key(
             parts.push("def/" + source.value_type(result)?.name());
         }
     }
+    if let Some(loc) = block.terminator_location { parts.push(f"terminal/{loc.index()}"); }
     match terminator(block)? {
         Return(values) => {
             parts.push("return");
