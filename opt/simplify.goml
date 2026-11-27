@@ -238,17 +238,7 @@ pub fn simplify_verified_with_options(function: ir::VerifiedFunction, options: O
     ir::VerifiedFunction,
     ir::Error,
 ] {
-    if options.max_steps < 1 || options.max_steps > 100000000 {
-        return Result::Err(
-            ir::error(ir::ErrorKind::InvalidArgument, "invalid SSA optimization options"),
-        )
-    }
-    let budget = Ref::new(options.max_steps);
-    let function = simplify_fixed_point(function, budget)?;
-    let function = promote_slots(function, budget)?;
-    let function = simplify_fixed_point(function, budget)?;
-    let function = hoist_invariants(function, budget)?;
-    simplify_fixed_point(function, budget)
+    Ok(run_pipeline(function, OptLevel::O1, options, false)?.function)
 }
 
 fn simplify_fixed_point(function: ir::VerifiedFunction, budget: Ref[isize]) -> Result[

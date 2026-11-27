@@ -133,7 +133,11 @@ fn operation_text(operation: Operation) -> string {
 }
 
 pub fn display(function: Function) -> Result[string, Error] {
-    verify(function)?;
+    display_verified(verified(function)?)
+}
+
+pub fn display_verified(checked: VerifiedFunction) -> Result[string, Error] {
+    let function = checked.function();
     let inputs = Vec::new();
     for ty in function.inputs {
         inputs.push(ty.name());

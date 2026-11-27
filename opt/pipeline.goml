@@ -1,0 +1,122 @@
+package opt;
+
+use ecosystem::goir as ir;
+use std::time::{Instant};
+use std::bytes;
+use std::crypto::hash;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum OptLevel {
+    O0,
+    O1,
+    O2,
+}
+
+pub struct PassReport {
+    pub name: string,
+    pub time_ns: i64,
+    pub instructions_before: isize,
+    pub instructions_after: isize,
+    pub fingerprint_before: string,
+    pub fingerprint_after: string,
+}
+
+pub struct Optimization {
+    pub function: ir::VerifiedFunction,
+    pub passes: Vec[PassReport],
+}
+
+struct Snapshot {
+    instructions: isize,
+    fingerprint: string,
+}
+
+fn snapshot(function: ir::VerifiedFunction, budget: Ref[isize]) -> Result[Snapshot, ir::Error] {
+    let source = function.function();
+    let mut instructions = 0;
+    for index in 0..source.block_count() {
+        spend(budget)?;
+        instructions += source.block_view(index)?.instruction_count();
+    }
+    if instructions > budget.get() {
+        return Err(ir::error(ir::ErrorKind::LimitExceeded, "pass reporting exceeds work budget"))
+    }
+    budget.set(budget.get() - instructions);
+    Ok(
+        Snapshot {
+            instructions,
+            fingerprint: hash::sha256(bytes::Bytes::from_string(ir::display_verified(function)?)),
+        },
+    )
+}
+
+enum Pass {
+    Scalar,
+    PromoteSlots,
+    Hoist,
+}
+
+fn run_pipeline(function: ir::VerifiedFunction, level: OptLevel, options: Options, profile: bool) -> Result[
+    Optimization,
+    ir::Error,
+] {
+    if options.max_steps < 1 || options.max_steps > 100000000 {
+        return Err(ir::error(ir::ErrorKind::InvalidArgument, "invalid SSA optimization options"))
+    }
+    let reports = Vec::new();
+    if level == OptLevel::O0 {
+        return Ok(Optimization { function, passes: reports })
+    }
+    let budget = Ref::new(options.max_steps);
+    let sequence = Vec::from_array(
+        [Pass::Scalar, Pass::PromoteSlots, Pass::Scalar, Pass::Hoist, Pass::Scalar],
+    );
+    let mut current = function;
+    let mut previous = if profile {
+        Option::Some(snapshot(current, budget)?)
+    } else {
+        Option::None
+    };
+    for pass in sequence {
+        let start = Instant::now();
+        let (name, next) = match pass {
+            Scalar => ("scalar", simplify_fixed_point(current, budget)?),
+            PromoteSlots => ("mem2reg", promote_slots(current, budget)?),
+            Hoist => ("licm", hoist_invariants(current, budget)?),
+        };
+        let elapsed = start.elapsed().as_nanoseconds();
+        if let Some(before) = previous {
+            let after = if next.function().same_identity(current.function()) {
+                before
+            } else {
+                snapshot(next, budget)?
+            };
+            reports.push(
+                PassReport {
+                    name,
+                    time_ns: elapsed,
+                    instructions_before: before.instructions,
+                    instructions_after: after.instructions,
+                    fingerprint_before: before.fingerprint,
+                    fingerprint_after: after.fingerprint,
+                },
+            );
+            previous = Option::Some(after);
+        }
+        current = next;
+    }
+    Ok(Optimization { function: current, passes: reports })
+}
+
+pub fn optimize(function: ir::Function, level: OptLevel) -> Result[ir::Function, ir::Error] {
+    Ok(
+        run_pipeline(ir::verified(function)?, level, Options::standard(), false)?.function.function(),
+    )
+}
+
+pub fn optimize_profiled(function: ir::VerifiedFunction, level: OptLevel, options: Options) -> Result[
+    Optimization,
+    ir::Error,
+] {
+    run_pipeline(function, level, options, true)
+}

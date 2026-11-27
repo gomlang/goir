@@ -1,0 +1,37 @@
+package tests;
+
+use ecosystem::goir as ir;
+use ecosystem::goir::reader;
+use ecosystem::goir::opt;
+use std::testing;
+
+#[test]
+fn optimization_reports_count_instructions_and_link_ir_fingerprints() -> () {
+    let source = testing::expect_ok(
+        reader::read(
+            "function Fold(i64) -> (i64) {\nblock0(v0: i64):\nv1: i64 = iconst 0\nv2: i64 = iadd v0, v1\nreturn v2\n}",
+        ),
+        "fixture",
+    );
+    let verified = testing::expect_ok(ir::verified(source), "verified");
+    let none = testing::expect_ok(
+        opt::optimize_profiled(verified, opt::OptLevel::O0, opt::Options::standard()),
+        "O0",
+    );
+    testing::assert(none.passes.is_empty() && none.function.function().same_identity(source));
+    let optimized = testing::expect_ok(
+        opt::optimize_profiled(verified, opt::OptLevel::O1, opt::Options::standard()),
+        "profiled",
+    );
+    testing::assert(optimized.passes.len() >= 1);
+    let first = optimized.passes[0];
+    testing::assert_eq(first.instructions_before, 2);
+    testing::assert_eq(first.instructions_after, 0);
+    testing::assert(first.fingerprint_before != first.fingerprint_after);
+    for i in 1..optimized.passes.len() {
+        testing::assert_eq(
+            optimized.passes[i].fingerprint_before,
+            optimized.passes[i - 1].fingerprint_after,
+        );
+    }
+}

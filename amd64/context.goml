@@ -27,6 +27,7 @@ pub struct Compilation {
     pub allocation: regalloc::Allocation,
     pub analysis: analysis::Analysis,
     pub timings: PhaseTimings,
+    pub passes: Vec[opt::PassReport],
 }
 
 pub struct CompilerContext {
@@ -122,17 +123,35 @@ impl CompilerContext {
         target: Target,
         algorithm: regalloc::Algorithm,
     ) -> Result[Compilation, ir::Error] {
+        self.compile_at_level(
+            function,
+            if optimize {
+                opt::OptLevel::O1
+            } else {
+                opt::OptLevel::O0
+            },
+            options,
+            target,
+            algorithm,
+        )
+    }
+
+    pub fn compile_at_level(
+        self: CompilerContext,
+        function: ir::Function,
+        level: opt::OptLevel,
+        options: regalloc::Options,
+        target: Target,
+        algorithm: regalloc::Algorithm,
+    ) -> Result[Compilation, ir::Error] {
         target.validate_options(options)?;
         let total = Instant::now();
         let phase = Instant::now();
         let verified = ir::verified(function)?;
         let verify_ns = phase.elapsed().as_nanoseconds();
         let phase = Instant::now();
-        let input = if optimize {
-            opt::simplify_verified(verified)?
-        } else {
-            verified
-        };
+        let optimization = opt::optimize_profiled(verified, level, opt::Options::standard())?;
+        let input = optimization.function;
         let optimize_ns = phase.elapsed().as_nanoseconds();
         let phase = Instant::now();
         let shared = self.analyses.analyze_verified(input, Ref::new(options.max_steps))?;
@@ -158,6 +177,7 @@ impl CompilerContext {
                 machine,
                 allocation: profiled.allocation,
                 analysis: shared,
+                passes: optimization.passes,
                 timings: PhaseTimings {
                     verify_ns,
                     optimize_ns,
