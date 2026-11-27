@@ -75,7 +75,7 @@ pub fn read_module(source: string) -> Result[ir::Module, ir::Error] {
         source
     };
     let lines = text.split("\n");
-    let declarations = ir::ModuleBuilder::new();
+    let declarations = ir::ModuleBuilder::with_function_limit(65536)?;
     let functions: Vec[string] = Vec::new();
     let data: HashMap[string, ir::DataId] = HashMap::new();
     let mut opened = false;
@@ -165,7 +165,7 @@ pub fn read_module(source: string) -> Result[ir::Module, ir::Error] {
     if !opened || !closed || !body.is_empty() {
         return Result::Err(syntax(lines.len(), "incomplete module"))
     }
-    let references = declarations.references();
+    let references = reference_index(declarations.references());
     for source in functions {
         let function = read_with_symbols(source, references, data)?;
         declarations.define(reference(references, function.name(), 1)?, function)?;

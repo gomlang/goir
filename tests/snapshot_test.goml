@@ -35,3 +35,16 @@ fn version_one_snapshots_preserve_managed_effects_without_results() -> () {
         testing::expect_ok(reader::display_module(module), "original text"),
     );
 }
+
+#[test]
+fn snapshots_resolve_calls_across_large_declaration_tables() -> () {
+    let lines = Vec::from_array(["module {"]);
+    for i in 0..1025 {
+        lines.push(f"import External{i}() -> ()");
+    }
+    lines.push("declare Main() -> ()\nfunction Main() -> () {\nblock0():\n    call External1024()\n    return\n}\n}");
+    let module = testing::expect_ok(reader::read_module(lines.join("\n")), "large symbol table");
+    let snapshot = testing::expect_ok(reader::snapshot(module), "large snapshot");
+    let restored = testing::expect_ok(reader::restore(snapshot), "large restore");
+    testing::assert_eq(restored.references().len(), 1026);
+}

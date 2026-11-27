@@ -43,20 +43,28 @@ struct ParsedBlock {
     terminator: Cursor,
 }
 
-fn reference(references: Vec[ir::FuncRef], name: string, line: isize) -> Result[
+fn reference_index(references: Vec[ir::FuncRef]) -> HashMap[string, Option[ir::FuncRef]] {
+    let symbols = HashMap::new();
+    for item in references {
+        let name = item.name();
+        if symbols.contains(name) {
+            symbols.set(name, Option::None);
+        } else {
+            symbols.set(name, Option::Some(item));
+        }
+    }
+    symbols
+}
+
+fn reference(references: HashMap[string, Option[ir::FuncRef]], name: string, line: isize) -> Result[
     ir::FuncRef,
     ir::Error,
 ] {
-    let mut found = Option::None;
-    for item in references {
-        if item.name() == name {
-            if found.is_some() {
-                return Result::Err(syntax(line, "ambiguous function reference " + name))
-            }
-            found = Option::Some(item);
-        }
+    match references.get(name) {
+        Some(Some(target)) => Ok(target),
+        Some(None) => Err(syntax(line, "ambiguous function reference " + name)),
+        None => Err(syntax(line, "missing function reference " + name)),
     }
-    found.ok_or(syntax(line, "missing function reference " + name))
 }
 
 fn binary_name(name: string, line: isize) -> Result[ir::BinaryOp, ir::Error] {
@@ -99,7 +107,7 @@ fn comparison_name(name: string, line: isize) -> Result[ir::IntCC, ir::Error] {
     }
 }
 
-fn instruction(cursor: Cursor, references: Vec[ir::FuncRef], data: HashMap[string, ir::DataId]) -> Result[
+fn instruction(cursor: Cursor, references: HashMap[string, Option[ir::FuncRef]], data: HashMap[string, ir::DataId]) -> Result[
     ParsedInstruction,
     ir::Error,
 ] {
@@ -597,15 +605,18 @@ pub fn read_with_references(source: string, references: Vec[ir::FuncRef]) -> Res
     ir::Function,
     ir::Error,
 ] {
-    read_with_symbols(source, references, HashMap::new())
+    if references.len() > 65536 {
+        return Err(ir::error(ir::ErrorKind::LimitExceeded, "IR reference limit exceeded"))
+    }
+    read_with_symbols(source, reference_index(references), HashMap::new())
 }
 
 fn read_with_symbols(
     source: string,
-    references: Vec[ir::FuncRef],
+    references: HashMap[string, Option[ir::FuncRef]],
     data: HashMap[string, ir::DataId],
 ) -> Result[ir::Function, ir::Error] {
-    if source.len() > 1048576 || references.len() > 1024 {
+    if source.len() > 4194304 {
         return Result::Err(
             ir::error(ir::ErrorKind::LimitExceeded, "IR reader input limit exceeded"),
         )
@@ -630,7 +641,7 @@ fn read_with_symbols(
     let outputs = types(header)?;
     header.expect("{")?;
     header.end()?;
-    let builder = if references.is_empty() {
+    let builder = if references.len() == 0 {
         ir::Builder::new(name, inputs, outputs)?
     } else {
         let target = reference(references, name, header.line)?;
