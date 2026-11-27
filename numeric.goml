@@ -205,6 +205,40 @@ fn compare_i32(cc: IntCC, left: i64, right: i64) -> bool {
     }
 }
 
+fn unsigned_float(number: u64) -> f64 {
+    let bias: u64 = 0x4330000000000000;
+    let hi = float64_from_bits(bias | (number >> 32)) - float64_from_bits(bias);
+    let lo = float64_from_bits(bias | (number & 0xffffffff)) - float64_from_bits(bias);
+    hi * 4294967296.0 + lo
+}
+
+fn signed_float(number: i64) -> f64 {
+    if number < 0 {
+        -unsigned_float((~number.to_u64()) + 1)
+    } else {
+        unsigned_float(number.to_u64())
+    }
+}
+
+pub fn evaluate_conversion(conversion: IntConversion, value: Datum) -> Result[Datum, Error] {
+    Result::Ok(
+        match (conversion, value) {
+            (Bitcast, Datum::I64(bits)) => Datum::F64(float64_from_bits(bits.to_u64())),
+            (Bitcast, Datum::F64(number)) => Datum::I64(float64_to_bits(number).to_i64()),
+            (SignExtend, Datum::I32(number)) => Datum::I64(number.to_i64()),
+            (ZeroExtend, Datum::I32(number)) => Datum::I64(number.to_u32().to_i64()),
+            (Truncate, Datum::I64(number)) => Datum::I32(number.to_i32()),
+            (SintToFloat, Datum::I32(number)) => Datum::F64(signed_float(number.to_i64())),
+            (SintToFloat, Datum::I64(number)) => Datum::F64(signed_float(number)),
+            (UintToFloat, Datum::I32(number)) => Datum::F64(
+                unsigned_float(number.to_u32().to_u64()),
+            ),
+            (UintToFloat, Datum::I64(number)) => Datum::F64(unsigned_float(number.to_u64())),
+            _ => return Result::Err(error(ErrorKind::TypeMismatch, "invalid conversion operand")),
+        },
+    )
+}
+
 pub fn float_binary(op: FloatOp, left: i64, right: i64) -> i64 {
     let a = float64_from_bits(left.to_u64());
     let b = float64_from_bits(right.to_u64());

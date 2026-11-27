@@ -149,8 +149,10 @@ fn instruction(cursor: Cursor, references: Vec[ir::FuncRef]) -> Result[ParsedIns
             },
             value_id(cursor)?,
         ),
-        "sextend" | "uextend" | "ireduce" | "bitcast" => ParsedOperation::Convert(
+        "sextend" | "uextend" | "ireduce" | "bitcast" | "sint_to_float" | "uint_to_float" => ParsedOperation::Convert(
             match name {
+                "sint_to_float" => ir::IntConversion::SintToFloat,
+                "uint_to_float" => ir::IntConversion::UintToFloat,
                 "bitcast" => ir::IntConversion::Bitcast,
                 "sextend" => ir::IntConversion::SignExtend,
                 "uextend" => ir::IntConversion::ZeroExtend,

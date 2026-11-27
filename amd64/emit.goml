@@ -115,7 +115,12 @@ fn instruction(
         },
         Convert(op, input) => {
             load(lines, input, "AX", base);
-            lines.push("    " + conversion_opcode(op) + " AX, AX");
+            if op == ir::IntConversion::UintToFloat || op == ir::IntConversion::SintToFloat {
+                emit_conversion(lines, op, function.value_type(input)?, "AX", "X0", serial);
+                save(lines, value.results[0], "X0", base);
+                return Result::Ok(())
+            }
+            emit_conversion(lines, op, function.value_type(input)?, "AX", "AX", serial);
         },
         StackLoad(slot) => {
             let offset = locals + slot.index() * 8;
@@ -366,12 +371,48 @@ fn compare_width(ty: ir::Type) -> string {
     }
 }
 
-fn conversion_opcode(op: ir::IntConversion) -> string {
-    match op {
+fn emit_conversion(
+    lines: Vec[string],
+    op: ir::IntConversion,
+    ty: ir::Type,
+    src: string,
+    dst: string,
+    serial: Ref[isize],
+) -> () {
+    let opcode = match op {
+        SintToFloat => if ty == ir::Type::I32 {
+            "CVTSL2SD"
+        } else {
+            "CVTSQ2SD"
+        },
+        UintToFloat => {
+            if ty == ir::Type::I32 {
+                lines.push("    MOVL " + src + ", AX");
+                lines.push("    CVTSQ2SD AX, " + dst);
+            } else {
+                let label = serial.get();
+                serial.set(label + 1);
+                lines.push("    MOVQ " + src + ", AX");
+                lines.push("    TESTQ AX, AX");
+                lines.push(f"    JNS uint_small{label}");
+                lines.push("    MOVQ AX, CX");
+                lines.push("    ANDQ $1, CX");
+                lines.push("    SHRQ $1, AX");
+                lines.push("    ORQ CX, AX");
+                lines.push("    CVTSQ2SD AX, " + dst);
+                lines.push("    ADDSD " + dst + ", " + dst);
+                lines.push(f"    JMP uint_done{label}");
+                lines.push(f"uint_small{label}:");
+                lines.push("    CVTSQ2SD AX, " + dst);
+                lines.push(f"uint_done{label}:");
+            }
+            return
+        },
         Bitcast => "MOVQ",
         SignExtend => "MOVLQSX",
         ZeroExtend | Truncate => "MOVL",
-    }
+    };
+    lines.push("    " + opcode + " " + src + ", " + dst);
 }
 
 fn emit_float_binary(

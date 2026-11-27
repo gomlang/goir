@@ -57,6 +57,22 @@ fn typed_narrow_immediates() -> ir::Function {
     testing::expect_ok(builder.finish(), "narrow immediates")
 }
 
+fn integer_to_float() -> ir::Function {
+    let outputs = Vec::from_array([ir::Type::F64, ir::Type::F64, ir::Type::F64, ir::Type::F64]);
+    let builder = testing::expect_ok(
+        ir::Builder::new("IntegerToFloat", Vec::from_array([ir::Type::I32, ir::Type::I64]), outputs),
+        "builder",
+    );
+    let values = Vec::new();
+    for input in testing::expect_ok(builder.parameters(builder.entry()), "arguments") {
+        for op in Vec::from_array([ir::IntConversion::SintToFloat, ir::IntConversion::UintToFloat]) {
+            values.push(testing::expect_ok(builder.convert(op, input), "conversion"));
+        }
+    }
+    testing::assert_ok(builder.ret(values));
+    testing::expect_ok(builder.finish(), "integer to float")
+}
+
 fn typed_stack_loop() -> ir::Function {
     let builder = testing::expect_ok(
         ir::Builder::new(
@@ -124,6 +140,7 @@ fn typed_edge_corpus() -> Vec[TypedCases] {
     let wide: Vec[i64] = Vec::from_array(
         [
             -9223372036854775808,
+            -9223372036854774783,
             -4294967297,
             -2147483649,
             -1,
@@ -149,6 +166,7 @@ fn typed_edge_corpus() -> Vec[TypedCases] {
     Vec::from_array(
         [
             TypedCases { function: typed_narrow_immediates(), cases },
+            TypedCases { function: integer_to_float(), cases },
             TypedCases { function: typed_stack_loop(), cases: memory },
         ],
     )

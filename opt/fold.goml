@@ -256,22 +256,12 @@ fn fold(function: ir::Function, operation: ir::Operation, constants: Vec[Option[
 }
 
 fn fold_conversion(conversion: ir::IntConversion, value: Option[ir::Datum]) -> Replacement {
-    match (conversion, value) {
-        (Bitcast, Option::Some(ir::Datum::I64(bits))) => Replacement::Constant(
-            ir::Datum::F64(float64_from_bits(bits.to_u64())),
-        ),
-        (Bitcast, Option::Some(ir::Datum::F64(value))) => constant_integer(
-            float64_to_bits(value).to_i64(),
-        ),
-        (SignExtend, Option::Some(ir::Datum::I32(value))) => constant_integer(value.to_i64()),
-        (ZeroExtend, Option::Some(ir::Datum::I32(value))) => constant_integer(
-            value.to_u32().to_i64(),
-        ),
-        (Truncate, Option::Some(ir::Datum::I64(value))) => Replacement::Constant(
-            ir::Datum::I32(value.to_i32()),
-        ),
-        _ => Replacement::Keep,
+    if let Some(input) = value {
+        if let Ok(result) = ir::evaluate_conversion(conversion, input) {
+            return Replacement::Constant(result)
+        }
     }
+    Replacement::Keep
 }
 
 fn fold_compare_i32(

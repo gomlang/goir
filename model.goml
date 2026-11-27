@@ -76,6 +76,8 @@ pub enum IntConversion {
     ZeroExtend,
     Truncate,
     Bitcast,
+    SintToFloat,
+    UintToFloat,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -514,6 +516,10 @@ fn operation_types(function: Function, operation: Operation) -> Result[Vec[Type]
         },
         Convert(conversion, value) => {
             let (input, output) = match conversion {
+                SintToFloat | UintToFloat => (
+                    require_integer_pair(function, value, value)?,
+                    Type::F64,
+                ),
                 Bitcast => match function.value_type(value)? {
                     I64 => (Type::I64, Type::F64),
                     F64 => (Type::F64, Type::I64),

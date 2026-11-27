@@ -382,6 +382,11 @@ fn native_i32_f64_stack_slots_and_float_edges_match_interpreter() -> () {
                 names.join(",") + " := " + prefix + item.function.name() + "(" + inputs.join(",")
                     + ")",
             );
+            if item.function.name() == "IntegerToFloat" {
+                lines.push(
+                    "if r0 != float64(tc.p0) || r1 != float64(uint32(tc.p0)) || r2 != float64(tc.p1) || r3 != float64(uint64(tc.p1)) { t.Fatal(index, r0, r1, r2, r3) }",
+                );
+            }
             if item.function.name() == "Floating" {
                 lines.push(
                     "if math.IsNaN(tc.p0) || math.IsNaN(tc.p1) { if !math.IsNaN(r4) || !math.IsNaN(r5) { t.Fatal(index, r4, r5) } } else if math.Float64bits(r4) != math.Float64bits(math.Min(tc.p0, tc.p1)) || math.Float64bits(r5) != math.Float64bits(math.Max(tc.p0, tc.p1)) { t.Fatal(index, r4, r5) }",

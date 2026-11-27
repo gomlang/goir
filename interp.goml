@@ -50,11 +50,10 @@ fn evaluate(function: Function, operation: Operation, values: Vec[i64], slots: V
             op,
             datum_from_bits(function.values[value.slot].ty, values[value.slot]),
         )?.bits(),
-        Convert(conversion, value) => match conversion {
-            SignExtend | Truncate => values[value.slot].to_i32().to_i64(),
-            Bitcast => values[value.slot],
-            ZeroExtend => values[value.slot].to_u32().to_i64(),
-        },
+        Convert(conversion, value) => evaluate_conversion(
+            conversion,
+            datum_from_bits(function.values[value.slot].ty, values[value.slot]),
+        )?.bits(),
         StackLoad(slot) => slots[slot.slot],
         StackStore(_, _) | Call(_, _) => return Result::Err(
             error(ErrorKind::InvalidState, "scalar evaluation received a call"),

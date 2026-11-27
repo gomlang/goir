@@ -161,9 +161,13 @@ fn allocated_instruction(
             lines.push(f"select_done{label}:");
         },
         Unary { op, dst, .. } => emit_unary(lines, op, function.register_type(dst)?, serial),
-        Convert { op, .. } => lines.push(
-            "    " + conversion_opcode(op) + " " + place_at(operands[0].location, base) + ", "
-                + place_at(operands[1].location, base),
+        Convert { op, value, .. } => emit_conversion(
+            lines,
+            op,
+            function.register_type(value)?,
+            place_at(operands[0].location, base),
+            place_at(operands[1].location, base),
+            serial,
         ),
         StackLoad { slot, .. } => {
             let offset = locals + slot.index() * 8;
