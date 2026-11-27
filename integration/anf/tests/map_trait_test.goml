@@ -1,0 +1,19 @@
+package tests;
+
+use ecosystem::goir_anf as adapter;
+use gomlc::cmd::gomlc as compiler;
+use std::testing;
+
+#[test]
+fn native_map_calls_hash_and_equality_for_colliding_keys() -> () {
+    let source = "struct Key {n:isize}\nimpl Hash for Key {fn hash(self:Key)->u64 {1}}\nimpl PartialEq for Key {fn eq(self:Key,b:Key)->bool{self.n%10==b.n%10}}\nimpl Eq for Key {}\nfn sample(n:isize)->isize{let m=HashMap::from_array([(Key{n},10),(Key{n:n+1},20)]);m.set(Key{n:n+10},17);let v=m.get(Key{n}).unwrap_or(0);m.remove(Key{n:n+11});v+m.len()}\nfn main()->(){let _=sample(5);}";
+    let file = compiler::compile_source("collisions.goml", source);
+    let n = testing::expect_ok(adapter::lower_with_runtime(file.anf_value), "lower map traits");
+    native_oracle(
+        n.module,
+        n.runtime,
+        "package generated\nimport \"testing\"\nfunc TestKey(t *testing.T){for i:=int64(0);i<20;i++{if v:="
+            + adapter::symbol_name("sample")
+            + "(i);v!=18{t.Fatal(i,v)}}}",
+    );
+}

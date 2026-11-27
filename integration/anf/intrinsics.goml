@@ -260,10 +260,13 @@ impl Lowerer {
                 HashMap { key, value } => (key, value),
                 _ => return Err(unsupported("map array result")),
             };
+            let custom = !intrinsic_map_key(k);
             let k = abi::go_type(native_type(k)?);
             let v = abi::go_type(native_type(v)?);
-            let create = map_code("hashmap.allocate", ret, false, None)?;
-            let key = if let HashMap { key: repr::Type::String, .. } = ret {
+            let create = self.map_code("hashmap.allocate", ret, false, None)?;
+            let key = if custom {
+                "m.key(keyWord,true)"
+            } else if let HashMap { key: repr::Type::String, .. } = ret {
                 "*(*string)(unsafe.Pointer(keyWord))"
             } else {
                 "keyWord"
@@ -290,7 +293,7 @@ impl Lowerer {
             } else {
                 None
             };
-            let code = map_code(key, container, sig.result_types().is_empty(), callback)?;
+            let code = self.map_code(key, container, sig.result_types().is_empty(), callback)?;
             return self.runtime_call(sig, values, code)
         }
         let mut code = match key {
