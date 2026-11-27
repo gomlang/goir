@@ -80,7 +80,7 @@ fn evaluate(
             ty,
             flags,
         )?,
-        MemoryCopy(_, _, _) | MemoryFill(_, _, _) | Store { .. } => return Err(
+        MemoryCopy(_, _, _) | MemoryFill(_, _, _) | StoreGcRef { .. } | Store { .. } => return Err(
             error(ErrorKind::InvalidState, "unexpected store in scalar evaluator"),
         ),
         StackAddr(slot, offset) => slots[slot.slot] + offset.to_i64(),
@@ -240,6 +240,13 @@ fn execute(
                         },
                     }
                 },
+                StoreGcRef { base_obj, offset, new_ref } => memory.store(
+                    current.values[base_obj.slot],
+                    offset,
+                    8,
+                    current.values[new_ref.slot],
+                    MemFlags { region: AliasRegion::Heap, aligned: true, notrap: false },
+                )?,
                 Store { ptr, value, offset, width, flags } => memory.store(
                     current.values[ptr.slot],
                     offset,

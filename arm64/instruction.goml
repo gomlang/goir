@@ -173,6 +173,23 @@ fn emit_instruction(
             }
             move_bits(lines, "R13", dst);
         },
+        StoreGcRef { offset, .. } => {
+            move_bits(lines, place(list[0].location, frame.spills), "R10");
+            move_bits(lines, place(list[1].location, frame.spills), "R11");
+            lines.push(f"    ADD ${offset}, R10, R10");
+            lines.push("    PCDATA $PCDATA_UnsafePoint, $-2");
+            lines.push("    MOVWU runtime·writeBarrier(SB), R12");
+            lines.push(f"    CBNZ R12, gc_slow{label}");
+            lines.push("    MOVD R11, (R10)");
+            lines.push(f"    B gc_done{label}");
+            lines.push(f"gc_slow{label}:");
+            lines.push("    MOVD R10, 8(RSP)");
+            lines.push("    MOVD R11, 16(RSP)");
+            lines.push("    PCDATA $PCDATA_UnsafePoint, $-1");
+            lines.push(f"    CALL ·goirStoreGcRef_{source.name()}(SB)");
+            lines.push(f"gc_done{label}:");
+            lines.push("    PCDATA $PCDATA_UnsafePoint, $-1");
+        },
         Store { offset, width, .. } => {
             let ptr = value_reg(lines, list, 0, frame);
             let value = value_reg(lines, list, 1, frame);

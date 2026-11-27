@@ -70,6 +70,13 @@ fn rewritten_operation(
                 flags,
             },
         ),
+        StoreGcRef { base_obj, offset, new_ref } => Ok(
+            Operation::StoreGcRef {
+                base_obj: rewritten_value(source, values, base_obj)?,
+                offset,
+                new_ref: rewritten_value(source, values, new_ref)?,
+            },
+        ),
         Store { value, ptr, offset, width, flags } => Ok(
             Operation::Store {
                 value: rewritten_value(source, values, value)?,

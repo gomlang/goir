@@ -76,14 +76,27 @@ impl Type {
 fn check_access(
     function: Function,
     ptr: Value,
+    offset: i32,
     ty: Type,
     width: isize,
     extend: MemExtend,
     flags: MemFlags,
     store: bool,
 ) -> Result[(), Error] {
-    require_type(function, ptr, Type::Ptr)?;
-    if ty == Type::GcRef {
+    let managed = function.value_type(ptr)? == Type::GcRef;
+    if managed {
+        if offset < 0 || flags.region != AliasRegion::Heap || (ty == Type::GcRef && offset % 8 != 0) {
+            return Err(
+                error(
+                    ErrorKind::InvalidArgument,
+                    "managed fields require a nonnegative heap offset and aligned references",
+                ),
+            )
+        }
+    } else {
+        require_type(function, ptr, Type::Ptr)?;
+    }
+    if ty == Type::GcRef && (!managed || store) {
         return Err(
             error(
                 ErrorKind::TypeMismatch,
@@ -122,6 +135,17 @@ impl Builder {
         flags: MemFlags,
     ) -> Result[Value, Error] {
         self.ins(Operation::Load { ty, ptr, offset, width, ext, flags })
+    }
+
+    pub fn store_gc_ref(self: Builder, base_obj: Value, offset: i32, new_ref: Value) -> Result[
+        (),
+        Error,
+    ] {
+        self.require_insertion()?;
+        let op = Operation::StoreGcRef { base_obj, offset, new_ref };
+        let types = operation_types(self.function, op)?;
+        self.insert(op, types)?;
+        Ok(())
     }
 
     pub fn store(

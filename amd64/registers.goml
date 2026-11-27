@@ -68,6 +68,11 @@ fn allocated_instruction(
             offset,
             place_at(operands[1].location, base),
         ),
+        StoreGcRef { offset, .. } => {
+            move_operand(lines, place_at(operands[0].location, base), "AX");
+            move_operand(lines, place_at(operands[1].location, base), "CX");
+            gc_write(lines, offset, function.source().name(), serial);
+        },
         Store { offset, width, .. } => memory_store(
             lines,
             width,
@@ -456,7 +461,7 @@ fn emit_allocated_lines(allocation: regalloc::Allocation, header: bool, lines: V
     let args_symbol = f"goirArgs_{name}";
     let locals_symbol = f"goirLocals_{name}";
     if let Some(out) = maps {
-        lines.push("#include \"textflag.h\"");
+        lines.push("#ifndef RODATA\n#include \"textflag.h\"\n#endif");
         lines.push(out.args.assembly(args_symbol)?);
         lines.push(out.locals.assembly(locals_symbol)?);
     }

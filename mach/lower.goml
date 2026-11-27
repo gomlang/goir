@@ -164,6 +164,16 @@ fn lower_for_arch(checked: ir::VerifiedFunction, arch: Architecture, features: X
                     instructions.push(Instruction::Call { target, arguments: values, results });
                     continue;
                 },
+                StoreGcRef { base_obj, offset, new_ref } => {
+                    instructions.push(
+                        Instruction::StoreGcRef {
+                            base_obj: reg(identity, base_obj, source)?,
+                            offset,
+                            new_ref: reg(identity, new_ref, source)?,
+                        },
+                    );
+                    continue;
+                },
                 Store { ptr, value, offset, width, .. } => {
                     instructions.push(
                         Instruction::Store {
@@ -542,6 +552,11 @@ fn map_instruction(instruction: Instruction, mapping: Vec[isize]) -> Instruction
             offset,
             width,
             ext,
+        },
+        StoreGcRef { base_obj, offset, new_ref } => Instruction::StoreGcRef {
+            base_obj: map_reg(base_obj, mapping),
+            offset,
+            new_ref: map_reg(new_ref, mapping),
         },
         Store { ptr, value, offset, width } => Instruction::Store {
             ptr: map_reg(ptr, mapping),

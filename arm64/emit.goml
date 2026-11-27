@@ -61,7 +61,7 @@ pub fn emit_function(lines: Vec[string], allocation: regalloc::Allocation) -> Re
     let args_symbol = f"goirArgs_{name}";
     let locals_symbol = f"goirLocals_{name}";
     if let Some(out) = maps {
-        lines.push("#include \"textflag.h\"");
+        lines.push("#ifndef RODATA\n#include \"textflag.h\"\n#endif");
         lines.push(out.args.assembly(args_symbol)?);
         lines.push(out.locals.assembly(locals_symbol)?);
     }

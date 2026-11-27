@@ -9,6 +9,7 @@ fn machine_text(instruction: mach::Instruction) -> string {
         StackAddress { dst, slot, offset } => f"{dst.debug()} = stack_addr slot{slot.index()}, {offset}",
         GlobalAddress { dst, id } => f"{dst.debug()} = global_addr {id.name()}",
         Load { dst, ptr, offset, width, ext } => f"{dst.debug()} = load {width} {ext.text()} {ptr.debug()}, {offset}",
+        StoreGcRef { base_obj, offset, new_ref } => f"store_gc_ref {new_ref.debug()}, {base_obj.debug()}, {offset}",
         Store { ptr, value, offset, width } => f"store {width} {value.debug()}, {ptr.debug()}, {offset}",
         Bulk { fill, dest, src, length, .. } => (if fill {
             "memory_fill "

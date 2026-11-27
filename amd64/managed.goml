@@ -33,7 +33,7 @@ fn root_words(bits: Vec[bool]) -> Vec[isize] {
 
 fn may_call(operation: ir::Operation) -> bool {
     match operation {
-        Call(_, _) | CallIndirect(_, _, _) | MemoryCopy(_, _, _) | MemoryFill(_, _, _) => true,
+        StoreGcRef { .. } | Call(_, _) | CallIndirect(_, _, _) | MemoryCopy(_, _, _) | MemoryFill(_, _, _) => true,
         Binary(op, _, _) => op.is_checked_shift(),
         _ => false,
     }
@@ -173,4 +173,22 @@ fn managed_maps(function: ir::Function, base: isize, locals: isize, words: isize
         )?;
     }
     Ok(maps)
+}
+
+fn gc_write(lines: Vec[string], offset: i32, name: string, serial: Ref[isize]) -> () {
+    let label = serial.get();
+    serial.set(label + 1);
+    lines.push(f"    LEAQ {offset}(AX), AX");
+    lines.push("    PCDATA $PCDATA_UnsafePoint, $-2");
+    lines.push("    CMPL runtime·writeBarrier(SB), $0");
+    lines.push(f"    JNE gc_slow{label}");
+    lines.push("    MOVQ CX, (AX)");
+    lines.push(f"    JMP gc_done{label}");
+    lines.push(f"gc_slow{label}:");
+    lines.push("    MOVQ AX, 0(SP)");
+    lines.push("    MOVQ CX, 8(SP)");
+    lines.push("    PCDATA $PCDATA_UnsafePoint, $-1");
+    lines.push(f"    CALL ·goirStoreGcRef_{name}(SB)");
+    lines.push(f"gc_done{label}:");
+    lines.push("    PCDATA $PCDATA_UnsafePoint, $-1");
 }

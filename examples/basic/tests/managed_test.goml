@@ -54,6 +54,23 @@ fn generated_managed_frames_keep_references_across_gc_and_stack_growth() -> () {
     let _ = testing::expect_ok(b.call(collect, Vec::new()), "second GC");
     testing::assert_ok(b.ret(Vec::from_array([heap])));
     testing::assert_ok(module.define(f, testing::expect_ok(b.finish(), "function")));
+    let store_sig = testing::expect_ok(
+        ir::Signature::new(Vec::from_array([ir::Type::GcRef, ir::Type::GcRef]), refs),
+        "write signature",
+    );
+    let install = testing::expect_ok(module.declare("Install", store_sig), "install");
+    let writer = testing::expect_ok(ir::Builder::for_function(install), "writer");
+    let args = testing::expect_ok(writer.parameters(writer.entry()), "writer args");
+    testing::assert_ok(writer.store_gc_ref(args[0], 8, args[1]));
+    let flags = ir::MemFlags { region: ir::AliasRegion::Heap, aligned: true, notrap: false };
+    let field = testing::expect_ok(
+        writer.load(ir::Type::GcRef, args[0], 8, 8, ir::MemExtend::Exact, flags),
+        "managed field read",
+    );
+    testing::assert_ok(writer.ret(Vec::from_array([field])));
+    testing::assert_ok(
+        module.define(install, testing::expect_ok(writer.finish(), "writer function")),
+    );
     let finished = testing::expect_ok(module.finish(), "module");
     let output = testing::expect_ok(amd64::emit_module("generated", finished), "generate assembly");
     let dir = path::join(
@@ -76,6 +93,12 @@ fn generated_managed_frames_keep_references_across_gc_and_stack_growth() -> () {
         fs::write_file_structured(
             path::join(dir, "probe_test.go"),
             "package generated\nimport \"testing\"\nfunc TestManaged(t *testing.T){ for i:=0;i<15;i++ { var x byte=32; if p:=Hold(&x); *p!=91 { t.Fatal(*p) } } }\n",
+        ),
+    );
+    testing::assert_ok(
+        fs::write_file_structured(
+            path::join(dir, "barrier_test.go"),
+            "package generated\nimport (\"runtime\";\"sync\";\"testing\";\"unsafe\")\ntype node struct { pad uintptr; child *byte }\nfunc TestWriteBarrier(t *testing.T) { nodes:=make([]node,2000); done:=make(chan struct{}); var wg sync.WaitGroup; wg.Add(1); go func(){defer wg.Done(); for {select {case <-done:return;default:runtime.GC()}}}(); for i:=range nodes {p:=Produce(); *p=byte(i); if Install((*byte)(unsafe.Pointer(&nodes[i])),p)!=p {t.Fatal(i)}}; close(done); wg.Wait(); runtime.GC(); for i:=range nodes {if *nodes[i].child!=byte(i){t.Fatal(i)}} }\n",
         ),
     );
     let result = run_go(dir, Vec::from_array(["test", "-count=1", "-timeout=30s", "-v", "."]));

@@ -261,6 +261,11 @@ pub enum Operation {
         ext: MemExtend,
         flags: MemFlags,
     },
+    StoreGcRef {
+        base_obj: Value,
+        offset: i32,
+        new_ref: Value,
+    },
     Store {
         value: Value,
         ptr: Value,
@@ -587,6 +592,7 @@ pub fn operands(operation: Operation) -> Vec[Value] {
     match operation {
         MemoryCopy(dst, src, n) | MemoryFill(dst, src, n) => Vec::from_array([dst, src, n]),
         Load { ptr, .. } => Vec::from_array([ptr]),
+        StoreGcRef { base_obj, new_ref, .. } => Vec::from_array([base_obj, new_ref]),
         Store { ptr, value, .. } => Vec::from_array([ptr, value]),
         FunctionAddr(_) | Constant(_) | StackAddr(_, _) | GlobalAddr(_) | StackLoad(_) => Vec::new(),
         FloatUnary(_, value) | Unary(_, value) | Convert(_, value) | StackStore(_, value) => Vec::from_array(
@@ -662,14 +668,28 @@ fn operation_types(function: Function, operation: Operation) -> Result[Vec[Type]
             }
             Ok(Vec::from_array([Type::FuncPtr(signature)]))
         },
-        Load { ty, ptr, offset: _, width, ext, flags } => {
-            check_access(function, ptr, ty, width, ext, flags, false)?;
+        Load { ty, ptr, offset, width, ext, flags } => {
+            check_access(function, ptr, offset, ty, width, ext, flags, false)?;
             Ok(Vec::from_array([ty]))
         },
-        Store { value, ptr, offset: _, width, flags } => {
+        StoreGcRef { base_obj, offset, new_ref } => {
+            require_type(function, base_obj, Type::GcRef)?;
+            require_type(function, new_ref, Type::GcRef)?;
+            if offset < 0 || offset % 8 != 0 {
+                return Err(
+                    error(
+                        ErrorKind::InvalidArgument,
+                        "managed field offset must be nonnegative and word aligned",
+                    ),
+                )
+            }
+            Ok(Vec::new())
+        },
+        Store { value, ptr, offset, width, flags } => {
             check_access(
                 function,
                 ptr,
+                offset,
                 function.value_type(value)?,
                 width,
                 MemExtend::Exact,
@@ -868,6 +888,12 @@ impl Operation {
                 writes_memory: false,
                 may_trap: !flags.notrap,
                 call: false,
+            },
+            StoreGcRef { .. } => Effects {
+                reads_memory: true,
+                writes_memory: true,
+                call: true,
+                may_trap: true,
             },
             Store { flags, .. } => Effects {
                 reads_memory: false,

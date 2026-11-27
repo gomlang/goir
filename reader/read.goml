@@ -6,6 +6,7 @@ use std::num;
 enum ParsedOperation {
     Bulk(bool, isize, isize, isize),
     Load(ir::Type, isize, i32, isize, ir::MemExtend, ir::MemFlags),
+    StoreGcRef(isize, isize, i32),
     Store(isize, isize, i32, isize, ir::MemFlags),
     Constant(ir::Datum),
     Binary(ir::BinaryOp, isize, isize),
@@ -130,6 +131,12 @@ fn instruction(cursor: Cursor, references: Vec[ir::FuncRef], data: HashMap[strin
             let flags = memory_flags(cursor)?;
             let ptr = value_id(cursor)?;
             ParsedOperation::Load(ty, ptr, memory_offset(cursor)?, width, ext, flags)
+        },
+        "store_gc_ref" => {
+            let value = value_id(cursor)?;
+            cursor.expect(",")?;
+            let base = value_id(cursor)?;
+            ParsedOperation::StoreGcRef(value, base, memory_offset(cursor)?)
         },
         "store" => {
             let width = memory_width(cursor)?;
@@ -363,6 +370,7 @@ fn operation_uses(operation: ParsedOperation) -> Vec[isize] {
     match operation {
         Bulk(_, a, b, n) => Vec::from_array([a, b, n]),
         Load(_, ptr, _, _, _, _) => Vec::from_array([ptr]),
+        StoreGcRef(value, ptr, _) => Vec::from_array([value, ptr]),
         Store(value, ptr, _, _, _) => Vec::from_array([value, ptr]),
         GlobalAddr(_) | StackAddr(_, _) | FunctionAddr(_) | Constant(_) | StackLoad(_) => Vec::new(),
         FloatUnary(_, value) | Unary(_, value) | Convert(_, value) | StackStore(_, value) => Vec::from_array(
@@ -452,6 +460,14 @@ fn insert(
             width,
             ext,
             flags,
+        },
+        StoreGcRef(value, base, offset) => {
+            builder.store_gc_ref(
+                resolve(values, base, line)?,
+                offset,
+                resolve(values, value, line)?,
+            )?;
+            return Ok(Vec::new())
         },
         Store(value, ptr, offset, width, flags) => {
             builder.store(

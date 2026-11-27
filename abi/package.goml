@@ -11,6 +11,11 @@ pub fn outgoing_bytes(function: ir::Function) -> Result[isize, ir::Error] {
     let mut size = 0;
     for block in function.blocks() {
         for instruction in block.instructions {
+            if let ir::Operation::StoreGcRef { .. } = instruction.operation {
+                if size < 16 {
+                    size = 16;
+                }
+            }
             if let ir::Operation::MemoryCopy(_, _, n) = instruction.operation {
                 if function.small_length(n).is_none() && size < 24 {
                     size = 24;
@@ -38,7 +43,9 @@ pub fn emit_data(module: ir::Module, output: Package) -> Result[Package, ir::Err
     if objects.is_empty() {
         return Result::Ok(output)
     }
-    let lines = Vec::from_array([output.assembly, "#include \"textflag.h\""]);
+    let lines = Vec::from_array(
+        [output.assembly, "#ifndef RODATA\n#include \"textflag.h\"\n#endif"],
+    );
     for object in objects {
         let name = object.id.name();
         validate_identifier(name)?;

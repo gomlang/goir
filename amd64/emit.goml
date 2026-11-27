@@ -73,6 +73,12 @@ fn instruction(
             save(lines, value.results[0], dst, base);
             return Ok(())
         },
+        StoreGcRef { base_obj, offset, new_ref } => {
+            load(lines, base_obj, "AX", base);
+            load(lines, new_ref, "CX", base);
+            gc_write(lines, offset, function.name(), serial);
+            return Ok(())
+        },
         Store { ptr, value: input, offset, width, .. } => {
             load(lines, ptr, "AX", base);
             load(lines, input, "CX", base);
@@ -286,7 +292,7 @@ fn emit_stack_function(function: ir::Function, header: bool) -> Result[Compiled,
     let args_symbol = f"goirArgs_{name}";
     let locals_symbol = f"goirLocals_{name}";
     if let Some(out) = maps {
-        lines.push("#include \"textflag.h\"");
+        lines.push("#ifndef RODATA\n#include \"textflag.h\"\n#endif");
         lines.push(out.args.assembly(args_symbol)?);
         lines.push(out.locals.assembly(locals_symbol)?);
     }

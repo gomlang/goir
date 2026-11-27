@@ -1,5 +1,6 @@
 package abi;
 
+use ecosystem::goir as ir;
 use ecosystem::goir::{Error, ErrorKind, Function, Signature, Type, error};
 
 #[derive(Debug, PartialEq)]
@@ -71,7 +72,7 @@ pub fn go_type(ty: Type) -> string {
 }
 
 pub fn validate_identifier(name: string) -> Result[(), Error] {
-    if name.len() < 1 || name.len() > 128 || name == "_"
+    if name.len() < 1 || name.len() > 128 || name == "_" || name.starts_with("goirStoreGcRef_")
         || name.starts_with("goirPanicNegativeShift_") {
         return Result::Err(error(ErrorKind::InvalidArgument, "invalid Go identifier"))
     }
@@ -148,5 +149,14 @@ pub fn declaration(function: Function) -> Result[string, Error] {
     } else {
         " (" + outputs.join(", ") + ")"
     };
-    Result::Ok("func " + function.name() + "(" + inputs.join(", ") + ")" + suffix + "\n")
+    let mut helper = "";
+    for block in function.blocks() {
+        for inst in block.instructions {
+            if let ir::Operation::StoreGcRef { .. } = inst.operation {
+                helper = "func goirStoreGcRef_" + function.name()
+                    + "(dst **byte, value *byte) { *dst = value }\n";
+            }
+        }
+    }
+    Result::Ok("func " + function.name() + "(" + inputs.join(", ") + ")" + suffix + "\n" + helper)
 }

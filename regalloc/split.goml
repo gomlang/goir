@@ -338,7 +338,7 @@ fn instruction_plan(
 ) -> Result[AllocatedInstruction, ir::Error] {
     expire(state, position, false);
     match instruction {
-        Bulk { .. } | CallIndirect { .. } | Call { .. } => return call_plan(
+        StoreGcRef { .. } | Bulk { .. } | CallIndirect { .. } | Call { .. } => return call_plan(
             planner,
             state,
             instruction,

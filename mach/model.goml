@@ -81,6 +81,11 @@ pub enum Instruction {
         width: isize,
         ext: ir::MemExtend,
     },
+    StoreGcRef {
+        base_obj: Reg,
+        offset: i32,
+        new_ref: Reg,
+    },
     Store {
         ptr: Reg,
         value: Reg,
@@ -266,7 +271,7 @@ impl Instruction {
                 ..,
             } | Convert { dst, .. } | StackLoad { dst, .. } => Vec::from_array([dst]),
             Load { dst, .. } => Vec::from_array([dst]),
-            Bulk { .. } | Store { .. } | StackStore { .. } => Vec::new(),
+            StoreGcRef { .. } | Bulk { .. } | Store { .. } | StackStore { .. } => Vec::new(),
             CallIndirect { results, .. } | Call { results, .. } => copy_vec(results),
         }
     }
@@ -327,7 +332,7 @@ impl Instruction {
             FloatUnary { .. } => Vec::from_array([Constraint::Fixed(PReg::new(32))]),
             Unary { .. } => Vec::from_array([Constraint::Fixed(PReg::new(0))]),
             Convert { .. } | StackStore { .. } => Vec::from_array([Constraint::Any]),
-            Bulk { .. } | CallIndirect { .. } | Call { .. } => {
+            StoreGcRef { .. } | Bulk { .. } | CallIndirect { .. } | Call { .. } => {
                 let constraints = Vec::new();
                 for _ in uses {
                     constraints.push(Constraint::Any);
@@ -435,7 +440,7 @@ impl Instruction {
                 [Clobber::Flags, Clobber::Fixed(PReg::new(0)), Clobber::Fixed(PReg::new(2))],
             ),
             FloatCompare { .. } => Vec::from_array([Clobber::Flags, Clobber::Fixed(PReg::new(2))]),
-            Bulk { .. } | CallIndirect { .. } | Call { .. } => {
+            StoreGcRef { .. } | Bulk { .. } | CallIndirect { .. } | Call { .. } => {
                 let output = Vec::new();
                 for index in 0..14 {
                     output.push(Clobber::Register(index));
@@ -463,6 +468,7 @@ impl Instruction {
         match self {
             Bulk { dest, src, length, .. } => Vec::from_array([dest, src, length]),
             Load { ptr, .. } => Vec::from_array([ptr]),
+            StoreGcRef { base_obj, new_ref, .. } => Vec::from_array([base_obj, new_ref]),
             Store { ptr, value, .. } => Vec::from_array([ptr, value]),
             FunctionAddr { .. } | StackAddress { .. } | GlobalAddress { .. } | Immediate { .. } | FloatImmediate {
                 ..,

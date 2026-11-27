@@ -11,7 +11,7 @@ pub struct SafepointRoots {
 
 fn managed_call(instruction: mach::Instruction) -> bool {
     match instruction {
-        Call { .. } | CallIndirect { .. } | Bulk { .. } | CheckedShift { .. } => true,
+        Call { .. } | CallIndirect { .. } | StoreGcRef { .. } | Bulk { .. } | CheckedShift { .. } => true,
         Binary { op, .. } => op.is_checked_shift() || op.is_division(),
         _ => false,
     }
