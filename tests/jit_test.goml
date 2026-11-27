@@ -93,3 +93,83 @@ fn jit_links_recursive_calls_and_bounds_workspace_frames() -> () {
     );
     testing::assert_ok(image.close());
 }
+
+#[test]
+fn jit_integer_matrix_includes_division_overflow_and_shift_traps() -> () {
+    let isa = host_isa();
+    for ty in Vec::from_array([ir::Type::I8, ir::Type::I16, ir::Type::I32, ir::Type::I64]) {
+        for op in Vec::from_array(
+            [
+                ir::BinaryOp::Smin,
+                ir::BinaryOp::Smax,
+                ir::BinaryOp::Umin,
+                ir::BinaryOp::Umax,
+                ir::BinaryOp::Shl,
+                ir::BinaryOp::ShrS,
+                ir::BinaryOp::ShrU,
+                ir::BinaryOp::Rotl,
+                ir::BinaryOp::Rotr,
+                ir::BinaryOp::DivS,
+                ir::BinaryOp::DivU,
+                ir::BinaryOp::RemS,
+                ir::BinaryOp::RemU,
+                ir::BinaryOp::ShlChecked,
+                ir::BinaryOp::ShrSChecked,
+                ir::BinaryOp::ShrUChecked,
+            ],
+        ) {
+            let b = testing::expect_ok(
+                ir::Builder::new("Arithmetic", Vec::from_array([ty, ty]), Vec::from_array([ty])),
+                "builder",
+            );
+            let args = testing::expect_ok(b.parameters(b.entry()), "args");
+            let v = testing::expect_ok(b.binary(op, args[0], args[1]), "binary");
+            testing::assert_ok(b.ret(Vec::from_array([v])));
+            let image = testing::expect_ok(
+                jit::compile(testing::expect_ok(b.finish(), "ssa"), isa),
+                "jit",
+            );
+            let patterns = Vec::from_array(
+                [
+                    -9223372036854775808,
+                    -2147483648,
+                    -32768,
+                    -128,
+                    -1,
+                    0,
+                    1,
+                    2,
+                    7,
+                    8,
+                    15,
+                    16,
+                    31,
+                    32,
+                    63,
+                    64,
+                    127,
+                    32767,
+                    9223372036854775807,
+                ],
+            );
+            for x in patterns {
+                for y in patterns {
+                    let a = ir::datum_from_bits(ty, x);
+                    let c = ir::datum_from_bits(ty, y);
+                    let got = image.run(Vec::from_array([a.bits().to_u64(), c.bits().to_u64()]));
+                    match ir::evaluate_binary(op, a, c) {
+                        Ok(result) => if testing::expect_ok(got, "jit result")[0]
+                            != result.bits().to_u64() {
+                            testing::fail(f"{ty.name()} {op.name()}({x},{y})");
+                        },
+                        Err(err) => testing::assert_eq(
+                            testing::expect_err(got, "jit trap").kind,
+                            err.kind,
+                        ),
+                    }
+                }
+            }
+            testing::assert_ok(image.close());
+        }
+    }
+}

@@ -1,0 +1,256 @@
+package native;
+
+use ecosystem::goir as ir;
+
+impl Encoder {
+    fn condition(self: Encoder, x86: u8, arm: u32) -> isize {
+        if !self.arm {
+            self.code.text.extend(Vec::from_array([15, 0x80 + x86]));
+        }
+        let at = self.code.text.len();
+        self.word(
+            if self.arm {
+                0x54000000 | arm
+            } else {
+                0
+            },
+        );
+        at
+    }
+
+    fn bind_condition(self: Encoder, at: isize) -> () {
+        let delta = self.code.text.len() - at;
+        if self.arm {
+            let cond = self.code.text[at] & 15;
+            patch(self.code.text, at, 0x54000000 | ((delta / 4).to_u64() << 5) | cond.to_u64(), 4);
+        } else {
+            patch(self.code.text, at, (delta - 4).to_u64(), 4);
+        }
+    }
+
+    fn test_count(self: Encoder) -> () {
+        if self.arm {
+            self.word(0xf100003f);
+        } else {
+            self.code.text.extend(Vec::from_array([0x48, 0x85, 0xc9]));
+        }
+    }
+
+    fn division(self: Encoder, op: ir::BinaryOp, width: i64) -> () {
+        let signed = op == ir::BinaryOp::DivS || op == ir::BinaryOp::RemS;
+        let rem = op == ir::BinaryOp::RemS || op == ir::BinaryOp::RemU;
+        self.test_count();
+        let nonzero = self.condition(5, 1);
+        self.return_status(3);
+        self.bind_condition(nonzero);
+        if !signed && width < 64 {
+            self.normalize(width, false);
+            if self.arm {
+                self.word(0xd3400021 | ((width - 1).to_u32() << 10));
+            } else if width == 32 {
+                self.code.text.extend(Vec::from_array([0x89, 0xc9]));
+            } else {
+                self.code.text.extend(
+                    Vec::from_array(
+                        [
+                            0x0f,
+                            if width == 16 {
+                                0xb7
+                            } else {
+                                0xb6
+                            },
+                            0xc9,
+                        ],
+                    ),
+                );
+            }
+        }
+        if self.arm {
+            // SDIV/UDIV X2,X0,X1, then form the remainder with MSUB.
+            self.word(
+                if signed {
+                    0x9ac10c02
+                } else {
+                    0x9ac10802
+                },
+            );
+            self.word(
+                if rem {
+                    0x9b018040
+                } else {
+                    0xaa0203e0
+                },
+            );
+        } else {
+            let mut done = Option::None;
+            if signed {
+                // x86 IDIV faults on MIN/-1, whereas GoIR wraps to MIN.
+                self.code.text.extend(Vec::from_array([0x48, 0x83, 0xf9, 0xff]));
+                let standard = self.condition(5, 1);
+                if rem {
+                    self.code.text.extend(Vec::from_array([0x31, 0xc0]));
+                } else {
+                    self.code.text.extend(Vec::from_array([0x48, 0xf7, 0xd8]));
+                }
+                self.code.text.push(0xe9);
+                done = Option::Some(self.code.text.len());
+                self.word(0);
+                self.bind_condition(standard);
+                self.code.text.extend(Vec::from_array([0x48, 0x99, 0x48, 0xf7, 0xf9]));
+            } else {
+                self.code.text.extend(Vec::from_array([0x31, 0xd2, 0x48, 0xf7, 0xf1]));
+            }
+            if rem {
+                self.code.text.extend(Vec::from_array([0x48, 0x89, 0xd0]));
+            }
+            if let Some(at) = done {
+                self.bind_condition(at);
+            }
+        }
+        self.normalize(width, true);
+    }
+
+    fn shift(self: Encoder, op: ir::BinaryOp, width: i64) -> () {
+        let right = op == ir::BinaryOp::ShrU || op == ir::BinaryOp::ShrUChecked;
+        let arithmetic = op == ir::BinaryOp::ShrS || op == ir::BinaryOp::ShrSChecked;
+        let rotate = op == ir::BinaryOp::Rotl || op == ir::BinaryOp::Rotr;
+        let mut done = Option::None;
+        if op.is_checked_shift() {
+            self.test_count();
+            let positive = self.condition(9, 5);
+            self.return_status(7);
+            self.bind_condition(positive);
+            if self.arm {
+                self.word(0xf100003f | (width.to_u32() << 10));
+            } else {
+                self.code.text.extend(Vec::from_array([0x48, 0x83, 0xf9, width.to_u8()]));
+            }
+            let small = self.condition(2, 3);
+            if arithmetic {
+                if self.arm {
+                    self.word(0x937ffc00);
+                } else {
+                    self.code.text.extend(Vec::from_array([0x48, 0xc1, 0xf8, 63]));
+                }
+            } else {
+                self.constant(0, 0);
+            }
+            if self.arm {
+                done = Option::Some(self.code.text.len());
+                self.word(0x14000000);
+            } else {
+                self.code.text.push(0xe9);
+                done = Option::Some(self.code.text.len());
+                self.word(0);
+            }
+            self.bind_condition(small);
+        }
+        if width < 64 {
+            if right || rotate {
+                self.normalize(width, false);
+            }
+            if self.arm {
+                self.word(
+                    0xd3400021
+                        | (((if width == 8 {
+                            3
+                        } else if width == 16 {
+                            4
+                        } else {
+                            5
+                        })
+                            - 1).to_u32()
+                            << 10),
+                );
+            } else {
+                self.code.text.extend(Vec::from_array([0x83, 0xe1, (width - 1).to_u8()]));
+            }
+        }
+        if self.arm {
+            if rotate {
+                let mut bits = width;
+                while bits < 64 {
+                    self.word(0xaa000000 | (bits.to_u32() << 10));
+                    bits *= 2;
+                }
+                if op == ir::BinaryOp::Rotl {
+                    self.word(0xcb0103e1);
+                }
+            }
+            self.word(
+                if rotate {
+                    0x9ac12c00
+                } else if arithmetic {
+                    0x9ac12800
+                } else if right {
+                    0x9ac12400
+                } else {
+                    0x9ac12000
+                },
+            );
+        } else {
+            if rotate && width == 16 {
+                self.code.text.push(0x66);
+            }
+            if !rotate || width == 64 {
+                self.code.text.push(0x48);
+            }
+            self.code.text.push(
+                if rotate && width == 8 {
+                    0xd2
+                } else {
+                    0xd3
+                },
+            );
+            self.code.text.push(
+                if rotate {
+                    if op == ir::BinaryOp::Rotl {
+                        0xc0
+                    } else {
+                        0xc8
+                    }
+                } else if arithmetic {
+                    0xf8
+                } else if right {
+                    0xe8
+                } else {
+                    0xe0
+                },
+            );
+        }
+        if let Some(at) = done {
+            if self.arm {
+                patch(
+                    self.code.text,
+                    at,
+                    0x14000000 | ((self.code.text.len() - at) / 4).to_u64(),
+                    4,
+                );
+            } else {
+                self.bind_condition(at);
+            }
+        }
+        self.normalize(width, true);
+    }
+
+    fn minmax(self: Encoder, op: ir::BinaryOp) -> () {
+        if self.arm {
+            let cc: u32 = match op {
+                Smin => 11,
+                Smax => 12,
+                Umin => 3,
+                _ => 8,
+            };
+            self.word(0xeb01001f);
+            self.word(0x9a810000 | (cc << 12));
+        } else {
+            let byte: u8 = match op {
+                Smin => 0x4f,
+                Smax => 0x4c,
+                Umin => 0x47,
+                _ => 0x42,
+            };
+            self.code.text.extend(Vec::from_array([0x48, 0x39, 0xc8, 0x48, 0x0f, byte, 0xc1]));
+        }
+    }
+}

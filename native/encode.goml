@@ -257,6 +257,21 @@ impl Encoder {
     }
 
     fn binary(self: Encoder, op: ir::BinaryOp, width: i64) -> Result[(), ir::Error] {
+        if op.is_division() {
+            self.division(op, width);
+            return Ok(())
+        }
+        if op.is_minmax() {
+            self.minmax(op);
+            return Ok(())
+        }
+        match op {
+            Shl | ShrS | ShrU | Rotl | Rotr | ShrUChecked | ShrSChecked | ShlChecked => {
+                self.shift(op, width);
+                return Ok(())
+            },
+            _ => (),
+        }
         if self.arm {
             let word: u32 = match op {
                 Add => 0x8b010000,

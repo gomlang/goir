@@ -76,6 +76,9 @@ impl Image {
         }
         let (status, err) = execute(self.image, ffi::slice_shared(work));
         checked(err)?;
+        if status == 7 {
+            return Err(ir::error(ir::ErrorKind::ArithmeticTrap, "negative shift amount"))
+        }
         if status == 6 {
             return Err(ir::error(ir::ErrorKind::LimitExceeded, "native recursion limit exceeded"))
         }
