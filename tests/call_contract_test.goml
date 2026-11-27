@@ -1,0 +1,68 @@
+package tests;
+
+use ecosystem::goir as ir;
+use ecosystem::goir::mach;
+use ecosystem::goir::regalloc;
+use ecosystem::goir::target;
+use ecosystem::goir::abi;
+use ecosystem::goir::isa;
+use std::testing;
+
+#[test]
+fn small_local_leaf_preserves_live_values_in_both_register_files() -> () {
+    let b = ir::ModuleBuilder::new();
+    let types = Vec::from_array([ir::Type::I64, ir::Type::F64]);
+    let sig = testing::expect_ok(ir::Signature::new(types, types), "signature");
+    let leaf = testing::expect_ok(b.declare("LocalLeaf", sig), "leaf");
+    let caller = testing::expect_ok(b.declare("CallLocal", sig), "caller");
+    let f = testing::expect_ok(ir::Builder::for_function(leaf), "leaf builder");
+    let p = testing::expect_ok(f.parameters(f.entry()), "parameters");
+    let n = testing::expect_ok(f.binary(ir::BinaryOp::Add, p[0], p[0]), "add");
+    let x = testing::expect_ok(f.fbinary(ir::FloatOp::Add, p[1], p[1]), "float add");
+    testing::assert_ok(f.ret(Vec::from_array([n, x])));
+    testing::assert_ok(b.define(leaf, testing::expect_ok(f.finish(), "finish leaf")));
+    let f = testing::expect_ok(ir::Builder::for_function(caller), "caller builder");
+    let p = testing::expect_ok(f.parameters(f.entry()), "parameters");
+    let out = testing::expect_ok(f.call(leaf, p), "call");
+    let n = testing::expect_ok(f.binary(ir::BinaryOp::Add, p[0], out[0]), "live integer");
+    let x = testing::expect_ok(f.fbinary(ir::FloatOp::Add, p[1], out[1]), "live float");
+    testing::assert_ok(f.ret(Vec::from_array([n, x])));
+    let caller_function = testing::expect_ok(f.finish(), "finish caller");
+    testing::assert_ok(b.define(caller, caller_function));
+    let module = testing::expect_ok(b.finish(), "module");
+    let contracts = testing::expect_ok(mach::CallContracts::for_module(module), "contract");
+    let options = regalloc::Options::uniform(1);
+    for arch in Vec::from_array([mach::Architecture::Amd64, mach::Architecture::Arm64]) {
+        let profile = target::TargetIsa::for_platform(abi::OperatingSystem::Linux, arch);
+        let machine = testing::expect_ok(
+            profile.lower_verified(testing::expect_ok(ir::verified(caller_function), "verify")),
+            "lower",
+        );
+        let call = machine.blocks()[0].instructions[0];
+        testing::assert(machine.clobbers(call).contains(mach::Clobber::Register(0)));
+        let kept = machine.with_calls(contracts);
+        for lane in Vec::from_array([0, 7]) {
+            testing::assert(!kept.clobbers(call).contains(mach::Clobber::Register(lane)));
+        }
+        let baseline = testing::expect_ok(
+            regalloc::allocate_with_options(machine, options),
+            "ordinary ABI0",
+        );
+        let optimized = testing::expect_ok(
+            regalloc::allocate_with_options(kept, options),
+            "preserving leaf",
+        );
+        let orig = baseline.blocks()[0].instructions[0];
+        let kept_call = optimized.blocks()[0].instructions[0];
+        if kept_call.before.len() >= orig.before.len() {
+            testing::fail(
+                f"{arch.debug()} call edits {kept_call.before.len()} original {orig.before.len()}",
+            );
+        }
+        let pkg = testing::expect_ok(
+            isa::emit_module("generated", module, profile, options, regalloc::Algorithm::Global),
+            "emit module",
+        );
+        testing::assert(pkg.assembly.contains("TEXT ·LocalLeaf(SB), NOSPLIT"));
+    }
+}

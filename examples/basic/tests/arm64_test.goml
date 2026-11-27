@@ -1,7 +1,11 @@
 package tests;
 
 use ecosystem::goir as ir;
-use ecosystem::goir::amd64;
+use ecosystem::goir::isa;
+use ecosystem::goir::target;
+use ecosystem::goir::mach;
+use ecosystem::goir::abi;
+use ecosystem::goir::fuzz;
 use ecosystem::goir::regalloc;
 use std::crypto::hash;
 use std::crypto::rand;
@@ -24,11 +28,10 @@ fn arm64_go_abi0_cross_links_and_matches_typed_interpreter() -> () {
     testing::assert_ok(
         fs::write_file_structured(path::join(dir, "go.mod"), "module armtest\n\ngo 1.26.0\n"),
     );
-    let target = amd64::Target {
-        architecture: amd64::Architecture::Arm64,
-        cpu_features: Vec::new(),
-        ..amd64::Target::standard(),
-    };
+    let profile = target::TargetIsa::for_platform(
+        abi::OperatingSystem::Linux,
+        mach::Architecture::Arm64,
+    );
     let builder = ir::ModuleBuilder::new();
     let cases = typed_corpus();
     let lines = Vec::from_array(
@@ -46,6 +49,76 @@ fn arm64_go_abi0_cross_links_and_matches_typed_interpreter() -> () {
         typed_go_test(lines, item, item.function, Vec::from_array(["z.", "s.", "f."]));
     }
     let module = testing::expect_ok(builder.finish(), "module");
+    let calls = calls_module(false);
+    let prefix = if fs::is_dir("examples/basic") {
+        "examples/basic/"
+    } else {
+        ""
+    };
+    let helpers = testing::expect_ok(
+        fs::read_file_structured(prefix + "tests/data/call_helpers.go.txt"),
+        "Go runtime helpers",
+    );
+    for ref in calls.references() {
+        if ref.is_imported() {
+            continue
+        }
+        lines.push("func Test" + ref.name() + "(t *testing.T) {");
+        for args in call_cases(ref) {
+            let want = testing::expect_ok(
+                ir::interpret_module_with_host(calls, ref, args, 100000, 1024, call_host),
+                "interpret ABI calls",
+            );
+            let inputs = Vec::new();
+            for arg in args {
+                inputs.push(literal(arg));
+            }
+            let vars = Vec::new();
+            for i in 0..want.len() {
+                vars.push(f"r{i}");
+            }
+            for backend in Vec::from_array(["z.", "s.", "f."]) {
+                lines.push("{");
+                let call = backend + ref.name() + "(" + inputs.join(",") + ")";
+                lines.push(
+                    if vars.is_empty() {
+                        call
+                    } else {
+                        vars.join(",") + " := " + call
+                    },
+                );
+                for i in 0..want.len() {
+                    typed_expect(lines, vars[i], want[i], backend + ref.name());
+                }
+                lines.push("}");
+            }
+        }
+        lines.push("}");
+    }
+    let seeds = Vec::new();
+    for seed in 0..8 {
+        let case = testing::expect_ok(fuzz::generate(seed.to_u64()), "generate control-flow module");
+        seeds.push(case);
+        lines.push(f"func TestSeed{seed}(t *testing.T) {{");
+        for args in fuzz::inputs(case) {
+            let inputs = Vec::new();
+            for arg in args {
+                inputs.push(literal(arg));
+            }
+            let wants = testing::expect_ok(
+                ir::interpret_module(case.module, case.entry, args, case.fuel),
+                "interpret seed",
+            );
+            for prefix in Vec::from_array(["z.", "s.", "f."]) {
+                lines.push("{");
+                lines.push("a,b := " + prefix + case.entry.name() + "(" + inputs.join(",") + ")");
+                typed_expect(lines, "a", wants[0], prefix + " a");
+                typed_expect(lines, "b", wants[1], prefix + " b");
+                lines.push("}");
+            }
+        }
+        lines.push("}");
+    }
     for (name, registers, algorithm) in Vec::from_array(
         [
             ("z", 0, regalloc::Algorithm::Global),
@@ -54,10 +127,10 @@ fn arm64_go_abi0_cross_links_and_matches_typed_interpreter() -> () {
         ],
     ) {
         let pkg = testing::expect_ok(
-            amd64::emit_module_for_target_with_algorithm(
+            isa::emit_module(
                 "generated",
                 module,
-                target,
+                profile,
                 regalloc::Options::uniform(registers),
                 algorithm,
             ),
@@ -71,6 +144,49 @@ fn arm64_go_abi0_cross_links_and_matches_typed_interpreter() -> () {
         testing::assert_ok(
             fs::write_file_structured(path::join(dest, "generated_arm64.s"), pkg.assembly),
         );
+        let call_pkg = testing::expect_ok(
+            isa::emit_module(
+                "generated",
+                calls,
+                profile,
+                regalloc::Options::uniform(registers),
+                algorithm,
+            ),
+            "ABI call package",
+        );
+        testing::assert_ok(
+            fs::write_file_structured(path::join(dest, "calls.go"), call_pkg.declarations),
+        );
+        testing::assert_ok(
+            fs::write_file_structured(path::join(dest, "calls_arm64.s"), call_pkg.assembly),
+        );
+        testing::assert_ok(
+            fs::write_file_structured(
+                path::join(dest, "helpers.go"),
+                "package generated\n" + helpers,
+            ),
+        );
+        for case in seeds {
+            let out = testing::expect_ok(
+                isa::emit_module(
+                    "generated",
+                    case.module,
+                    profile,
+                    regalloc::Options::uniform(registers),
+                    algorithm,
+                ),
+                "seeded assembly",
+            );
+            testing::assert_ok(
+                fs::write_file_structured(path::join(dest, f"seed{case.seed}.go"), out.declarations),
+            );
+            testing::assert_ok(
+                fs::write_file_structured(
+                    path::join(dest, f"seed{case.seed}_arm64.s"),
+                    out.assembly,
+                ),
+            );
+        }
     }
     testing::assert_ok(
         fs::write_file_structured(path::join(dir, "oracle_test.go"), lines.join("\n") + "\n"),

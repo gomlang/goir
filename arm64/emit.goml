@@ -44,7 +44,9 @@ pub fn emit_function(lines: Vec[string], allocation: regalloc::Allocation) -> Re
     let outgoing = abi::outgoing_bytes(source)?;
     let spills = 8 + outgoing;
     let locals = (spills + allocation.stack_slots() * 8 + 15) / 16 * 16;
-    let frame_bytes = locals - 8 + (source.local_bytes() + 7) / 8 * 8;
+    let saved = allocation.preserved_lanes();
+    let saved_base = locals + (source.local_bytes() + 7) / 8 * 8;
+    let frame_bytes = saved_base - 8 + saved.len() * 8;
     if frame_bytes > 32768 {
         return Err(ir::error(ir::ErrorKind::LimitExceeded, "arm64 stack frame exceeds 32768 bytes"))
     }
@@ -63,12 +65,21 @@ pub fn emit_function(lines: Vec[string], allocation: regalloc::Allocation) -> Re
         lines.push(out.args.assembly(args_symbol)?);
         lines.push(out.locals.assembly(locals_symbol)?);
     }
-    lines.push(f"TEXT ·{name}(SB), ${frame_bytes}-{plan.argument_bytes}");
+    let flags = if machine.preserves_call_lanes() {
+        lines.push("#include \"textflag.h\"");
+        "NOSPLIT, "
+    } else {
+        ""
+    };
+    lines.push(f"TEXT ·{name}(SB), {flags}${frame_bytes}-{plan.argument_bytes}");
     if maps.is_some() {
         lines.push(f"    FUNCDATA $FUNCDATA_ArgsPointerMaps, {args_symbol}<>(SB)");
         lines.push(f"    FUNCDATA $FUNCDATA_LocalsPointerMaps, {locals_symbol}<>(SB)");
     } else {
         lines.push("    NO_LOCAL_POINTERS");
+    }
+    for i in 0..saved.len() {
+        move_bits(lines, place(regalloc::Location::Register(saved[i]), 0), f"{saved_base+i*8}(RSP)");
     }
     for word in 0..((source.local_bytes() + 7) / 8) {
         lines.push(f"    MOVD ZR, {locals + word*8}(RSP)");
@@ -111,6 +122,13 @@ pub fn emit_function(lines: Vec[string], allocation: regalloc::Allocation) -> Re
                     let slot = plan.results[i];
                     move_bits(lines, place(block.terminator_operands[i].location, spills), "R10");
                     lines.push("    " + abi_opcode(slot.ty) + f" R10, r{i}+{slot.offset}(FP)");
+                }
+                for i in 0..saved.len() {
+                    move_bits(
+                        lines,
+                        f"{saved_base+i*8}(RSP)",
+                        place(regalloc::Location::Register(saved[i]), 0),
+                    );
                 }
                 lines.push("    RET");
             },
@@ -182,8 +200,9 @@ pub fn emit_module_with_algorithm(
     for reference in module.references() {
         abi::validate_identifier(reference.name())?;
     }
+    let calls = mach::CallContracts::for_module(module)?;
     for f in module.functions() {
-        let machine = mach::lower_for_arm64(ir::verified(f)?)?;
+        let machine = mach::lower_for_arm64(ir::verified(f)?)?.with_calls(calls);
         let allocation = regalloc::allocate_with_algorithm(machine, options, algorithm)?;
         let (declaration, _) = emit_function(lines, allocation)?;
         declarations.push(declaration);

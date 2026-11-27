@@ -238,7 +238,7 @@ fn allocate_in_workspace(
         },
         None => allocation_graph(function, budget)?,
     };
-    let block_weights = graph.block_weights();
+    let block_weights = execution_weights(function,graph,budget)?;
     let live = analyze_with_workspace(function, budget, workspace)?;
     let liveness_ns = started.elapsed().as_nanoseconds();
     let allocation_started = time::Instant::now();
@@ -328,7 +328,7 @@ fn allocate_in_workspace(
     } else {
         0
     };
-    coalesce_edges(function, live, locations, block_weights, budget)?;
+    coalesce_edges(function, live, locations, block_weights, graph.reverse_postorder(), budget)?;
     let (placements, regional_evictions) = placements_for(
         function,
         live,
@@ -336,6 +336,7 @@ fn allocate_in_workspace(
         homes,
         slot_owners,
         graph,
+        block_weights,
         options,
         algorithm,
         budget,

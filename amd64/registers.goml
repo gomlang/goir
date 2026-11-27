@@ -434,7 +434,9 @@ fn emit_allocated_lines(allocation: regalloc::Allocation, header: bool, lines: V
     let base = abi::outgoing_bytes(function)?;
     let stack_slots = base / 8 + allocation.stack_slots() + ((function.local_bytes() + 7) / 8);
     let locals = base + allocation.stack_slots() * 8;
-    let frame_bytes = stack_slots * 8;
+    let saved = allocation.preserved_lanes();
+    let saved_base = stack_slots * 8;
+    let frame_bytes = saved_base + saved.len() * 8;
     if frame_bytes > 32768 {
         return Result::Err(
             ir::error(ir::ErrorKind::LimitExceeded, "amd64 stack frame exceeds 32768 bytes"),
@@ -458,12 +460,21 @@ fn emit_allocated_lines(allocation: regalloc::Allocation, header: bool, lines: V
         lines.push(out.args.assembly(args_symbol)?);
         lines.push(out.locals.assembly(locals_symbol)?);
     }
-    lines.push(f"TEXT ·{name}(SB), $" + frame_bytes.to_string() + f"-{argument_bytes}");
+    let flags = if allocation.function().preserves_call_lanes() {
+        lines.push("#include \"textflag.h\"");
+        "NOSPLIT, "
+    } else {
+        ""
+    };
+    lines.push(f"TEXT ·{name}(SB), {flags}${frame_bytes}-{argument_bytes}");
     if maps.is_some() {
         lines.push(f"    FUNCDATA $FUNCDATA_ArgsPointerMaps, {args_symbol}<>(SB)");
         lines.push(f"    FUNCDATA $FUNCDATA_LocalsPointerMaps, {locals_symbol}<>(SB)");
     } else {
         lines.push("    NO_LOCAL_POINTERS");
+    }
+    for i in 0..saved.len() {
+        lines.push("    MOVQ " + physical(saved[i]) + f", {saved_base+i*8}(SP)");
     }
     initialize_slots(lines, function, locals);
     let serial = Ref::new(0);
@@ -514,6 +525,9 @@ fn emit_allocated_lines(allocation: regalloc::Allocation, header: bool, lines: V
                     let offset = slot.offset;
                     let opcode = abi_store_opcode(slot.ty);
                     lines.push(f"    {opcode} " + register + f", r{position}+{offset}(FP)");
+                }
+                for i in 0..saved.len() {
+                    lines.push(f"    MOVQ {saved_base+i*8}(SP), " + physical(saved[i]));
                 }
                 lines.push("    RET");
             },
@@ -583,7 +597,14 @@ pub fn emit_package_with_algorithm(
     options: regalloc::Options,
     algorithm: regalloc::Algorithm,
 ) -> Result[Package, ir::Error] {
-    emit_target_package(name, functions, options, algorithm, Target::standard())
+    emit_target_package(
+        name,
+        functions,
+        options,
+        algorithm,
+        Target::standard(),
+        mach::CallContracts::abi0(),
+    )
 }
 
 fn emit_target_package(
@@ -592,6 +613,7 @@ fn emit_target_package(
     options: regalloc::Options,
     algorithm: regalloc::Algorithm,
     target: Target,
+    calls: mach::CallContracts,
 ) -> Result[Package, ir::Error] {
     abi::validate_identifier(name)?;
     if functions.is_empty() || functions.len() > 256 {
@@ -619,7 +641,7 @@ fn emit_target_package(
         symbols.push(function.name());
         let compiled = emit_allocated_function(
             regalloc::allocate_with_algorithm(
-                target.lower_verified(ir::verified(function)?)?,
+                target.lower_verified(ir::verified(function)?)?.with_calls(calls),
                 options,
                 algorithm,
             )?,
@@ -695,5 +717,15 @@ fn emit_target_module(
             )
         }
     }
-    emit_data(module, emit_target_package(name, module.functions(), options, algorithm, target)?)
+    emit_data(
+        module,
+        emit_target_package(
+            name,
+            module.functions(),
+            options,
+            algorithm,
+            target,
+            mach::CallContracts::for_module(module)?,
+        )?,
+    )
 }

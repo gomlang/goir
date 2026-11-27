@@ -368,7 +368,16 @@ fn lower_for_arch(checked: ir::VerifiedFunction, arch: Architecture, features: X
         }
         selected.push(block);
     }
-    compact(Function { arch, source_value: source, identity, body: selected, types })
+    compact(
+        Function {
+            arch,
+            calls: CallContracts::abi0(),
+            source_value: source,
+            identity,
+            body: selected,
+            types,
+        },
+    )
 }
 
 fn map_reg(reg: Reg, mapping: Vec[isize]) -> Reg {
@@ -678,6 +687,7 @@ fn compact(function: Function) -> Result[Function, ir::Error] {
     Result::Ok(
         Function {
             arch: function.arch,
+            calls: function.calls,
             source_value: function.source_value,
             identity: function.identity,
             body: output,

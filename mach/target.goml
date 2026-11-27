@@ -39,6 +39,20 @@ impl Function {
     }
 
     pub fn clobbers(self: Function, inst: Instruction) -> Vec[Clobber] {
+        if let Instruction::Call { target, .. } = inst {
+            if self.calls.leaves.contains(target) {
+                let kept = Vec::new();
+                for clobber in inst.clobbers() {
+                    if let Clobber::Register(lane) = clobber {
+                        if internal_preserved_lane(lane) {
+                            continue
+                        }
+                    }
+                    kept.push(clobber);
+                }
+                return kept
+            }
+        }
         if self.arch == Architecture::Amd64 {
             return inst.clobbers()
         }

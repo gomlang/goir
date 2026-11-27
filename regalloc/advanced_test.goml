@@ -156,3 +156,37 @@ fn loop_weights_distinguish_nested_loops_from_entry_and_exit() -> () {
 fn loop_weights(function: mach::Function, budget: Ref[isize]) -> Result[Vec[isize], ir::Error] {
     Result::Ok(allocation_graph(function, budget)?.block_weights())
 }
+
+#[test]
+fn cold_weights_propagate_through_trap_only_edges() -> () {
+    let b = testing::expect_ok(
+        ir::Builder::new("Guard", Vec::from_array([ir::Type::Bool]), Vec::new()),
+        "builder",
+    );
+    let check = testing::expect_ok(b.parameters(b.entry()), "condition")[0];
+    let normal = testing::expect_ok(b.append_block(Vec::new()), "normal");
+    let slow = testing::expect_ok(b.append_block(Vec::new()), "slow");
+    let trap = testing::expect_ok(b.append_block(Vec::new()), "trap");
+    testing::assert_ok(
+        b.branch(
+            check,
+            ir::Edge { target: normal, arguments: Vec::new() },
+            ir::Edge { target: slow, arguments: Vec::new() },
+        ),
+    );
+    testing::assert_ok(b.switch_to(normal));
+    testing::assert_ok(b.ret(Vec::new()));
+    testing::assert_ok(b.switch_to(slow));
+    testing::assert_ok(b.jump(trap, Vec::new()));
+    testing::assert_ok(b.switch_to(trap));
+    testing::assert_ok(b.trap(ir::TrapCode::BoundsOutOfRange));
+    let f = testing::expect_ok(mach::lower(testing::expect_ok(b.finish(), "finish")), "lower");
+    let budget = Ref::new(10000);
+    let weights = testing::expect_ok(
+        execution_weights(f, testing::expect_ok(allocation_graph(f, budget), "graph"), budget),
+        "weights",
+    );
+    testing::assert(weights[0] > 0 && weights[normal.index()] > 0);
+    testing::assert_eq(weights[slow.index()], 0);
+    testing::assert_eq(weights[trap.index()], 0);
+}

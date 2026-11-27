@@ -1,0 +1,46 @@
+package regalloc;
+
+use module::mach;
+
+fn writes_preserved(output: Vec[isize], place: Location) -> () {
+    if let Location::Register(lane) = place {
+        if mach::internal_preserved_lane(lane) && !output.contains(lane) {
+            output.push(lane);
+        }
+    }
+}
+
+impl Allocation {
+    pub fn preserved_lanes(self: Allocation) -> Vec[isize] {
+        let lanes = Vec::new();
+        if !self.machine.preserves_call_lanes() {
+            return lanes
+        }
+        for p in self.machine.blocks()[0].parameters {
+            writes_preserved(lanes, self.locations[p.index()]);
+        }
+        for block in self.plan {
+            for inst in block.instructions {
+                for edits in Vec::from_array([inst.before, inst.after]) {
+                    for edit in edits {
+                        writes_preserved(lanes, edit.destination);
+                    }
+                }
+                for binding in inst.operands {
+                    if binding.operand.kind == mach::OperandKind::Def {
+                        writes_preserved(lanes, binding.location);
+                    }
+                }
+            }
+            for edit in block.terminal_edits {
+                writes_preserved(lanes, edit.destination);
+            }
+            for edge in block.edges {
+                for edit in edge.edits {
+                    writes_preserved(lanes, edit.destination);
+                }
+            }
+        }
+        lanes
+    }
+}

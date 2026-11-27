@@ -8,16 +8,16 @@ fn coalesce_edges(
     live: Liveness,
     locations: Vec[Location],
     weights: Vec[isize],
+    order:Vec[isize],
     budget: Ref[isize],
 ) -> Result[(), ir::Error] {
     let blocks = function.blocks();
-    let order = Vec::new();
-    for index in 0..blocks.len() {
-        order.push(index);
-    }
+    let rank=Vec::new();
+    for _ in blocks {rank.push(0);}
+    for i in 0..order.len(){rank[order[i]]=i;}
     order.sort_by(
         |a, b| if weights[a] == weights[b] {
-            a - b
+            rank[a] - rank[b]
         } else {
             weights[b] - weights[a]
         },

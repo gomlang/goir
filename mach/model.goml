@@ -583,6 +583,7 @@ pub struct Block {
 
 pub struct Function {
     arch: Architecture,
+    calls: CallContracts,
     source_value: ir::Function,
     identity: Ref[()],
     body: Vec[Block],
