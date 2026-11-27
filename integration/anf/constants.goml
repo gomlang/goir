@@ -36,10 +36,9 @@ impl Lowerer {
                 ty,
             ),
         };
-        let variable = self.front.declare_var(self.storage(ty)?)?;
-        self.front.def_var(variable, self.value(scope, v)?)?;
+        let value = self.value(scope, v)?;
         let name = f"@const{scope.locals.len()}";
-        scope.locals.push((name, variable));
+        scope.locals.push((name, Local::Value(value)));
         Ok(anf::Imm::Var { name, ty })
     }
 

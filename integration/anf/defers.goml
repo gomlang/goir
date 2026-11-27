@@ -5,7 +5,9 @@ use ecosystem::goir::abi;
 use gomlc::anf;
 use gomlc::repr;
 
-fn needs_cleanup(root: anf::Block) -> bool {
+fn function_locals(root: anf::Block) -> (bool, HashMap[string, bool]) {
+    let assigned = HashMap::new();
+    let mut cleanup = false;
     let pending = Vec::from_array([root]);
     while !pending.is_empty() {
         let b = pending.remove(pending.len() - 1);
@@ -15,12 +17,19 @@ fn needs_cleanup(root: anf::Block) -> bool {
                 JoinRec(js) => for j in js {
                     pending.push(j.body);
                 },
-                Let(binding) => if let Call { func, .. } = binding.value {
-                    if let Callable { callable: repr::Callable::Runtime(key), .. } = func {
+                Let(binding) => match binding.value {
+                    Call { func, .. } => if let Callable {
+                        callable: repr::Callable::Runtime(key),
+                        ..,
+                    } = func {
                         if key == "core.defer.push" || key == "core.defer.pop" {
-                            return true
+                            cleanup = true;
                         }
-                    }
+                    },
+                    Assign { name, .. } => {
+                        assigned.insert(name, true);
+                    },
+                    _ => (),
                 },
             }
         }
@@ -50,7 +59,7 @@ fn needs_cleanup(root: anf::Block) -> bool {
             _ => (),
         }
     }
-    false
+    return (cleanup, assigned)
 }
 
 fn cleanup_body(m: ir::ModuleBuilder, rt: Runtime, original: ir::FuncRef) -> Result[

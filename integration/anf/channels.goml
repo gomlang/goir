@@ -226,9 +226,7 @@ impl Lowerer {
             let child = copy_scope(scope);
             let body = match arm {
                 Receive { binding, body, .. } => {
-                    let v = self.front.declare_var(ir::Type::GcRef)?;
-                    self.front.def_var(v, bindings)?;
-                    child.locals.push((binding, v));
+                    bind_local(self.front, self.assigned, child, binding, ir::Type::GcRef, bindings)?;
                     body
                 },
                 Send { body, .. } => body,

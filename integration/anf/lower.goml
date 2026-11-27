@@ -8,9 +8,33 @@ use std::bytes;
 use ecosystem::goir as ir;
 use ecosystem::goir::abi;
 
+enum Local {
+    Value(ir::Value),
+    Variable(ir::Variable),
+}
+
 struct Scope {
-    locals: Vec[(string, ir::Variable)],
+    locals: Vec[(string, Local)],
     joins: Vec[(string, isize)],
+}
+
+fn bind_local(
+    front: ir::Frontend,
+    assigned: HashMap[string, bool],
+    scope: Scope,
+    name: string,
+    ty: ir::Type,
+    value: ir::Value,
+) -> Result[(), ir::Error] {
+    let local = if assigned.get(name).is_some() {
+        let var = front.declare_var(ty)?;
+        front.def_var(var, value)?;
+        Local::Variable(var)
+    } else {
+        Local::Value(value)
+    };
+    scope.locals.push((name, local));
+    Ok(())
 }
 
 fn clone_items[T](values: Vec[T]) -> Vec[T] {
@@ -47,6 +71,7 @@ struct Join {
 }
 
 struct Lowerer {
+    assigned: HashMap[string, bool],
     cleanup: Option[ir::Value],
     statics: HashMap[string, repr::Type],
     instances: HashMap[string, repr::TypeInstance],
@@ -67,7 +92,8 @@ impl Lowerer {
         let b = self.front.builder();
         match v {
             Var { name, .. } => match lookup(scope.locals, name) {
-                Ok(var) => self.front.use_var(var),
+                Ok(Local::Value(value)) => Ok(value),
+                Ok(Local::Variable(var)) => self.front.use_var(var),
                 Err(error) => match self.symbols.get(name) {
                     Some(target) => self.named_closure(target),
                     None => match self.constants.get(name) {
@@ -195,7 +221,13 @@ impl Lowerer {
                 b.convert(op, arg)
             },
             Assign { name, value, .. } => {
-                self.front.def_var(lookup(scope.locals, name)?, self.immediate(scope, value)?)?;
+                let var = match lookup(scope.locals, name)? {
+                    Local::Variable(var) => var,
+                    Local::Value(_) => return Err(
+                        unsupported("assignment to immutable binding " + name),
+                    ),
+                };
+                self.front.def_var(var, self.immediate(scope, value)?)?;
                 b.bconst(false)
             },
             Call { func, args, .. } => {
@@ -253,7 +285,7 @@ impl Lowerer {
             for (name, ty) in j.params {
                 let var = self.front.declare_var(self.storage(ty)?)?;
                 params.push(var);
-                inner.locals.push((name, var));
+                inner.locals.push((name, Local::Variable(var)));
             }
             self.joins.push(Join { target: Ref::new(None), scope: inner, body: j.body, params });
         }
@@ -273,9 +305,14 @@ impl Lowerer {
             match bind {
                 Let(binding) => {
                     let value = self.value(scope, binding.value)?;
-                    let var = self.front.declare_var(self.storage(binding.ty)?)?;
-                    self.front.def_var(var, value)?;
-                    scope.locals.push((binding.name, var));
+                    bind_local(
+                        self.front,
+                        self.assigned,
+                        scope,
+                        binding.name,
+                        self.storage(binding.ty)?,
+                        value,
+                    )?;
                 },
                 Join(j) => self.declare_joins(scope, Vec::from_array([j]))?,
                 JoinRec(js) => self.declare_joins(scope, js)?,
@@ -376,7 +413,7 @@ pub fn lower_with_runtime(file: anf::File) -> Result[NativeModule, ir::Error] {
     }
     for f in file.functions {
         let target = symbols.get(f.name).ok_or(unsupported("missing function " + f.name))?;
-        let has_cleanup = needs_cleanup(f.body);
+        let (has_cleanup, assigned) = function_locals(f.body);
         let target = if has_cleanup {
             cleanup_body(m, runtime, target)?
         } else {
@@ -392,11 +429,10 @@ pub fn lower_with_runtime(file: anf::File) -> Result[NativeModule, ir::Error] {
         let params = front.builder().parameters(front.entry())?;
         for i in 0..f.params.len() {
             let (name, ty) = f.params[i];
-            let var = front.declare_var(native_type(ty)?)?;
-            front.def_var(var, params[i + first])?;
-            scope.locals.push((name, var));
+            bind_local(front, assigned, scope, name, native_type(ty)?, params[i + first])?;
         }
         let l = Lowerer {
+            assigned,
             cleanup: if has_cleanup {
                 Some(params[0])
             } else {
