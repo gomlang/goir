@@ -59,6 +59,22 @@ pub struct Allocation {
 }
 
 impl Allocation {
+    /// A symbolic replay may visit every live value at each instruction and edge.
+    /// Preserve the small-function allowance and bound the automatically sized replay.
+    pub fn replay_budget(self: Allocation) -> isize {
+        let minimum = 10000000;
+        let maximum = 1000000000;
+        let mut points = self.plan.len();
+        for block in self.plan {
+            points += block.instructions.len() + block.edges.len();
+        }
+        let width = self.locations.len() + self.slots + self.register_limit + 1;
+        if points > (maximum - minimum) / 16 / width {
+            return maximum
+        }
+        minimum + points * width * 16
+    }
+
     pub fn algorithm(self: Allocation) -> Algorithm {
         self.algorithm_value
     }
@@ -388,7 +404,7 @@ fn allocate_in_workspace(
 }
 
 pub fn verify(allocation: Allocation) -> Result[(), ir::Error] {
-    verify_with_budget(allocation, Ref::new(10000000))
+    verify_with_budget(allocation, Ref::new(allocation.replay_budget()))
 }
 
 fn verify_with_budget(allocation: Allocation, budget: Ref[isize]) -> Result[(), ir::Error] {

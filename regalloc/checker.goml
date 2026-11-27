@@ -563,7 +563,7 @@ fn checker_meet(destination: SymbolState, source: SymbolState, budget: Ref[isize
 }
 
 pub fn check(allocation: Allocation) -> Result[(), ir::Error] {
-    check_with_budget(allocation, Ref::new(10000000))
+    check_with_budget(allocation, Ref::new(allocation.replay_budget()))
 }
 
 pub fn check_with_budget(allocation: Allocation, budget: Ref[isize]) -> Result[(), ir::Error] {
