@@ -1,0 +1,37 @@
+package main
+
+import (
+	"debug/elf"
+	"debug/macho"
+	"debug/pe"
+	"encoding/binary"
+)
+
+func main() {
+	e, err := elf.Open("arm64.elf")
+	must(err)
+	rels, err := e.Section(".rela.text").Data()
+	must(err)
+	if len(rels) != 72 || binary.LittleEndian.Uint32(rels[32:]) != 275 || binary.LittleEndian.Uint32(rels[56:]) != 277 || binary.LittleEndian.Uint64(rels[64:]) != 7 {
+		panic("ELF page relocations")
+	}
+	m, err := macho.Open("arm64.macho")
+	must(err)
+	r := m.Section("__text").Relocs
+	if len(r) != 5 || r[0].Type != 10 || r[0].Value != 7 || r[1].Type != 4 || r[2].Type != 10 || r[3].Type != 3 || !r[3].Pcrel {
+		panic("Mach-O page relocations")
+	}
+	c, err := pe.Open("arm64.coff")
+	must(err)
+	s := c.Section(".text")
+	data, err := s.Data()
+	must(err)
+	if len(s.Relocs) != 3 || s.Relocs[1].Type != 4 || s.Relocs[2].Type != 6 || (binary.LittleEndian.Uint32(data[12:])>>10)&4095 != 7 {
+		panic("COFF page relocations")
+	}
+}
+func must(err error) {
+	if err != nil {
+		panic(err)
+	}
+}

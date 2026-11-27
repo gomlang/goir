@@ -15,7 +15,7 @@ fn fixed_name(out: Vec[u8], name: string, width: isize) -> () {
     }
 }
 
-fn implicit_addend(text: Vec[u8], r: Relocation) -> Result[(), ir::Error] {
+fn implicit_addend(text: Vec[u8], r: Relocation, macho: bool) -> Result[(), ir::Error] {
     match r.kind {
         Abs64 => patch(text, r.offset, r.addend.to_u64(), 8),
         Pc32 => {
@@ -23,6 +23,27 @@ fn implicit_addend(text: Vec[u8], r: Relocation) -> Result[(), ir::Error] {
                 return Err(invalid("PC relative addend out of range"))
             }
             patch(text, r.offset, (r.addend + 4).to_u64(), 4);
+        },
+        Page21 | PageOffset12 => {
+            let mut word: u64 = 0;
+            for i in 0..4 {
+                word |= text[r.offset + i].to_u64() << (i * 8);
+            }
+            let a = if macho {
+                0
+            } else {
+                r.addend
+            };
+            if r.kind == RelocationKind::Page21 {
+                if a < -4294967296 || a > 4294967295 {
+                    return Err(invalid("page addend out of range"))
+                }
+                let page = (a >> 12).to_u64();
+                word = (word & 0x9f00001f) | ((page & 3) << 29) | (((page >> 2) & 0x7ffff) << 5);
+            } else {
+                word = (word & 0xffc003ff) | ((a.to_u64() & 4095) << 10);
+            }
+            patch(text, r.offset, word, 4);
         },
         Call26 => {
             if r.addend < -134217728 || r.addend >= 134217728 || r.addend % 4 != 0 {
@@ -72,8 +93,24 @@ fn sections(code: Code, ids: HashMap[string, isize], macho: bool) -> Result[Vec[
             )
         };
         let reloc = Vec::new();
-        for r in relocations {
-            implicit_addend(data, r)?;
+        let ordered = relocations.copy();
+        if macho {
+            ordered.sort_by(|a, b| b.offset - a.offset);
+        }
+        for r in ordered {
+            implicit_addend(data, r, macho)?;
+            if macho && (r.kind == RelocationKind::Page21 || r.kind == RelocationKind::PageOffset12)
+                && r.addend != 0 {
+                if r.addend < -8388608 || r.addend > 8388607 {
+                    return Err(invalid("Mach-O page addend out of range"))
+                }
+                put(reloc, r.offset.to_u64(), 4);
+                put(
+                    reloc,
+                    (10.to_u64() << 28) | (2.to_u64() << 25) | (r.addend.to_u64() & 0xffffff),
+                    4,
+                );
+            }
             put(reloc, r.offset.to_u64(), 4);
             let idx = ids.get(r.symbol).unwrap_or(0).to_u64();
             if macho {
@@ -81,6 +118,8 @@ fn sections(code: Code, ids: HashMap[string, isize], macho: bool) -> Result[Vec[
                     Abs64 => (0, 3, 0),
                     Pc32 => (1, 2, 2),
                     Call26 => (1, 2, 2),
+                    Page21 => (1, 2, 3),
+                    PageOffset12 => (0, 2, 4),
                 };
                 put(reloc, idx | (pcrel << 24) | (length << 25) | (1 << 27) | (kind << 28), 4);
             } else {
@@ -90,6 +129,8 @@ fn sections(code: Code, ids: HashMap[string, isize], macho: bool) -> Result[Vec[
                     match r.kind {
                         Pc32 => 4,
                         Call26 => 3,
+                        Page21 => 4,
+                        PageOffset12 => 6,
                         Abs64 => if code.architecture == mach::Architecture::Arm64 {
                             14
                         } else {
@@ -109,7 +150,11 @@ fn sections(code: Code, ids: HashMap[string, isize], macho: bool) -> Result[Vec[
                 },
                 data,
                 relocs: reloc,
-                count: relocations.len(),
+                count: if macho {
+                    reloc.len() / 8
+                } else {
+                    relocations.len()
+                },
             },
         );
     }

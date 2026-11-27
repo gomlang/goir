@@ -59,6 +59,25 @@ fn system_tools_read_native_objects_for_each_target() -> () {
                 ],
             ),
         };
+        if arm {
+            code.text.extend(Vec::from_array([3, 0, 0, 144, 99, 0, 0, 145]));
+            code.relocations.push(
+                native::Relocation {
+                    offset: 8,
+                    symbol: "GlobalData",
+                    kind: native::RelocationKind::Page21,
+                    addend: 7,
+                },
+            );
+            code.relocations.push(
+                native::Relocation {
+                    offset: 12,
+                    symbol: "GlobalData",
+                    kind: native::RelocationKind::PageOffset12,
+                    addend: 7,
+                },
+            );
+        }
         for (ext, result) in Vec::from_array(
             [
                 ("elf", native::elf64(code)),
@@ -77,4 +96,19 @@ fn system_tools_read_native_objects_for_each_target() -> () {
             testing::assert(symbols.contains("Example") && symbols.contains("ForeignFunction"));
         }
     }
+    let prefix = if fs::is_dir("examples/basic") {
+        "examples/basic/"
+    } else {
+        ""
+    };
+    testing::assert_ok(
+        fs::write_file_structured(
+            dir + "/check.go",
+            testing::expect_ok(
+                fs::read_file_structured(prefix + "tests/data/page_reloc.go.txt"),
+                "relocation oracle",
+            ),
+        ),
+    );
+    let _ = run_go(dir, Vec::from_array(["run", "check.go"]));
 }

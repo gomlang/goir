@@ -37,3 +37,25 @@ func TestLinkAndInvoke(t *testing.T) {
 		t.Fatal("accepted invalid patch")
 	}
 }
+
+func TestPageRelocationCrossesPageBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		place, target uint64
+		want          uint32
+	}{
+		{0x1fff, 0x2001, 0xb0000003},
+		{0x2001, 0x1fff, 0xf0ffffe3},
+	} {
+		w, err := arm64Page(0x90000003, 3, tc.place, tc.target)
+		if err != nil || w != tc.want {
+			t.Fatalf("%x: %x %v", tc.place, w, err)
+		}
+		lo, err := arm64Page(0x91000063, 4, tc.place, tc.target)
+		if err != nil || lo != 0x91000063|uint32(tc.target&4095)<<10 {
+			t.Fatalf("%x: %x %v", tc.target, lo, err)
+		}
+	}
+	if _, err := arm64Page(0x90000000, 3, 0, 1<<32); err == nil {
+		t.Fatal("accepted page displacement overflow")
+	}
+}
