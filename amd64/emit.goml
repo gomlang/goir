@@ -398,22 +398,26 @@ fn emit_data(module: ir::Module, output: Package) -> Result[Package, ir::Error] 
 }
 
 pub fn emit_stack_package(name: string, functions: Vec[ir::Function]) -> Result[Package, ir::Error] {
+    emit_stack_functions(name,functions,256)
+}
+
+fn emit_stack_functions(name: string,functions: Vec[ir::Function],limit: isize) -> Result[Package,ir::Error] {
     abi::validate_identifier(name)?;
-    if functions.is_empty() || functions.len() > 256 {
+    if functions.is_empty() || functions.len() > limit {
         return Result::Err(
-            ir::error(ir::ErrorKind::LimitExceeded, "package requires 1..256 functions"),
+            ir::error(ir::ErrorKind::LimitExceeded, "invalid native package function count"),
         )
     }
-    let symbols = Vec::new();
+    let symbols=HashMap::new();
     let assembly = Vec::from_array(["#include \"funcdata.h\"\n"]);
     let declarations = Vec::from_array(["package " + name + "\n"]);
     for function in functions {
-        if symbols.contains(function.name()) {
+        if symbols.get(function.name()).is_some() {
             return Result::Err(
                 ir::error(ir::ErrorKind::InvalidArgument, "duplicate function symbol"),
             )
         }
-        symbols.push(function.name());
+        symbols.insert(function.name(),true);
         let compiled = emit_stack_function(function, false)?;
         assembly.push(compiled.assembly);
         declarations.push(compiled.declaration);
@@ -459,7 +463,7 @@ pub fn emit_stack_module(name: string, module: ir::Module) -> Result[Package, ir
             )
         }
     }
-    emit_data(module, emit_stack_package(name, module.functions())?)
+    emit_data(module, emit_stack_functions(name,module.functions(),module.function_limit())?)
 }
 
 fn small_integer(ty: ir::Type) -> bool {

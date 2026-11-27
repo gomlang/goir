@@ -106,6 +106,7 @@ impl FuncRef {
 }
 
 pub struct Module {
+    max_functions: isize,
     sites: Ref[SourceMap],
     identity: Ref[()],
     targets: Vec[FuncRef],
@@ -115,6 +116,7 @@ pub struct Module {
 }
 
 pub struct ModuleBuilder {
+    names: HashMap[string, bool],
     module: Module,
     data_bytes: Ref[isize],
     finished: Ref[bool],
@@ -136,8 +138,21 @@ fn check_reference(module: Module, target: FuncRef) -> Result[(), Error] {
 
 impl ModuleBuilder {
     pub fn new() -> ModuleBuilder {
+        ModuleBuilder::sized(256)
+    }
+
+    pub fn with_function_limit(limit: isize) -> Result[ModuleBuilder, Error] {
+        if limit < 1 || limit > 65536 {
+            return Err(error(ErrorKind::InvalidArgument, "function limit must be in 1..65536"))
+        }
+        Ok(ModuleBuilder::sized(limit))
+    }
+
+    fn sized(limit: isize) -> ModuleBuilder {
         ModuleBuilder {
+            names: HashMap::new(),
             module: Module {
+                max_functions: limit,
                 sites: Ref::new(SourceMap::new()),
                 identity: Ref::new(()),
                 targets: Vec::new(),
@@ -167,19 +182,13 @@ impl ModuleBuilder {
                 error(ErrorKind::InvalidArgument, "module symbol must contain 1..128 bytes"),
             )
         }
-        if self.module.targets.len() >= 256 {
-            return Result::Err(error(ErrorKind::LimitExceeded, "module exceeds 256 functions"))
+        if self.module.targets.len() >= self.module.max_functions {
+            return Result::Err(error(ErrorKind::LimitExceeded, "module exceeds function limit"))
         }
-        for object in self.module.data_objects {
-            if name == object.id.name() {
-                return Result::Err(error(ErrorKind::InvalidArgument, "duplicate module symbol"))
-            }
+        if self.names.get(name).is_some() {
+            return Err(error(ErrorKind::InvalidArgument, "duplicate module symbol"))
         }
-        for target in self.module.targets {
-            if target.name() == name {
-                return Result::Err(error(ErrorKind::InvalidArgument, "duplicate module symbol"))
-            }
-        }
+        self.names.insert(name, true);
         let target = FuncRef {
             sites: self.module.sites,
             owner: self.module.identity,
@@ -252,6 +261,10 @@ impl ModuleBuilder {
 }
 
 impl Module {
+    pub fn function_limit(self: Module) -> isize {
+        self.max_functions
+    }
+
     pub fn references(self: Module) -> Vec[FuncRef] {
         let targets = Vec::new();
         for target in self.targets {
@@ -279,7 +292,7 @@ impl Module {
 }
 
 pub fn verify_module(module: Module) -> Result[(), Error] {
-    if module.targets.len() > 256 || module.targets.len() != module.retired.len()
+    if module.targets.len() > module.max_functions || module.targets.len() != module.retired.len()
         || module.targets.len() != module.definitions.len() {
         return Result::Err(error(ErrorKind::LimitExceeded, "invalid module declaration table"))
     }

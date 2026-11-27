@@ -214,3 +214,23 @@ fn calls_preserve_multiple_results_effects_and_immutable_snapshots() -> () {
     testing::assert_eq(plan.results[1].offset, 24);
     testing::assert_eq(plan.argument_bytes, 25);
 }
+
+#[test]
+fn large_module_limits_preserve_default_and_shared_symbol_namespace() -> () {
+    let small = ir::ModuleBuilder::new();
+    let large = testing::expect_ok(ir::ModuleBuilder::with_function_limit(512), "large module");
+    let signature = testing::expect_ok(ir::Signature::new(Vec::new(), Vec::new()), "sig");
+    for i in 0..256 {
+        testing::expect_ok(small.import(f"F{i}", signature), "small import");
+        testing::expect_ok(large.import(f"F{i}", signature), "large import");
+    }
+    testing::assert(small.import("F256", signature).is_err());
+    testing::expect_ok(large.import("F256", signature), "extra declaration");
+    testing::assert(large.define_data("F256", Vec::from_array([1]), 1, true).is_err());
+    testing::expect_ok(large.define_data("A", Vec::from_array([1]), 1, true), "data declaration");
+    testing::assert(large.import("A", signature).is_err());
+    testing::assert_eq(
+        testing::expect_ok(large.finish(), "verified large module").references().len(),
+        257,
+    );
+}

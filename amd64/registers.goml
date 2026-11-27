@@ -662,6 +662,7 @@ pub fn emit_package_with_algorithm(
         algorithm,
         Target::standard(),
         mach::CallContracts::abi0(),
+        256,
     )
 }
 
@@ -672,11 +673,12 @@ fn emit_target_package(
     algorithm: regalloc::Algorithm,
     target: Target,
     calls: mach::CallContracts,
+    max_functions: isize,
 ) -> Result[Package, ir::Error] {
     abi::validate_identifier(name)?;
-    if functions.is_empty() || functions.len() > 256 {
+    if functions.is_empty() || functions.len() > max_functions {
         return Result::Err(
-            ir::error(ir::ErrorKind::LimitExceeded, "package requires 1..256 functions"),
+            ir::error(ir::ErrorKind::LimitExceeded, "invalid native package function count"),
         )
     }
     if options.integer_registers > 7 || options.float_registers > 7 {
@@ -687,16 +689,16 @@ fn emit_target_package(
             ),
         )
     }
-    let symbols = Vec::new();
+    let symbols = HashMap::new();
     let assembly = Vec::from_array(["#include \"funcdata.h\"\n"]);
     let declarations = Vec::from_array(["package " + name + "\n"]);
     for function in functions {
-        if symbols.contains(function.name()) {
+        if symbols.get(function.name()).is_some() {
             return Result::Err(
                 ir::error(ir::ErrorKind::InvalidArgument, "duplicate function symbol"),
             )
         }
-        symbols.push(function.name());
+        symbols.insert(function.name(), true);
         let compiled = emit_allocated_function(
             regalloc::allocate_with_algorithm(
                 target.lower_verified(ir::verified(function)?)?.with_calls(calls),
@@ -784,6 +786,7 @@ fn emit_target_module(
             algorithm,
             target,
             mach::CallContracts::for_module(module)?,
+            module.function_limit(),
         )?,
     )
 }

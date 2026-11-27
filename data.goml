@@ -53,16 +53,10 @@ impl ModuleBuilder {
             || self.module.data_objects.len() >= 4096 {
             return Result::Err(error(ErrorKind::LimitExceeded, "invalid data section size"))
         }
-        for target in self.module.targets {
-            if name == target.name() {
-                return Result::Err(error(ErrorKind::InvalidArgument, "duplicate module symbol"))
-            }
+        if self.names.get(name).is_some() {
+            return Err(error(ErrorKind::InvalidArgument, "duplicate module symbol"))
         }
-        for object in self.module.data_objects {
-            if name == object.id.name() {
-                return Result::Err(error(ErrorKind::InvalidArgument, "duplicate module symbol"))
-            }
-        }
+        self.names.insert(name, true);
         let id = DataId {
             owner: self.module.identity,
             slot: self.module.data_objects.len(),
