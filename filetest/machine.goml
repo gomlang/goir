@@ -20,6 +20,7 @@ fn machine_text(instruction: mach::Instruction) -> string {
         Immediate { dst, value } => f"{dst.debug()} = immediate {value}",
         FloatImmediate { dst, bits } => f"{dst.debug()} = float_bits {bits.to_u64()}",
         Binary { dst, op, left, right } => f"{dst.debug()} = {op.name()} {left.debug()}, {right.debug()}",
+        DivRem {quotient,remainder,left,right,signed}=>f"{quotient.debug()}, {remainder.debug()} = divrem signed={signed} {left.debug()}, {right.debug()}",
         Divide { dst, op, left, right } | CheckedShift { dst, op, left, right } => f"{dst.debug()} = {op.name()} {left.debug()}, {right.debug()}",
         BinaryStack { dst, op, left, slot } => f"{dst.debug()} = {op.name()}_stack {left.debug()}, slot{slot.index()}",
         FloatBinaryStack { dst, op, left, slot } => f"{dst.debug()} = {op.name()}_stack {left.debug()}, slot{slot.index()}",
@@ -63,6 +64,7 @@ fn terminator_text(term: mach::Terminator) -> string {
         },
         Branch { condition, yes, no } => f"branch {condition.debug()}, block{yes.target}, block{no.target}",
         CompareBranch { cc, left, right, yes, no } => f"compare_branch {cc.name()} {left.debug()}, {right.debug()}, block{yes.target}, block{no.target}",
+        FloatCompareBranch { cc, left, right, yes, no } => f"fcmp_branch {cc.name()} {left.debug()}, {right.debug()}, block{yes.target}, block{no.target}",
         Trap(code) => "trap " + code.name(),
         Return(values) => {
             let names = Vec::new();

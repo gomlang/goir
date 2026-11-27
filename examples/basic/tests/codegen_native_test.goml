@@ -259,6 +259,7 @@ fn typed_corpus() -> Vec[TypedCases] {
     corpus.push(float32_corpus());
     corpus.push(narrow_float_cases());
     corpus.extend(typed_edge_corpus());
+    corpus.extend(fused_cases());
     corpus.extend(memory_optimizer_corpus());
     corpus
 }

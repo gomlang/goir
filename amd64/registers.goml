@@ -108,6 +108,15 @@ fn allocated_instruction(
             place_at(operands[1].location, base),
             place_at(operands[2].location, base),
         ),
+        DivRem {quotient,signed,..}=>{
+            let ty=function.register_type(quotient)?;
+            move_operand(lines,place_at(operands[0].location,base),"AX");
+            move_operand(lines,place_at(operands[1].location,base),"CX");
+            emit_division(lines,if signed {ir::BinaryOp::DivS}else{ir::BinaryOp::DivU},ty,serial);
+            normalize_small(lines,ty,"DX");
+            move_operand(lines,"AX",place_at(operands[2].location,base));
+            move_operand(lines,"DX",place_at(operands[3].location,base));
+        },
         Divide { op, dst, .. } => emit_division(lines, op, function.register_type(dst)?, serial),
         CheckedShift { op, dst, .. } => emit_checked_shift(
             lines,
@@ -553,6 +562,38 @@ fn emit_allocated_lines(allocation: regalloc::Allocation, header: bool, lines: V
                 emit_allocated_edge(lines, block.edges[0], base, index + 1)?;
             },
             Jump(_) => emit_allocated_edge(lines, block.edges[0], base, index + 1)?,
+            FloatCompareBranch { cc, left, .. } => {
+                for i in 0..2 {
+                    let loc = block.terminator_operands[i].location;
+                    let src = place_at(loc, base);
+                    if src.starts_with("$") {
+                        move_operand(lines, src, "AX");
+                        move_operand(lines, "AX", f"X{i}");
+                    } else {
+                        move_operand(lines, src, f"X{i}");
+                    }
+                }
+                lines.push(
+                    "    UCOMI" + float_suffix(allocation.function().register_type(left)?)
+                        + " X1, X0",
+                );
+                let jump = match cc {
+                    Equal => "JEQ",
+                    NotEqual => "JNE",
+                    Less => "JCS",
+                    LessEqual => "JLS",
+                };
+                if cc == ir::FloatCC::NotEqual {
+                    lines.push(f"    JPS edge_yes{index}");
+                } else {
+                    lines.push(f"    JPS edge_no{index}");
+                }
+                lines.push("    " + jump + f" edge_yes{index}");
+                lines.push(f"edge_no{index}:");
+                emit_allocated_edge(lines, block.edges[1], base, -1)?;
+                lines.push(f"edge_yes{index}:");
+                emit_allocated_edge(lines, block.edges[0], base, index + 1)?;
+            },
             CompareBranch { cc, left, .. } => {
                 let a = block.terminator_operands[0].location;
                 let b = block.terminator_operands[1].location;

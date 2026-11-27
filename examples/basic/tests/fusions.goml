@@ -1,0 +1,89 @@
+package tests;
+
+use ecosystem::goir as ir;
+use std::testing;
+
+fn fused_cases() -> Vec[TypedCases] {
+    let cases = Vec::new();
+    for ty in Vec::from_array([ir::Type::I8, ir::Type::I16, ir::Type::I32, ir::Type::I64]) {
+        let name = "CombinedDivide" + ty.integer_width().to_string();
+        let b = testing::expect_ok(
+            ir::Builder::new(name, Vec::from_array([ty, ty]), Vec::from_array([ty, ty, ty, ty])),
+            "builder",
+        );
+        let p = testing::expect_ok(b.parameters(b.entry()), "args");
+        let out = Vec::new();
+        for op in Vec::from_array(
+            [ir::BinaryOp::RemS, ir::BinaryOp::DivU, ir::BinaryOp::DivS, ir::BinaryOp::RemU],
+        ) {
+            out.push(testing::expect_ok(b.binary(op, p[0], p[1]), "divide"));
+        }
+        testing::assert_ok(b.ret(out));
+        let inputs = Vec::new();
+        for n in Vec::from_array(
+            [0, -1, 1, -128, -32768, -2147483648, -9223372036854775808, 9223372036854775807],
+        ) {
+            for d in Vec::from_array([-1, 1, 3, -7]) {
+                inputs.push(
+                    Vec::from_array([ir::datum_from_bits(ty, n), ir::datum_from_bits(ty, d)]),
+                );
+            }
+        }
+        cases.push(TypedCases { function: testing::expect_ok(b.finish(), "finish"), cases: inputs });
+    }
+    for (i, cc) in Vec::from_array(
+        [
+            (0, ir::FloatCC::Equal),
+            (1, ir::FloatCC::NotEqual),
+            (2, ir::FloatCC::Less),
+            (3, ir::FloatCC::LessEqual),
+        ],
+    ) {
+        for (bits, ty) in Vec::from_array([(32, ir::Type::F32), (64, ir::Type::F64)]) {
+            let b = testing::expect_ok(
+                ir::Builder::new(
+                    f"FloatBranch{bits}Cc{i}",
+                    Vec::from_array([ty, ty]),
+                    Vec::from_array([ir::Type::I64]),
+                ),
+                "builder",
+            );
+            let p = testing::expect_ok(b.parameters(b.entry()), "args");
+            let cond = testing::expect_ok(b.fcmp(cc, p[0], p[1]), "compare");
+            let yes = testing::expect_ok(b.append_block(Vec::new()), "yes");
+            let no = testing::expect_ok(b.append_block(Vec::new()), "no");
+            testing::assert_ok(
+                b.branch(
+                    cond,
+                    ir::Edge { target: yes, arguments: Vec::new() },
+                    ir::Edge { target: no, arguments: Vec::new() },
+                ),
+            );
+            for (block, value) in Vec::from_array([(yes, 19), (no, -11)]) {
+                testing::assert_ok(b.switch_to(block));
+                let v = testing::expect_ok(b.iconst(value), "constant");
+                testing::assert_ok(b.ret(Vec::from_array([v])));
+            }
+            let inputs = Vec::new();
+            let values = Vec::new();
+            for x in Vec::from_array([-1.0, 0.0, 1.0, float64_from_bits(0x7ff8000000000099)]) {
+                values.push(
+                    if bits == 32 {
+                        ir::Datum::F32(x.to_f32())
+                    } else {
+                        ir::Datum::F64(x)
+                    },
+                );
+            }
+            for a in values {
+                for b in values {
+                    inputs.push(Vec::from_array([a, b]));
+                }
+            }
+            cases.push(
+                TypedCases { function: testing::expect_ok(b.finish(), "finish"), cases: inputs },
+            );
+        }
+    }
+    cases
+}

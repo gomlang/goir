@@ -120,16 +120,25 @@ fn lower_for_arch(checked: ir::VerifiedFunction, arch: Architecture, features: X
             ir::error(ir::ErrorKind::ControlFlow, "missing terminator"),
         )?;
         let mut fused = Option::None;
+        let mut float_fused = Option::None;
         if let ir::Terminator::Branch(condition, _, _) = term {
             if uses[condition.index()] == 1 {
                 if let Option::Some(ir::Operation::Compare(cc, left, right)) = definitions[condition.index()] {
                     fused = Option::Some((condition, cc, left, right));
+                }
+                if let Some(ir::Operation::FloatCompare(cc, left, right)) = definitions[condition.index()] {
+                    float_fused = Some((condition, cc, left, right));
                 }
             }
         }
         let instructions = Vec::new();
         let locations = Vec::new();
         for instruction in block.instructions {
+            if let Some((condition, _, _, _)) = float_fused {
+                if instruction.results.len() == 1 && instruction.results[0] == condition {
+                    continue
+                }
+            }
             if let Option::Some((condition, _, _, _)) = fused {
                 if instruction.results.len() == 1 && instruction.results[0] == condition {
                     continue;
@@ -333,10 +342,19 @@ fn lower_for_arch(checked: ir::VerifiedFunction, arch: Architecture, features: X
                         yes,
                         no,
                     },
-                    None => Terminator::Branch {
-                        condition: reg(identity, condition, source)?,
-                        yes,
-                        no,
+                    None => match float_fused {
+                        Some((_, cc, left, right)) => Terminator::FloatCompareBranch {
+                            cc,
+                            left: reg(identity, left, source)?,
+                            right: reg(identity, right, source)?,
+                            yes,
+                            no,
+                        },
+                        None => Terminator::Branch {
+                            condition: reg(identity, condition, source)?,
+                            yes,
+                            no,
+                        },
                     },
                 }
             },
@@ -363,7 +381,7 @@ fn lower_for_arch(checked: ir::VerifiedFunction, arch: Architecture, features: X
     let specialized = features != X86Features::baseline();
     for block in body {
         let block = if arch == Architecture::Amd64 {
-            fold_private_stack_loads(block, uses)
+            fold_division_pairs(fold_private_stack_loads(block, uses))
         } else {
             block
         };
@@ -439,6 +457,9 @@ fn map_instruction(instruction: Instruction, mapping: Vec[isize]) -> Instruction
             op,
             left: map_reg(left, mapping),
             right: map_reg(right, mapping),
+        },
+        DivRem {quotient,remainder,left,right,signed}=>Instruction::DivRem{
+            quotient:map_reg(quotient,mapping),remainder:map_reg(remainder,mapping),left:map_reg(left,mapping),right:map_reg(right,mapping),signed
         },
         Divide { dst, op, left, right } => Instruction::Divide {
             dst: map_reg(dst, mapping),
@@ -679,6 +700,13 @@ fn compact(function: Function) -> Result[Function, ir::Error] {
                 no: map_edge(no, mapping),
             },
             CompareBranch { cc, left, right, yes, no } => Terminator::CompareBranch {
+                cc,
+                left: map_reg(left, mapping),
+                right: map_reg(right, mapping),
+                yes: map_edge(yes, mapping),
+                no: map_edge(no, mapping),
+            },
+            FloatCompareBranch { cc, left, right, yes, no } => Terminator::FloatCompareBranch {
                 cc,
                 left: map_reg(left, mapping),
                 right: map_reg(right, mapping),

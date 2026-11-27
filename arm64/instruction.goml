@@ -115,12 +115,7 @@ fn emit_instruction(
             let a = value_reg(lines, list, 0, frame);
             let b = value_reg(lines, list, 1, frame);
             lines.push("    FCMP" + precision(function.register_type(left)?) + f" {b}, {a}");
-            let cond = match cc {
-                Equal => "EQ",
-                NotEqual => "NE",
-                Less => "MI",
-                LessEqual => "LS",
-            };
+            let cond = float_condition(cc);
             lines.push(f"    CSET {cond}, {dst}");
         },
         FloatUnary { op, dst: reg, .. } => float_unary(
@@ -257,5 +252,14 @@ fn memory_opcode(width: isize, signed: bool) -> string {
             "MOVWU"
         },
         _ => "MOVD",
+    }
+}
+
+fn float_condition(cc: ir::FloatCC) -> string {
+    match cc {
+        Equal => "EQ",
+        NotEqual => "NE",
+        Less => "MI",
+        LessEqual => "LS",
     }
 }

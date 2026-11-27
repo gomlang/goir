@@ -141,3 +141,32 @@ fn fold_private_stack_loads(block: Block, uses: Vec[isize]) -> Block {
         terminator: block.terminator,
     }
 }
+
+// Quotient and remainder share the same hardware divide. Keeping the operation
+// at the first division's original position preserves divide-by-zero fault order.
+fn fold_division_pairs(block:Block)->Block {
+    let pending:HashMap[(isize,isize,bool),isize]=HashMap::new();
+    let output=Vec::new();
+    let locations=Vec::new();
+    for pos in 0..block.instructions.len() {
+        let inst=block.instructions[pos];
+        if let Instruction::Divide {dst,op,left,right}=inst {
+            let signed=op==ir::BinaryOp::DivS || op==ir::BinaryOp::RemS;
+            let key=(left.index(),right.index(),signed);
+            if let Some(i)=pending.get(key) {
+                if let Instruction::Divide {dst:prev,op:prev_op,..}=output[i] {
+                    if op!=prev_op {
+                        let (quotient,remainder)=if op==ir::BinaryOp::DivS || op==ir::BinaryOp::DivU {(dst,prev)}else{(prev,dst)};
+                        output[i]=Instruction::DivRem {quotient,remainder,left,right,signed};
+                        pending.remove(key);
+                        continue;
+                    }
+                }
+            }
+            pending.insert(key,output.len());
+        }
+        output.push(inst);
+        locations.push(block.locations[pos]);
+    }
+    Block {instructions:output,locations,..block}
+}

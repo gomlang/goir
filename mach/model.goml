@@ -67,6 +67,7 @@ pub enum Clobber {
 }
 
 pub enum Instruction {
+    DivRem {quotient:Reg,remainder:Reg,left:Reg,right:Reg,signed:bool},
     Bulk {
         fill: bool,
         dest: Reg,
@@ -270,6 +271,7 @@ impl Instruction {
                 dst,
                 ..,
             } | Convert { dst, .. } | StackLoad { dst, .. } => Vec::from_array([dst]),
+            DivRem{quotient,remainder,..}=> Vec::from_array([quotient,remainder]),
             Load { dst, .. } => Vec::from_array([dst]),
             StoreGcRef { .. } | Bulk { .. } | Store { .. } | StackStore { .. } => Vec::new(),
             CallIndirect { results, .. } | Call { results, .. } => copy_vec(results),
@@ -279,6 +281,7 @@ impl Instruction {
     pub fn operands(self: Instruction) -> Vec[Operand] {
         let uses = self.uses();
         let constraints = match self {
+            DivRem {..} => Vec::from_array([Constraint::Any,Constraint::Any]),
             Load { .. } => Vec::from_array([Constraint::Fixed(PReg::new(0))]),
             Store { .. } => Vec::from_array([Constraint::Fixed(PReg::new(0)), Constraint::Any]),
             FunctionAddr { .. } | StackAddress { .. } | GlobalAddress { .. } | Immediate { .. } | FloatImmediate {
@@ -367,7 +370,7 @@ impl Instruction {
             FloatBlend { .. } => Constraint::Fixed(PReg::new(34)),
             RoundFloat { .. } => Constraint::Reuse(0),
             FloatUnary { .. } | FloatSelect { .. } => Constraint::Fixed(PReg::new(32)),
-            CallIndirect { .. } | Call { .. } => Constraint::Any,
+            DivRem {..} | CallIndirect { .. } | Call { .. } => Constraint::Any,
             _ => Constraint::Register,
         };
         for reg in self.definitions() {
@@ -436,6 +439,7 @@ impl Instruction {
                 Fmin | Fmax => Vec::from_array([Clobber::Flags, Clobber::Fixed(PReg::new(0))]),
                 _ => Vec::new(),
             },
+            DivRem {..} =>Vec::from_array([Clobber::Flags,Clobber::Fixed(PReg::new(0)),Clobber::Fixed(PReg::new(1)),Clobber::Fixed(PReg::new(2))]),
             Divide { .. } => Vec::from_array(
                 [Clobber::Flags, Clobber::Fixed(PReg::new(0)), Clobber::Fixed(PReg::new(2))],
             ),
@@ -466,6 +470,7 @@ impl Instruction {
 
     pub fn uses(self: Instruction) -> Vec[Reg] {
         match self {
+            DivRem {left,right,..} =>Vec::from_array([left,right]),
             Bulk { dest, src, length, .. } => Vec::from_array([dest, src, length]),
             Load { ptr, .. } => Vec::from_array([ptr]),
             StoreGcRef { base_obj, new_ref, .. } => Vec::from_array([base_obj, new_ref]),
@@ -541,6 +546,13 @@ pub enum Terminator {
         yes: Edge,
         no: Edge,
     },
+    FloatCompareBranch {
+        cc: ir::FloatCC,
+        left: Reg,
+        right: Reg,
+        yes: Edge,
+        no: Edge,
+    },
     Return(Vec[Reg]),
 }
 
@@ -553,9 +565,11 @@ impl Terminator {
                 edges
             },
             Jump(edge) => Vec::from_array([copy_edge(edge)]),
-            Branch { yes, no, .. } | CompareBranch { yes, no, .. } => Vec::from_array(
-                [copy_edge(yes), copy_edge(no)],
-            ),
+            Branch { yes, no, .. } | FloatCompareBranch { yes, no, .. } | CompareBranch {
+                yes,
+                no,
+                ..,
+            } => Vec::from_array([copy_edge(yes), copy_edge(no)]),
             Return(_) | Trap(_) => Vec::new(),
         }
     }
@@ -566,7 +580,9 @@ impl Terminator {
             Branch { condition, .. } | BrTable { index: condition, .. } => Vec::from_array(
                 [condition],
             ),
-            CompareBranch { left, right, .. } => Vec::from_array([left, right]),
+            FloatCompareBranch { left, right, .. } | CompareBranch { left, right, .. } => Vec::from_array(
+                [left, right],
+            ),
             _ => Vec::new(),
         };
         for edge in self.successors() {
@@ -647,6 +663,13 @@ fn copy_term(term: Terminator) -> Terminator {
             no: copy_edge(no),
         },
         CompareBranch { cc, left, right, yes, no } => Terminator::CompareBranch {
+            cc,
+            left,
+            right,
+            yes: copy_edge(yes),
+            no: copy_edge(no),
+        },
+        FloatCompareBranch { cc, left, right, yes, no } => Terminator::FloatCompareBranch {
             cc,
             left,
             right,

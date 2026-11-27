@@ -134,11 +134,19 @@ pub fn emit_function(lines: Vec[string], allocation: regalloc::Allocation) -> Re
             },
             Trap(_) => lines.push("    UNDEF"),
             Jump(_) => transfer(lines, block.edges[0], frame, n + 1),
-            Branch { .. } | CompareBranch { .. } => {
+            Branch { .. } | CompareBranch { .. } | FloatCompareBranch { .. } => {
                 match term {
                     Branch { .. } => {
                         let cond = value_reg(lines, block.terminator_operands, 0, frame);
                         lines.push(f"    CBNZ {cond}, edge_yes{n}");
+                    },
+                    FloatCompareBranch { cc, left, .. } => {
+                        let a = value_reg(lines, block.terminator_operands, 0, frame);
+                        let b = value_reg(lines, block.terminator_operands, 1, frame);
+                        lines.push(
+                            "    FCMP" + precision(machine.register_type(left)?) + f" {b}, {a}",
+                        );
+                        lines.push("    B" + float_condition(cc) + f" edge_yes{n}");
                     },
                     CompareBranch { cc, left, .. } => {
                         int_compare(

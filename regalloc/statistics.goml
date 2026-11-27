@@ -91,7 +91,7 @@ fn allocation_statistics(
             Trap(_) => 0,
             Return(values) => values.len(),
             Branch { .. } | BrTable { .. } => 1,
-            CompareBranch { .. } => 2,
+            CompareBranch { .. } | FloatCompareBranch { .. } => 2,
             Jump(_) => 0,
         };
         for index in 0..term_count {

@@ -251,6 +251,7 @@ fn checker_same_instruction(left: mach::Instruction, right: mach::Instruction) -
             && x == y
             && p == r
             && q == s,
+        (DivRem{quotient:a,remainder:b,left:c,right:d,signed:e},DivRem{quotient:f,remainder:g,left:h,right:i,signed:j})=>a==f && b==g && c==h && d==i && e==j,
         (Divide { dst: a, op: x, left: p, right: q }, Divide { dst: b, op: y, left: r, right: s }) | (
             CheckedShift { dst: a, op: x, left: p, right: q },
             CheckedShift { dst: b, op: y, left: r, right: s },
@@ -314,7 +315,7 @@ fn checker_shape(
                 return Result::Err(checker_error("allocated operand count differs from machine IR"))
             }
             let call = match expected {
-                StoreGcRef { .. } | Bulk { .. } | CallIndirect { .. } | Call { .. } => true,
+                DivRem { .. } | StoreGcRef { .. } | Bulk { .. } | CallIndirect { .. } | Call { .. } => true,
                 _ => false,
             };
             for operand_index in 0..operands.len() {
