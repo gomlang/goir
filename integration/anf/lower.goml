@@ -47,6 +47,7 @@ struct Join {
 }
 
 struct Lowerer {
+    cleanup: Option[ir::Value],
     statics: HashMap[string, repr::Type],
     instances: HashMap[string, repr::TypeInstance],
     constants: HashMap[string, repr::ConstExpr],
@@ -79,6 +80,19 @@ impl Lowerer {
                 },
             },
             Prim { value: repr::Primitive::String { value }, .. } => self.string_literal(value),
+            Prim { value: repr::Primitive::Bytes { values }, .. } => {
+                let items = Vec::new();
+                for raw in values {
+                    items.push(integer_literal(raw)?.to_u8().to_string());
+                }
+                Ok(
+                    self.runtime_call(
+                        ir::Signature::new(Vec::new(), Vec::from_array([ir::Type::GcRef]))?,
+                        Vec::new(),
+                        "v:=[]byte{" + items.join(",") + "};return (*byte)(unsafe.Pointer(&v))",
+                    )?[0],
+                )
+            },
             Prim { value, ty } => primitive(b, value, ty),
             Tag { index, .. } => self.tag_object(index),
             Callable { callable: repr::Callable::Function(name), .. } => self.named_closure(
@@ -304,7 +318,7 @@ impl Lowerer {
                 arms,
                 default,
             ),
-            Select { mode,arms,default,.. } => self.select_term(scope,mode,arms,default),
+            Select { mode, arms, default, .. } => self.select_term(scope, mode, arms, default),
         }
     }
 }
@@ -362,16 +376,32 @@ pub fn lower_with_runtime(file: anf::File) -> Result[NativeModule, ir::Error] {
     }
     for f in file.functions {
         let target = symbols.get(f.name).ok_or(unsupported("missing function " + f.name))?;
+        let has_cleanup = needs_cleanup(f.body);
+        let target = if has_cleanup {
+            cleanup_body(m, runtime, target)?
+        } else {
+            target
+        };
+        let first = if has_cleanup {
+            1
+        } else {
+            0
+        };
         let front = ir::Frontend::for_function(target)?;
         let scope = Scope { locals: Vec::new(), joins: Vec::new() };
         let params = front.builder().parameters(front.entry())?;
         for i in 0..f.params.len() {
             let (name, ty) = f.params[i];
             let var = front.declare_var(native_type(ty)?)?;
-            front.def_var(var, params[i])?;
+            front.def_var(var, params[i + first])?;
             scope.locals.push((name, var));
         }
         let l = Lowerer {
+            cleanup: if has_cleanup {
+                Some(params[0])
+            } else {
+                None
+            },
             statics,
             instances,
             constants,

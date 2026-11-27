@@ -1,0 +1,129 @@
+package goir_anf;
+
+use ecosystem::goir as ir;
+use ecosystem::goir::abi;
+use gomlc::anf;
+use gomlc::repr;
+
+fn needs_cleanup(root: anf::Block) -> bool {
+    let pending = Vec::from_array([root]);
+    while !pending.is_empty() {
+        let b = pending.remove(pending.len() - 1);
+        for bind in b.binds {
+            match bind {
+                Join(j) => pending.push(j.body),
+                JoinRec(js) => for j in js {
+                    pending.push(j.body);
+                },
+                Let(binding) => if let Call { func, .. } = binding.value {
+                    if let Callable { callable: repr::Callable::Runtime(key), .. } = func {
+                        if key == "core.defer.push" || key == "core.defer.pop" {
+                            return true
+                        }
+                    }
+                },
+            }
+        }
+        match b.term {
+            If { then_, else_, .. } => {
+                pending.push(then_);
+                pending.push(else_);
+            },
+            Match { arms, default, .. } => {
+                for arm in arms {
+                    pending.push(arm.body);
+                }
+                if let Some(d) = default {
+                    pending.push(d);
+                }
+            },
+            Select { arms, default, .. } => {
+                for arm in arms {
+                    match arm {
+                        Receive { body, .. } | Send { body, .. } => pending.push(body),
+                    }
+                }
+                if let Some(d) = default {
+                    pending.push(d);
+                }
+            },
+            _ => (),
+        }
+    }
+    false
+}
+
+fn cleanup_body(m: ir::ModuleBuilder, rt: Runtime, original: ir::FuncRef) -> Result[
+    ir::FuncRef,
+    ir::Error,
+] {
+    // Go owns the unwind frame so that outstanding actions run even if the callee
+    // panics. Each call gets a separate, precisely traced stack of deferred calls.
+    let sig = original.signature();
+    let input = Vec::from_array([ir::Type::GcRef]);
+    let params = Vec::new();
+    let args = Vec::from_array(["(*byte)(unsafe.Pointer(&actions))"]);
+    for i in 0..sig.parameter_types().len() {
+        let t = sig.parameter_types()[i];
+        input.push(t);
+        params.push(f"a{i} " + abi::go_type(t));
+        args.push(f"a{i}");
+    }
+    let output = sig.result_types();
+    let native = m.declare(original.name() + "Body", ir::Signature::new(input, output)?)?;
+    let host = m.import(original.name() + "Unwind", sig)?;
+    let b = ir::Builder::for_function(original)?;
+    b.ret(b.call(host, b.parameters(b.entry())?)?)?;
+    m.define(original, b.finish()?)?;
+    let out = if output.is_empty() {
+        ""
+    } else {
+        abi::go_type(output[0])
+    };
+    let prefix = if output.is_empty() {
+        ""
+    } else {
+        "return "
+    };
+    rt.declarations.push(
+        "func " + host.name() + "(" + params.join(",") + ") " + out
+            + "{var actions []func();defer gomlDrain(&actions);"
+            + prefix
+            + native.name()
+            + "("
+            + args.join(",")
+            + ")}",
+    );
+    if rt.static_names.get("gomlDrain").is_none() {
+        rt.static_names.insert("gomlDrain", true);
+        rt.declarations.push(
+            "func gomlDrain(actions *[]func()){n:=len(*actions);if n==0{return};f:=(*actions)[n-1];(*actions)[n-1]=nil;*actions=(*actions)[:n-1];defer gomlDrain(actions);f()}",
+        );
+    }
+    Ok(native)
+}
+
+impl Lowerer {
+    fn cleanup_call(self: Lowerer, key: string, params: Vec[repr::Type], values: Vec[ir::Value]) -> Result[
+        Vec[ir::Value],
+        ir::Error,
+    ] {
+        let inputs = Vec::from_array([ir::Type::GcRef]);
+        let argv = Vec::from_array(
+            [self.cleanup.ok_or(unsupported("missing function cleanup stack"))?],
+        );
+        let body = if key == "core.defer.push" {
+            inputs.push(ir::Type::GcRef);
+            argv.push(values[0]);
+            let callback = self.callback(params[0])?;
+            "*actions=append(*actions,func(){" + callback.name() + "(a1)})"
+        } else {
+            "n:=len(*actions);f:=(*actions)[n-1];(*actions)[n-1]=nil;*actions=(*actions)[:n-1];f()"
+        };
+        self.runtime_call(
+            ir::Signature::new(inputs, Vec::new())?,
+            argv,
+            "actions:=(*[]func())(unsafe.Pointer(a0));" + body,
+        )
+    }
+}

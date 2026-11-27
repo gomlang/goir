@@ -265,3 +265,21 @@ fn channel_priority_guards_and_closed_receive() -> () {
             + "(i);w:=i+100;if i<=0{w=i-1};if w!=v{t.Fatalf(\"%d got %d want %d\",i,v,w)}}}",
     );
 }
+
+#[test]
+fn deferred_native_closures_run_in_lifo_order_on_panic() -> () {
+    let src = "use std::panic;\nfn run(v:Ref[i64],fail:bool)->(){defer {v.set(v.get()*10+1);}; defer {v.set(v.get()*10+2);}; if fail {panic::raise(\"unwind\");} }\nfn sample(fail:bool)->i64 {let v:Ref[i64]=Ref::new(0);let _:Result[(),panic::Panic]=panic::catch(||run(v,fail));v.get()}\nfn main()->(){let _=sample(false);}";
+    let f = compiler::compile_source_with(
+        compiler::source_compiler_for_sources(Vec::from_array([src])),
+        "defer.goml",
+        src,
+    );
+    let n = testing::expect_ok(adapter::lower_with_runtime(f.anf_value), "lower defer");
+    native_oracle(
+        n.module,
+        n.runtime,
+        "package generated\nimport \"testing\"\nfunc TestUnwind(t *testing.T){for _,fail:=range []bool{true,false}{if got:="
+            + adapter::symbol_name("sample")
+            + "(fail);got!=21{t.Fatalf(\"fail=%v got %d\",fail,got)}}}",
+    );
+}

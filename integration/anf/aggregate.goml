@@ -29,6 +29,16 @@ fn local_aggregates(f: anf::Function) -> bool {
                     Imm(anf::Imm::Prim { value: repr::Primitive::String { .. }, .. }) | Imm(anf::Imm::Callable {
                         ..,
                     }) => return false,
+                    Constr { args: fields, .. } | Tuple { items: fields, .. } | Array {
+                        items: fields,
+                        ..,
+                    } => {
+                        for value in fields {
+                            if let Ok(ir::Type::GcRef) = native_type(anf::imm_type(value)) {
+                                return false
+                            }
+                        }
+                    },
                     Call { .. } | Go { .. } | DynCall { .. } | ToDyn { .. } | PackClosure { .. } => return false,
                     _ => (),
                 },

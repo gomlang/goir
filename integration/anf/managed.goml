@@ -40,7 +40,11 @@ fn call_signature(t: repr::Type) -> Result[ir::Signature, ir::Error] {
 impl Lowerer {
     fn storage(self: Lowerer, t: repr::Type) -> Result[ir::Type, ir::Error] {
         let ty = native_type(t)?;
-        if self.local && ty == ir::Type::GcRef {
+        let record = match t {
+            Named { .. } | Array { .. } | Tuple { .. } | ClosureEnvironment { .. } => true,
+            _ => false,
+        };
+        if self.local && record {
             Ok(ir::Type::Ptr)
         } else {
             Ok(ty)
