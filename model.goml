@@ -73,6 +73,7 @@ pub enum IntConversion {
     SignExtend,
     ZeroExtend,
     Truncate,
+    Bitcast,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -479,6 +480,13 @@ fn operation_types(function: Function, operation: Operation) -> Result[Vec[Type]
         },
         Convert(conversion, value) => {
             let (input, output) = match conversion {
+                Bitcast => match function.value_type(value)? {
+                    I64 => (Type::I64, Type::F64),
+                    F64 => (Type::F64, Type::I64),
+                    _ => return Result::Err(
+                        error(ErrorKind::TypeMismatch, "bitcast requires i64 or f64"),
+                    ),
+                },
                 SignExtend | ZeroExtend => (Type::I32, Type::I64),
                 Truncate => (Type::I64, Type::I32),
             };

@@ -188,6 +188,7 @@ impl IntConversion {
     pub fn name(self: IntConversion) -> string {
         match self {
             SignExtend => "sextend",
+            Bitcast => "bitcast",
             ZeroExtend => "uextend",
             Truncate => "ireduce",
         }

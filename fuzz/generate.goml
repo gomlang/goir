@@ -156,7 +156,9 @@ pub fn generate(seed: u64) -> Result[Case, ir::Error] {
     b.stack_store(unused_slot, previous)?;
     let current_float = b.stack_load(float_slot)?;
     let picked = b.select(input[3], current_float, input[2])?;
-    b.stack_store(float_slot, picked)?;
+    let float_bits = b.bitcast(picked)?;
+    let scrambled = b.binary(ir::BinaryOp::Xor, float_bits, counter)?;
+    b.stack_store(float_slot, b.bitcast(scrambled)?)?;
     let remaining = b.binary(ir::BinaryOp::Sub, counter, one)?;
     b.jump(header, Vec::from_array([remaining]))?;
     b.switch_to(exit)?;

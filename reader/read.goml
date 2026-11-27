@@ -147,8 +147,9 @@ fn instruction(cursor: Cursor, references: Vec[ir::FuncRef]) -> Result[ParsedIns
             },
             value_id(cursor)?,
         ),
-        "sextend" | "uextend" | "ireduce" => ParsedOperation::Convert(
+        "sextend" | "uextend" | "ireduce" | "bitcast" => ParsedOperation::Convert(
             match name {
+                "bitcast" => ir::IntConversion::Bitcast,
                 "sextend" => ir::IntConversion::SignExtend,
                 "uextend" => ir::IntConversion::ZeroExtend,
                 _ => ir::IntConversion::Truncate,

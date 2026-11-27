@@ -182,6 +182,10 @@ impl Builder {
         self.ins(Operation::Unary(op, value))
     }
 
+    pub fn bitcast(self: Builder, value: Value) -> Result[Value, Error] {
+        self.convert(IntConversion::Bitcast, value)
+    }
+
     pub fn convert(self: Builder, conversion: IntConversion, value: Value) -> Result[Value, Error] {
         self.ins(Operation::Convert(conversion, value))
     }

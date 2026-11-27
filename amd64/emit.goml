@@ -352,6 +352,7 @@ fn compare_width(ty: ir::Type) -> string {
 
 fn conversion_opcode(op: ir::IntConversion) -> string {
     match op {
+        Bitcast => "MOVQ",
         SignExtend => "MOVLQSX",
         ZeroExtend | Truncate => "MOVL",
     }

@@ -52,6 +52,7 @@ fn evaluate(function: Function, operation: Operation, values: Vec[i64], slots: V
         )?.bits(),
         Convert(conversion, value) => match conversion {
             SignExtend | Truncate => values[value.slot].to_i32().to_i64(),
+            Bitcast => values[value.slot],
             ZeroExtend => values[value.slot].to_u32().to_i64(),
         },
         StackLoad(slot) => slots[slot.slot],

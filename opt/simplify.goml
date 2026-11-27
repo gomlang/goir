@@ -217,6 +217,10 @@ fn fold_roundtrip(operation: ir::Operation, definitions: Vec[Option[ir::Operatio
             Some(ir::Operation::Unary(ir::UnaryOp::Bswap, source)) => Some(source),
             _ => None,
         },
+        Convert(ir::IntConversion::Bitcast, value) => match definitions[value.index()] {
+            Some(ir::Operation::Convert(ir::IntConversion::Bitcast, source)) => Some(source),
+            _ => None,
+        },
         Convert(ir::IntConversion::Truncate, value) => match definitions[value.index()] {
             Some(ir::Operation::Convert(ir::IntConversion::SignExtend, source)) | Some(ir::Operation::Convert(ir::IntConversion::ZeroExtend, source)) => Some(
                 source,

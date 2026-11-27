@@ -1,0 +1,32 @@
+package tests;
+
+use ecosystem::goir as ir;
+use ecosystem::goir::opt;
+use ecosystem::goir::reader;
+use std::testing;
+
+#[test]
+fn bitcast_preserves_signaling_nan_payload_and_negative_zero() -> () {
+    for bits in Vec::from_array(
+        [0x7ff0000000000001.to_u64(), 0x8000000000000000, 0xfff800000000aabb],
+    ) {
+        let builder = testing::expect_ok(
+            ir::Builder::new("Bits", Vec::new(), Vec::from_array([ir::Type::I64, ir::Type::F64])),
+            "builder",
+        );
+        let source = testing::expect_ok(builder.iconst(bits.to_i64()), "constant");
+        let floating = testing::expect_ok(builder.bitcast(source), "to float");
+        let integer = testing::expect_ok(builder.bitcast(floating), "to int");
+        testing::assert_ok(builder.ret(Vec::from_array([integer, floating])));
+        let function = testing::expect_ok(builder.finish(), "finish");
+        let parsed = testing::expect_ok(
+            reader::read(testing::expect_ok(ir::display(function), "display")),
+            "read",
+        );
+        for variant in Vec::from_array([parsed, testing::expect_ok(opt::simplify(parsed), "fold")]) {
+            let result = testing::expect_ok(ir::interpret(variant, Vec::new(), 100), "interpret");
+            testing::assert_eq(result[0].bits(), bits.to_i64());
+            testing::assert_eq(result[1].bits(), bits.to_i64());
+        }
+    }
+}
