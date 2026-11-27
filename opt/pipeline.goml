@@ -56,6 +56,7 @@ enum Pass {
     PromoteSlots,
     Hoist,
     Strength,
+    Induction,
     Ranges,
     Diamonds,
     Thread,
@@ -94,6 +95,7 @@ fn run_pipeline_budget(
             Vec::from_array(
                 [
                     Pass::Ranges,
+                    Pass::Induction,
                     Pass::Strength,
                     Pass::Diamonds,
                     Pass::Thread,
@@ -119,6 +121,7 @@ fn run_pipeline_budget(
             Tails => ("tail-sharing", share_tails(current, budget)?),
             Thread => ("jump-threading", jump_thread(current, budget)?),
             Ranges => ("ranges", refine_ranges(current, budget)?),
+            Induction => ("address-induction", reduce_addresses(current, budget)?),
             Strength => ("strength", reduce_arithmetic(current, budget)?),
             Hoist => ("licm", hoist_invariants(current, budget)?),
         };
