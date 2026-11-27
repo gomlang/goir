@@ -1,0 +1,111 @@
+package goir_anf;
+
+use ecosystem::goir as ir;
+use ecosystem::goir::abi;
+use gomlc::repr;
+use std::bytes;
+use std::crypto::hash;
+
+impl Lowerer {
+    // Exported because Go runtime adapters may invoke this entry asynchronously.
+    fn callback(self: Lowerer, t: repr::Type) -> Result[ir::FuncRef, ir::Error] {
+        let sig = call_signature(t)?;
+        let parts = Vec::new();
+        for ty in sig.parameter_types() {
+            parts.push(abi::go_type(ty));
+        }
+        parts.push("/");
+        for ty in sig.result_types() {
+            parts.push(abi::go_type(ty));
+        }
+        let name = "GomlCallback" + hash::sha256(bytes::Bytes::from_string(parts.join(",")));
+        if let Some(f) = self.runtime.thunks.get(name) {
+            return Ok(f)
+        }
+        let target = self.module.declare(name, sig)?;
+        let b = ir::Builder::for_function(target)?;
+        let p = b.parameters(b.entry())?;
+        let code = b.load(ir::Type::FuncPtr(sig), p[0], 0, 8, ir::MemExtend::Exact, heap_flags())?;
+        let env = b.load(ir::Type::GcRef, p[0], 8, 8, ir::MemExtend::Exact, heap_flags())?;
+        let args = Vec::from_array([env]);
+        for i in 1..p.len() {
+            args.push(p[i]);
+        }
+        b.ret(b.call_indirect(sig, code, args)?)?;
+        self.module.define(target, b.finish()?)?;
+        self.runtime.thunks.insert(name, target);
+        Ok(target)
+    }
+
+    fn static_cell(self: Lowerer, name: string, cell: repr::Type) -> Result[ir::Value, ir::Error] {
+        let declared = match cell {
+            Named { name } => name,
+            _ => return Err(unsupported("static type " + repr::diagnostic_type_text(cell))),
+        };
+        let instance = self.instances.get(declared).ok_or(
+            unsupported("unknown static layout " + declared),
+        )?;
+        if instance.base_name != "OnceCell" || instance.args.len() != 1 {
+            return Err(unsupported("static type " + declared))
+        }
+        let ty = abi::go_type(native_type(instance.args[0])?);
+        let var_name = "GomlStatic" + hash::sha256(bytes::Bytes::from_string(name));
+        let sig = ir::Signature::new(Vec::new(), Vec::from_array([ir::Type::GcRef]))?;
+        if self.runtime.static_names.get(name).is_none() {
+            self.runtime.static_names.insert(name, true);
+            self.runtime.declarations.push("var " + var_name + "=gomlNewOnce[" + ty + "]()");
+        }
+        Ok(
+            self.runtime_call(sig, Vec::new(), "return (*byte)(unsafe.Pointer(" + var_name + "))")?[0],
+        )
+    }
+}
+
+fn once_runtime() -> string {
+    \\type gomlOnce[T any] struct {
+    \\    mu sync.Mutex
+    \\    ready *sync.Cond
+    \\    owner uint64
+    \\    state uint8
+    \\    value T
+    \\}
+    \\func gomlNewOnce[T any]() *gomlOnce[T] {
+    \\    c := new(gomlOnce[T])
+    \\    c.ready = sync.NewCond(&c.mu)
+    \\    return c
+    \\}
+    \\func gomlThreadID() uint64 {
+    \\    var b [64]byte
+    \\    n := runtime.Stack(b[:], false)
+    \\    var id uint64
+    \\    for i:=len("goroutine "); i<n && b[i]>='0' && b[i]<='9';i++ {
+    \\        id = id*10+uint64(b[i]-'0')
+    \\    }
+    \\    return id
+    \\}
+    \\func gomlOnceGet[T any](c *gomlOnce[T], init func() T) T {
+    \\    c.mu.Lock()
+    \\    for c.state != 2 {
+    \\        owner := gomlThreadID()
+    \\        if c.state == 1 {
+    \\            if c.owner == owner { c.mu.Unlock(); panic("recursive OnceCell initialization") }
+    \\            c.ready.Wait()
+    \\            continue
+    \\        }
+    \\        c.state,c.owner=1,owner
+    \\        c.mu.Unlock()
+    \\        ok:=false
+    \\        defer func(){
+    \\            if !ok { c.mu.Lock(); c.state,c.owner=0,0; c.ready.Broadcast(); c.mu.Unlock() }
+    \\        }()
+    \\        v:=init()
+    \\        c.mu.Lock()
+    \\        c.state,c.owner,c.value=2,0,v
+    \\        c.ready.Broadcast()
+    \\        ok=true
+    \\    }
+    \\    v:=c.value
+    \\    c.mu.Unlock()
+    \\    return v
+    \\}
+}

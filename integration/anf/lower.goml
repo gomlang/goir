@@ -47,6 +47,8 @@ struct Join {
 }
 
 struct Lowerer {
+    statics: HashMap[string, repr::Type],
+    instances: HashMap[string, repr::TypeInstance],
     constants: HashMap[string, repr::ConstExpr],
     runtime: Runtime,
     local: bool,
@@ -69,7 +71,10 @@ impl Lowerer {
                     Some(target) => self.named_closure(target),
                     None => match self.constants.get(name) {
                         Some(e) => self.constant(e),
-                        None => Err(error),
+                        None => match self.statics.get(name) {
+                            Some(t) => self.static_cell(name, t),
+                            None => Err(error),
+                        },
                     },
                 },
             },
@@ -186,6 +191,16 @@ impl Lowerer {
                 } else {
                     Ok(results[0])
                 }
+            },
+            Go { closure, .. } => {
+                let callback = self.callback(anf::imm_type(closure))?;
+                let v = self.immediate(scope, closure)?;
+                self.runtime_call(
+                    ir::Signature::new(Vec::from_array([ir::Type::GcRef]), Vec::new())?,
+                    Vec::from_array([v]),
+                    "go " + callback.name() + "(a0)",
+                )?;
+                b.bconst(false)
             },
             PackClosure { environment, apply, .. } => self.closure(
                 self.symbols.get(apply).ok_or(
@@ -307,6 +322,14 @@ pub fn lower_with_runtime(file: anf::File) -> Result[NativeModule, ir::Error] {
     let m = ir::ModuleBuilder::with_function_limit(65536)?;
     let symbols = HashMap::new();
     let tags = HashMap::new();
+    let statics = HashMap::new();
+    for s in file.statics {
+        statics.insert(s.name, s.ty);
+    }
+    let instances = HashMap::new();
+    for t in file.type_instances {
+        instances.insert(t.name, t);
+    }
     let constants = HashMap::new();
     for c in file.constants {
         constants.insert(c.name, c.value);
@@ -314,6 +337,7 @@ pub fn lower_with_runtime(file: anf::File) -> Result[NativeModule, ir::Error] {
     let runtime = Runtime {
         hooks: Vec::new(),
         codecs: HashMap::new(),
+        static_names: HashMap::new(),
         host: HashMap::new(),
         allocators: HashMap::new(),
         declarations: Vec::new(),
@@ -347,6 +371,8 @@ pub fn lower_with_runtime(file: anf::File) -> Result[NativeModule, ir::Error] {
             scope.locals.push((name, var));
         }
         let l = Lowerer {
+            statics,
+            instances,
             constants,
             runtime,
             local: local_aggregates(f),
@@ -371,8 +397,9 @@ pub fn lower_with_runtime(file: anf::File) -> Result[NativeModule, ir::Error] {
             runtime: if runtime.declarations.is_empty() {
                 ""
             } else {
-                "import (\"unsafe\"; \"fmt\")\n" + standard_support(runtime)
+                "import (\"unsafe\"; \"fmt\"; \"runtime\"; \"sync\")\n" + standard_support(runtime)
                     + "\nvar _ unsafe.Pointer\nvar _=fmt.Print\ntype gomlNativeMap[K comparable,V any] struct{ values map[K]V; seen map[K]bool; order []K }\n"
+                    + once_runtime() + "\n"
                     + runtime.declarations.join("\n")
                     + "\n"
             },

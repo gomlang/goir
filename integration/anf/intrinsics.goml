@@ -134,6 +134,104 @@ impl Lowerer {
         }
         let s = "(*(*string)(unsafe.Pointer(a0)))";
         let other = "(*(*string)(unsafe.Pointer(a1)))";
+        if key == "compiler.missing" {
+            return self.runtime_call(sig, values, "panic(*(*string)(unsafe.Pointer(a0)))")
+        }
+        if key == "once_cell.new" {
+            let name = match ret {
+                Named { name } => name,
+                _ => return Err(unsupported("new OnceCell type")),
+            };
+            let t = self.instances.get(name).ok_or(unsupported("missing OnceCell type " + name))?;
+            let native = abi::go_type(native_type(t.args[0])?);
+            return self.runtime_call(
+                sig,
+                values,
+                "return (*byte)(unsafe.Pointer(gomlNewOnce[" + native + "]()))",
+            )
+        }
+        if key == "once_cell.get_or_init" {
+            let native = abi::go_type(native_type(ret)?);
+            let f = self.callback(params[1])?;
+            let expr = if sig.result_types().is_empty() {
+                f.name() + "(a1);return false"
+            } else {
+                "return " + f.name() + "(a1)"
+            };
+            let invoke = "gomlOnceGet((*gomlOnce[" + native + "])(unsafe.Pointer(a0)),func() "
+                + native
+                + " { "
+                + expr
+                + " })";
+            let body = if sig.result_types().is_empty() {
+                invoke
+            } else {
+                "return " + invoke
+            };
+            return self.runtime_call(sig, values, body)
+        }
+        if key == "array.get" {
+            let (len, t) = match params[0] {
+                Array { len, elem } => (len, abi::go_type(native_type(elem)?)),
+                _ => return Err(unsupported("array.get type")),
+            };
+            let code = "if uint64(a1)>=" + len.to_string()
+                + "{panic(\"array index out of bounds\")}; return *(*"
+                + t
+                + ")(unsafe.Add(unsafe.Pointer(a0),8*a1))";
+            return self.runtime_call(sig, values, code)
+        }
+        if key == "vec.from_array" || key == "hashmap.from_array" {
+            let (len, elem) = match params[0] {
+                Array { len, elem } => (len, elem),
+                _ => return Err(unsupported("expected a fixed-size array")),
+            };
+            if key == "vec.from_array" {
+                let t = abi::go_type(native_type(elem)?);
+                let code = "v:=make([]" + t + "," + len.to_string() + ");for i:=range v{v[i]=*(*"
+                    + t
+                    + ")(unsafe.Add(unsafe.Pointer(a0),8*i))};return (*byte)(unsafe.Pointer(&v))";
+                return self.runtime_call(sig, values, code)
+            }
+            let (k, v) = match ret {
+                HashMap { key, value } => (key, value),
+                _ => return Err(unsupported("map array result")),
+            };
+            let k = abi::go_type(native_type(k)?);
+            let v = abi::go_type(native_type(v)?);
+            let map = map_code("hashmap.new", ret)?;
+            let key = if let HashMap { key: repr::Type::String, .. } = ret {
+                "*(*string)(unsafe.Pointer(keyWord))"
+            } else {
+                "keyWord"
+            };
+            let create = map.replace("return (*byte)(unsafe.Pointer(m))", "");
+            let code = create + ";for i:=0;i<" + len.to_string()
+                + ";i++{r:=*(*unsafe.Pointer)(unsafe.Add(unsafe.Pointer(a0),8*i));keyWord:=*(*"
+                + k
+                + ")(r);key:="
+                + key
+                + ";value:=*(*"
+                + v
+                + ")(unsafe.Add(r,8));if !m.seen[key]{m.order=append(m.order,key);m.seen[key]=true};m.values[key]=value};return (*byte)(unsafe.Pointer(m))";
+            return self.runtime_call(sig, values, code)
+        }
+        if key == "hashmap.get_or_insert_with" || key == "hashmap.update" {
+            let t = match params[0] {
+                HashMap { value, .. } => abi::go_type(native_type(value)?),
+                _ => return Err(unsupported(key)),
+            };
+            let f = self.callback(params[2])?;
+            let code = if key == "hashmap.get_or_insert_with" {
+                let pre = map_code("hashmap.get", params[0])?.split("r:=new")[0];
+                pre + "if ok{return v}; v=" + f.name()
+                    + "(a2); if !m.seen[k]{m.order=append(m.order,k);m.seen[k]=true};m.values[k]=v;return v"
+            } else {
+                let parts = map_code("hashmap.get", params[0])?.split("r:=new");
+                parts[0] + "if ok{v=" + f.name() + "(a2,v);m.values[k]=v};r:=new" + parts[1]
+            };
+            return self.runtime_call(sig, values, code)
+        }
         if key.starts_with("hashmap.") {
             let container = if params.is_empty() {
                 ret

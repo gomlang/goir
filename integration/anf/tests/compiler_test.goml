@@ -203,3 +203,25 @@ fn filesystem_runtime_preserves_bytes_and_structured_error() -> () {
             + "((*byte)(unsafe.Pointer(&p)))};if err:=os.WriteFile(p,[]byte{0,255,127},0600);err!=nil{t.Fatal(err)};if n:=run();n!=3{t.Fatal(n)};os.Remove(p);if n:=run();n>=0{t.Fatal(n)}}",
     );
 }
+
+#[test]
+fn static_once_cell_calls_native_initializer_once() -> () {
+    let source = "static COUNT: OnceCell[i64] = OnceCell::new();\nfn value(x:i64)->i64 {COUNT.get_or_init(|| x+2)}\nfn main()->(){let _=value(13);}";
+    let f = compiler::compile_source("once.goml", source);
+    let native = match adapter::lower_with_runtime(f.anf_value) {
+        Ok(n) => n,
+        Err(e) => {
+            testing::fail(e.message);
+            return
+        },
+    };
+    let name = adapter::symbol_name("value");
+    native_oracle(
+        native.module,
+        native.runtime,
+        "package generated\nimport \"testing\"\nfunc TestOnce(t *testing.T){if got:=" + name
+            + "(13);got!=15{t.Fatal(got)};ch:=make(chan int64,32);for i:=int64(0);i<32;i++{go func(n int64){ch<-"
+            + name
+            + "(n)}(i)};for range 32{if got:=<-ch;got!=15{t.Fatal(got)}}}\n",
+    );
+}

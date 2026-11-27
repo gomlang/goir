@@ -15,6 +15,7 @@ pub struct NativeModule {
 struct Runtime {
     hooks: Vec[resources::RuntimeHook],
     codecs: HashMap[string, bool],
+    static_names: HashMap[string, bool],
     host: HashMap[string, ir::FuncRef],
     allocators: HashMap[string, ir::FuncRef],
     declarations: Vec[string],
