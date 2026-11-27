@@ -4,7 +4,10 @@ use ecosystem::goir as ir;
 use ecosystem::goir::abi;
 use gomlc::repr;
 
-fn map_code(op: string, container: repr::Type) -> Result[string, ir::Error] {
+fn map_code(op: string, container: repr::Type, discard: bool, callback: Option[ir::FuncRef]) -> Result[
+    string,
+    ir::Error,
+] {
     let (key_type, value_type) = match container {
         HashMap { key, value } => (key, value),
         _ => return Err(unsupported("expected HashMap")),
@@ -28,21 +31,54 @@ fn map_code(op: string, container: repr::Type) -> Result[string, ir::Error] {
         "k:=a1; "
     };
     let get = "v,ok:=m.values[k]; ";
-    let some = "r:=new(struct{Tag int64;Value " + element
-        + "}); if ok {r.Tag=1;r.Value=v};return (*byte)(unsafe.Pointer(r))";
+    let result = if discard {
+        "_ = "
+    } else {
+        "return "
+    };
+    let some = if discard {
+        "_ = v; _ = ok"
+    } else {
+        "r:=new(struct{Tag int64;Value " + element
+            + "}); if ok {r.Tag=1;r.Value=v};return (*byte)(unsafe.Pointer(r))"
+    };
+    let allocate = "m:=&" + t + "{values:make(map[" + key + "]" + element + "),seen:make(map[" + key
+        + "]bool)}";
     let put = "if _,seen:=m.seen[k]; !seen {m.order=append(m.order,k); m.seen[k]=true};m.values[k]=a2; ";
     match op {
-        "hashmap.new" => Ok(
-            "m:=&" + t + "{values:make(map[" + key + "]" + element + "),seen:make(map[" + key
-                + "]bool)};return (*byte)(unsafe.Pointer(m))",
-        ),
+        "hashmap.allocate" => Ok(allocate),
+        "hashmap.new" => Ok(allocate + ";" + result + "(*byte)(unsafe.Pointer(m))"),
+        "hashmap.get_or_insert_with" | "hashmap.update" => {
+            let f = callback.ok_or(unsupported("missing hashmap callback"))?;
+            let unit = f.signature().result_types().is_empty();
+            if op == "hashmap.update" {
+                let apply = if unit {
+                    f.name() + "(a2,v);v=false"
+                } else {
+                    "v=" + f.name() + "(a2,v)"
+                };
+                Ok(m + k + get + "if ok{" + apply + ";m.values[k]=v};" + some)
+            } else {
+                let apply = if unit {
+                    f.name() + "(a2);v=false"
+                } else {
+                    "v=" + f.name() + "(a2)"
+                };
+                Ok(
+                    m + k + get + "if !ok{" + apply
+                        + ";if !m.seen[k]{m.order=append(m.order,k);m.seen[k]=true};m.values[k]=v};"
+                        + result
+                        + "v",
+                )
+            }
+        },
         "hashmap.get" => Ok(m + k + get + some),
         "hashmap.set" => Ok(m + k + put),
         "hashmap.insert" => Ok(m + k + get + put + some),
         "hashmap.remove_value" => Ok(m + k + get + "delete(m.values,k);" + some),
         "hashmap.remove" => Ok(m + k + "delete(m.values,k)"),
-        "hashmap.contains" => Ok(m + k + "_,ok:=m.values[k];return ok"),
-        "hashmap.len" => Ok(m + "return int64(len(m.values))"),
+        "hashmap.contains" => Ok(m + k + "_,ok:=m.values[k];" + result + "ok"),
+        "hashmap.len" => Ok(m + result + "int64(len(m.values))"),
         "hashmap.entries" => {
             let pack = if key == "string" {
                 "boxed:=k; item.A=(*byte)(unsafe.Pointer(&boxed));"
@@ -57,8 +93,9 @@ fn map_code(op: string, container: repr::Type) -> Result[string, ir::Error] {
                 + element
                 + "});";
             Ok(
-                m + prefix + pack
-                    + "item.B=v;out=append(out,(*byte)(unsafe.Pointer(item)))};return (*byte)(unsafe.Pointer(&out))",
+                m + prefix + pack + "item.B=v;out=append(out,(*byte)(unsafe.Pointer(item)))};"
+                    + result
+                    + "(*byte)(unsafe.Pointer(&out))",
             )
         },
         _ => Err(unsupported("map operation " + op)),

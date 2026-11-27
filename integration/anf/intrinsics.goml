@@ -262,13 +262,12 @@ impl Lowerer {
             };
             let k = abi::go_type(native_type(k)?);
             let v = abi::go_type(native_type(v)?);
-            let map = map_code("hashmap.new", ret)?;
+            let create = map_code("hashmap.allocate", ret, false, None)?;
             let key = if let HashMap { key: repr::Type::String, .. } = ret {
                 "*(*string)(unsafe.Pointer(keyWord))"
             } else {
                 "keyWord"
             };
-            let create = map.replace("return (*byte)(unsafe.Pointer(m))", "");
             let code = create + ";for i:=0;i<" + len.to_string()
                 + ";i++{r:=*(*unsafe.Pointer)(unsafe.Add(unsafe.Pointer(a0),8*i));keyWord:=*(*"
                 + k
@@ -279,29 +278,20 @@ impl Lowerer {
                 + ")(unsafe.Add(r,8));if !m.seen[key]{m.order=append(m.order,key);m.seen[key]=true};m.values[key]=value};return (*byte)(unsafe.Pointer(m))";
             return self.runtime_call(sig, values, code)
         }
-        if key == "hashmap.get_or_insert_with" || key == "hashmap.update" {
-            let t = match params[0] {
-                HashMap { value, .. } => abi::go_type(native_type(value)?),
-                _ => return Err(unsupported(key)),
-            };
-            let f = self.callback(params[2])?;
-            let code = if key == "hashmap.get_or_insert_with" {
-                let pre = map_code("hashmap.get", params[0])?.split("r:=new")[0];
-                pre + "if ok{return v}; v=" + f.name()
-                    + "(a2); if !m.seen[k]{m.order=append(m.order,k);m.seen[k]=true};m.values[k]=v;return v"
-            } else {
-                let parts = map_code("hashmap.get", params[0])?.split("r:=new");
-                parts[0] + "if ok{v=" + f.name() + "(a2,v);m.values[k]=v};r:=new" + parts[1]
-            };
-            return self.runtime_call(sig, values, code)
-        }
         if key.starts_with("hashmap.") {
             let container = if params.is_empty() {
                 ret
             } else {
                 params[0]
             };
-            return self.runtime_call(sig, values, map_code(key, container)?)
+            let callback: Option[ir::FuncRef] = if key == "hashmap.get_or_insert_with"
+                || key == "hashmap.update" {
+                Some(self.callback(params[2])?)
+            } else {
+                None
+            };
+            let code = map_code(key, container, sig.result_types().is_empty(), callback)?;
+            return self.runtime_call(sig, values, code)
         }
         let mut code = match key {
             "core.string_hash" => "s:=" + s
