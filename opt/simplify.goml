@@ -277,19 +277,7 @@ fn simplify_fixed_point(function: ir::VerifiedFunction, budget: Ref[isize]) -> R
 }
 
 fn progress_size(function: ir::Function) -> isize {
-    let blocks = function.blocks();
-    let mut count = function.value_count() + blocks.len();
-    for block in blocks {
-        match block.terminator {
-            Option::Some(ir::Terminator::Branch(_, _, _)) | Option::Some(ir::Terminator::BrTable {
-                ..,
-            }) => {
-                count = count + 1;
-            },
-            _ => (),
-        }
-    }
-    count
+    function.value_count() + function.block_count() + function.branch_count()
 }
 
 fn fold_roundtrip(

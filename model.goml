@@ -1023,3 +1023,72 @@ impl Debug for Instruction {
         value_list(self.results) + " = " + operation_text(self.operation)
     }
 }
+
+impl Function {
+    pub fn branch_count(self: Function) -> isize {
+        let mut count = 0;
+        for block in self.body {
+            match block.terminator {
+                Some(Terminator::Branch(_, _, _)) | Some(Terminator::BrTable { .. }) => {
+                    count += 1;
+                },
+                _ => (),
+            }
+        }
+        count
+    }
+}
+
+impl BlockView {
+    pub fn id(self: BlockView) -> Block {
+        self.data.id
+    }
+
+    pub fn parameter_count(self: BlockView) -> isize {
+        self.data.parameters.len()
+    }
+
+    pub fn terminator_location(self: BlockView) -> Option[SourceLoc] {
+        self.data.terminator_location
+    }
+
+    pub fn successor_count(self: BlockView) -> isize {
+        match self.data.terminator {
+            Some(Terminator::Jump(_)) => 1,
+            Some(Terminator::Branch(_, _, _)) => 2,
+            Some(Terminator::BrTable { targets, .. }) => 1 + targets.len(),
+            _ => 0,
+        }
+    }
+
+    pub fn successor_target(self: BlockView, index: isize) -> Result[Block, Error] {
+        if index < 0 || index >= self.successor_count() {
+            return Err(error(ErrorKind::InvalidHandle, "invalid successor index"))
+        }
+        match self.data.terminator {
+            Some(Terminator::Jump(e)) => Ok(e.target),
+            Some(Terminator::Branch(_, yes, no)) => Ok(
+                if index == 0 {
+                    yes.target
+                } else {
+                    no.target
+                },
+            ),
+            Some(Terminator::BrTable { default, targets, .. }) => Ok(
+                if index == 0 {
+                    default.target
+                } else {
+                    targets[index - 1].target
+                },
+            ),
+            _ => Err(error(ErrorKind::ControlFlow, "missing successor")),
+        }
+    }
+
+    pub fn jump_target(self: BlockView) -> Option[Block] {
+        match self.data.terminator {
+            Some(Terminator::Jump(e)) => Some(e.target),
+            _ => None,
+        }
+    }
+}

@@ -172,12 +172,14 @@ pub fn verify(function: Function) -> Result[(), Error] {
                 require_type(function, instruction.results[result], types[result])?;
             }
         }
-        let term = block.terminator.ok_or(
-            error(ErrorKind::ControlFlow, f"block{index} has no terminator"),
-        )?;
+        let term = match block.terminator {
+            Some(term) => term,
+            None => return Err(error(ErrorKind::ControlFlow, f"block{index} has no terminator")),
+        };
         check_terminator(function, term)?;
-        for edge in successors(term) {
-            outgoing[index].push(edge.target.slot);
+        let view = BlockView { data: block };
+        for pos in 0..view.successor_count() {
+            outgoing[index].push(view.successor_target(pos)?.index());
         }
     }
     for defined in definitions {
@@ -199,8 +201,15 @@ pub fn verify(function: Function) -> Result[(), Error] {
             }
         }
         let term = block.terminator.ok_or(error(ErrorKind::ControlFlow, "missing terminator"))?;
+        if let Jump(edge) = term {
+            for value in edge.arguments {
+                charge(remaining)?;
+                check_use(function, value, block.id, block.instructions.len(), dominators)?;
+            }
+            continue
+        }
         let used = match term {
-            Return(values) => copy_vec(values),
+            Return(values) => values,
             Branch(condition, _, _) | BrTable { index: condition, .. } => Vec::from_array(
                 [condition],
             ),

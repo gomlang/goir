@@ -33,7 +33,7 @@ impl DominatorTree {
 }
 
 fn index_array(count: isize, initial: isize) -> Vec[isize] {
-    let result = Vec::new();
+    let result = Vec::with_capacity(count);
     for _ in 0..count {
         result.push(initial);
     }
@@ -125,6 +125,24 @@ pub fn dominator_tree(outgoing: Vec[Vec[isize]], budget: Ref[isize]) -> Result[D
         return Result::Err(error(ErrorKind::LimitExceeded, "dominator graph exceeds work budget"))
     }
     budget.set(budget.get() - count);
+    // A forward chain already has its complete dominator tree in block order.
+    // Check it without allocating the incoming and link-eval workspaces.
+    let mut chain = outgoing[count - 1].is_empty();
+    for i in 0..count - 1 {
+        if !chain || outgoing[i].len() != 1 || outgoing[i][0] != i + 1 {
+            chain = false;
+            break
+        }
+    }
+    if chain {
+        let parent = Vec::with_capacity(count);
+        let order = Vec::with_capacity(count);
+        for i in 0..count {
+            parent.push(i - 1);
+            order.push(i);
+        }
+        return Ok(DominatorTree { parent, start: order, end: index_array(count, count), order })
+    }
     let incoming: Vec[Vec[isize]] = Vec::new();
     for _ in 0..count {
         incoming.push(Vec::new());

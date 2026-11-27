@@ -12,29 +12,30 @@ fn merge_chains(checked: ir::VerifiedFunction, budget: Ref[isize]) -> Result[
     if function.block_count() < 2 {
         return Result::Ok(checked)
     }
-    let blocks = function.blocks();
+    let count = function.block_count();
     let counts = Vec::new();
     let absorbed = Vec::new();
     let next = Vec::new();
-    for _ in blocks {
+    for _ in 0..count {
         counts.push(0);
         absorbed.push(false);
         next.push(-1);
     }
-    for block in blocks {
+    for i in 0..count {
+        let view = function.block_view(i)?;
         spend(budget)?;
-        for edge in ir::successors(terminator(block)?) {
+        for pos in 0..view.successor_count() {
             spend(budget)?;
-            counts[edge.target.index()] += 1;
+            counts[view.successor_target(pos)?.index()] += 1;
         }
     }
     let mut changed = false;
-    for block in blocks {
-        if let Jump(edge) = terminator(block)? {
-            let target = edge.target.index();
+    for i in 0..count {
+        if let Some(dest) = function.block_view(i)?.jump_target() {
+            let target = dest.index();
             if counts[target] == 1 {
                 absorbed[target] = true;
-                next[block.id.index()] = target;
+                next[i] = target;
                 changed = true;
             }
         }
@@ -49,19 +50,20 @@ fn merge_chains(checked: ir::VerifiedFunction, budget: Ref[isize]) -> Result[
         aliases.push(Option::None);
         constants.push(Option::None);
     }
-    for block in blocks {
-        let target = next[block.id.index()];
-        if target >= 0 {
-            if let Jump(edge) = terminator(block)? {
+    for i in 0..count {
+        let target = next[i];
+        if target >= 0 && function.block_view(target)?.parameter_count() > 0 {
+            let parameters = function.block_view(target)?.parameters();
+            if let Some(ir::Terminator::Jump(edge)) = function.block_view(i)?.terminator() {
                 for i in 0..edge.arguments.len() {
                     spend(budget)?;
-                    aliases[blocks[target].parameters[i].index()] = Option::Some(edge.arguments[i]);
+                    aliases[parameters[i].index()] = Option::Some(edge.arguments[i]);
                 }
             }
         }
     }
     let output = Vec::new();
-    for head in 0..blocks.len() {
+    for head in 0..count {
         if absorbed[head] {
             continue
         }
@@ -69,8 +71,9 @@ fn merge_chains(checked: ir::VerifiedFunction, budget: Ref[isize]) -> Result[
         let mut current = head;
         loop {
             spend(budget)?;
-            let block = blocks[current];
-            for instruction in block.instructions {
+            let block = function.block_view(current)?;
+            for pos in 0..block.instruction_count() {
+                let instruction = block.instruction(pos)?;
                 spend(budget)?;
                 instructions.push(
                     ir::Instruction {
@@ -83,12 +86,19 @@ fn merge_chains(checked: ir::VerifiedFunction, budget: Ref[isize]) -> Result[
             if next[current] < 0 {
                 output.push(
                     ir::BlockData {
-                        terminator_location: block.terminator_location,
-                        id: blocks[head].id,
-                        parameters: blocks[head].parameters,
+                        terminator_location: block.terminator_location(),
+                        id: function.block_view(head)?.id(),
+                        parameters: function.block_view(head)?.parameters(),
                         instructions,
                         terminator: Option::Some(
-                            resolve_term(terminator(block)?, aliases, constants, budget)?,
+                            resolve_term(
+                                block.terminator().ok_or(
+                                    ir::error(ir::ErrorKind::ControlFlow, "missing terminator"),
+                                )?,
+                                aliases,
+                                constants,
+                                budget,
+                            )?,
                         ),
                     },
                 );
