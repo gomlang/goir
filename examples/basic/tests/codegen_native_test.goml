@@ -263,6 +263,7 @@ fn typed_corpus() -> Vec[TypedCases] {
         cases.push(values);
     }
     corpus.push(TypedCases { function: typed_rotation(), cases });
+    corpus.push(float_unary_corpus());
     corpus.extend(typed_edge_corpus());
     corpus.extend(memory_optimizer_corpus());
     corpus
@@ -385,6 +386,11 @@ fn native_i32_f64_stack_slots_and_float_edges_match_interpreter() -> () {
             if item.function.name() == "IntegerToFloat" {
                 lines.push(
                     "if r0 != float64(tc.p0) || r1 != float64(uint32(tc.p0)) || r2 != float64(tc.p1) || r3 != float64(uint64(tc.p1)) { t.Fatal(index, r0, r1, r2, r3) }",
+                );
+            }
+            if item.function.name() == "FloatUnary" {
+                lines.push(
+                    "for i,w := range []float64{-tc.p0,math.Abs(tc.p0),math.Sqrt(tc.p0),math.Floor(tc.p0),math.Ceil(tc.p0),math.Trunc(tc.p0),math.RoundToEven(tc.p0)} { got := [...]float64{r0,r1,r2,r3,r4,r5,r6}[i]; if math.Float64bits(got) != math.Float64bits(w) && !(math.IsNaN(got) && math.IsNaN(w)) { t.Fatalf(\"case %d op %d: %x want %x\", index,i,math.Float64bits(got),math.Float64bits(w)) } }",
                 );
             }
             if item.function.name() == "Floating" {

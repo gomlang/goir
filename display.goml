@@ -87,6 +87,7 @@ fn operation_text(operation: Operation) -> string {
         Select(condition, yes, no) => f"select v{condition.slot}, v{yes.slot}, v{no.slot}",
         FloatBinary(op, left, right) => op.name() + f" v{left.slot}, v{right.slot}",
         FloatCompare(cc, left, right) => "fcmp " + cc.name() + f" v{left.slot}, v{right.slot}",
+        FloatUnary(op, value) => op.name() + f" v{value.slot}",
         Unary(op, value) => op.name() + f" v{value.slot}",
         Convert(conversion, value) => conversion.name() + f" v{value.slot}",
         StackLoad(slot) => f"stack_load slot{slot.slot}",
@@ -165,6 +166,20 @@ impl TrapCode {
             DivisionByZero => "division_by_zero",
             BoundsOutOfRange => "bounds_out_of_range",
             NullDereference => "null_dereference",
+        }
+    }
+}
+
+impl FloatUnaryOp {
+    pub fn name(self: FloatUnaryOp) -> string {
+        match self {
+            Neg => "fneg",
+            Abs => "fabs",
+            Sqrt => "fsqrt",
+            Ceil => "fceil",
+            Floor => "ffloor",
+            Trunc => "ftrunc",
+            Nearest => "fnearest",
         }
     }
 }

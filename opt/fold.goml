@@ -189,6 +189,12 @@ fn fold(function: ir::Function, operation: ir::Operation, constants: Vec[Option[
             ),
             _ => Replacement::Keep,
         },
+        FloatUnary(op, value) => match constants[value.index()] {
+            Some(input) => Replacement::Constant(
+                ir::datum_from_bits(ir::Type::F64, ir::float_unary(op, input.bits())),
+            ),
+            None => Replacement::Keep,
+        },
         Unary(op, value) => match constants[value.index()] {
             Option::Some(input) => match ir::evaluate_unary(op, input) {
                 Result::Ok(output) => Replacement::Constant(output),

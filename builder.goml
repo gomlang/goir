@@ -178,6 +178,10 @@ impl Builder {
         self.ins(Operation::FloatCompare(cc, left, right))
     }
 
+    pub fn funary(self: Builder, op: FloatUnaryOp, value: Value) -> Result[Value, Error] {
+        self.ins(Operation::FloatUnary(op, value))
+    }
+
     pub fn unary(self: Builder, op: UnaryOp, value: Value) -> Result[Value, Error] {
         self.ins(Operation::Unary(op, value))
     }

@@ -63,6 +63,17 @@ pub enum FloatOp {
 }
 
 #[derive(Debug, PartialEq, Eq)]
+pub enum FloatUnaryOp {
+    Neg,
+    Abs,
+    Sqrt,
+    Ceil,
+    Floor,
+    Trunc,
+    Nearest,
+}
+
+#[derive(Debug, PartialEq, Eq)]
 pub enum FloatCC {
     Equal,
     NotEqual,
@@ -199,6 +210,7 @@ pub enum Operation {
     Select(Value, Value, Value),
     FloatBinary(FloatOp, Value, Value),
     FloatCompare(FloatCC, Value, Value),
+    FloatUnary(FloatUnaryOp, Value),
     Unary(UnaryOp, Value),
     Convert(IntConversion, Value),
     StackLoad(StackSlot),
@@ -447,7 +459,9 @@ fn check_block(function: Function, block: Block) -> Result[(), Error] {
 pub fn operands(operation: Operation) -> Vec[Value] {
     match operation {
         Constant(_) | StackLoad(_) => Vec::new(),
-        Unary(_, value) | Convert(_, value) | StackStore(_, value) => Vec::from_array([value]),
+        FloatUnary(_, value) | Unary(_, value) | Convert(_, value) | StackStore(_, value) => Vec::from_array(
+            [value],
+        ),
         Binary(_, left, right) | Compare(_, left, right) | FloatBinary(_, left, right) | FloatCompare(_, left, right) => Vec::from_array(
             [left, right],
         ),
@@ -509,6 +523,10 @@ fn operation_types(function: Function, operation: Operation) -> Result[Vec[Type]
                 _ => Type::Bool,
             };
             Result::Ok(Vec::from_array([ty]))
+        },
+        FloatUnary(_, value) => {
+            require_type(function, value, Type::F64)?;
+            Result::Ok(Vec::from_array([Type::F64]))
         },
         Unary(_, value) => {
             let ty = require_integer_pair(function, value, value)?;

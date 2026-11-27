@@ -46,6 +46,7 @@ fn evaluate(function: Function, operation: Operation, values: Vec[i64], slots: V
         } else {
             0
         },
+        FloatUnary(op, value) => float_unary(op, values[value.slot]),
         Unary(op, value) => evaluate_unary(
             op,
             datum_from_bits(function.values[value.slot].ty, values[value.slot]),

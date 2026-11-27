@@ -109,6 +109,12 @@ fn instruction(
             load(lines, right, "X1", base);
             float_compare(lines, cc);
         },
+        FloatUnary(op, input) => {
+            load(lines, input, "X0", base);
+            emit_float_unary(lines, op, serial);
+            save(lines, value.results[0], "X0", base);
+            return Ok(())
+        },
         Unary(op, input) => {
             load(lines, input, "AX", base);
             emit_unary(lines, op, function.value_type(input)?, serial);

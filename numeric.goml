@@ -1,5 +1,6 @@
 package goir;
 
+use std::math;
 use std::math::bits;
 
 impl PartialEq for Datum {
@@ -237,6 +238,40 @@ pub fn evaluate_conversion(conversion: IntConversion, value: Datum) -> Result[Da
             _ => return Result::Err(error(ErrorKind::TypeMismatch, "invalid conversion operand")),
         },
     )
+}
+
+pub fn float_unary(op: FloatUnaryOp, input: i64) -> i64 {
+    let value = float64_from_bits(input.to_u64());
+    let result = match op {
+        Neg => return input ^ (-9223372036854775807 - 1),
+        Abs => return input & 9223372036854775807,
+        Sqrt => {
+            let root = math::sqrt(value);
+            if root != root {
+                return 9221120237041090560
+            }
+            root
+        },
+        Floor => math::floor(value),
+        Ceil => math::ceil(value),
+        Trunc => math::trunc(value),
+        Nearest => {
+            let magnitude = float64_from_bits(input.to_u64() & 0x7fffffffffffffff);
+            if !(magnitude < 4503599627370496.0) {
+                return input
+            }
+            let integer = math::trunc(magnitude);
+            let tail = magnitude - integer;
+            let rounded = if tail > 0.5
+                || (tail == 0.5 && math::trunc(integer * 0.5) * 2.0 != integer) {
+                integer + 1.0
+            } else {
+                integer
+            };
+            float64_from_bits(float64_to_bits(rounded) | (input.to_u64() & 0x8000000000000000))
+        },
+    };
+    float64_to_bits(result).to_i64()
 }
 
 pub fn float_binary(op: FloatOp, left: i64, right: i64) -> i64 {

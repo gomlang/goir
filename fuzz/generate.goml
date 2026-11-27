@@ -161,7 +161,21 @@ pub fn generate(seed: u64) -> Result[Case, ir::Error] {
     } else {
         ir::FloatOp::Fmax
     };
-    let float_bits = b.bitcast(b.fbinary(float_op, picked, float_value)?)?;
+    let unary = Vec::from_array(
+        [
+            ir::FloatUnaryOp::Neg,
+            ir::FloatUnaryOp::Abs,
+            ir::FloatUnaryOp::Sqrt,
+            ir::FloatUnaryOp::Floor,
+            ir::FloatUnaryOp::Ceil,
+            ir::FloatUnaryOp::Trunc,
+            ir::FloatUnaryOp::Nearest,
+        ],
+    );
+    let combined_float = b.fbinary(float_op, picked, float_value)?;
+    let float_bits = b.bitcast(
+        b.funary(unary[(random(state) % unary.len().to_u64()).to_isize()], combined_float)?,
+    )?;
     let scrambled = b.binary(ir::BinaryOp::Xor, float_bits, counter)?;
     b.stack_store(float_slot, b.bitcast(scrambled)?)?;
     let remaining = b.binary(ir::BinaryOp::Sub, counter, one)?;

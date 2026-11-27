@@ -11,6 +11,7 @@ enum ParsedOperation {
     Call(ir::FuncRef, Vec[isize]),
     FloatBinary(ir::FloatOp, isize, isize),
     FloatCompare(ir::FloatCC, isize, isize),
+    FloatUnary(ir::FloatUnaryOp, isize),
     Unary(ir::UnaryOp, isize),
     Convert(ir::IntConversion, isize),
     StackLoad(isize),
@@ -140,6 +141,18 @@ fn instruction(cursor: Cursor, references: Vec[ir::FuncRef]) -> Result[ParsedIns
             cursor.expect(",")?;
             ParsedOperation::FloatCompare(cc, left, value_id(cursor)?)
         },
+        "fneg" | "fabs" | "fsqrt" | "ffloor" | "fceil" | "ftrunc" | "fnearest" => ParsedOperation::FloatUnary(
+            match name {
+                "fneg" => ir::FloatUnaryOp::Neg,
+                "fabs" => ir::FloatUnaryOp::Abs,
+                "fsqrt" => ir::FloatUnaryOp::Sqrt,
+                "ffloor" => ir::FloatUnaryOp::Floor,
+                "fceil" => ir::FloatUnaryOp::Ceil,
+                "ftrunc" => ir::FloatUnaryOp::Trunc,
+                _ => ir::FloatUnaryOp::Nearest,
+            },
+            value_id(cursor)?,
+        ),
         "clz" | "ctz" | "popcnt" | "bswap" => ParsedOperation::Unary(
             match name {
                 "clz" => ir::UnaryOp::Clz,
@@ -209,7 +222,9 @@ fn instruction(cursor: Cursor, references: Vec[ir::FuncRef]) -> Result[ParsedIns
 fn operation_uses(operation: ParsedOperation) -> Vec[isize] {
     match operation {
         Constant(_) | StackLoad(_) => Vec::new(),
-        Unary(_, value) | Convert(_, value) | StackStore(_, value) => Vec::from_array([value]),
+        FloatUnary(_, value) | Unary(_, value) | Convert(_, value) | StackStore(_, value) => Vec::from_array(
+            [value],
+        ),
         Binary(_, left, right) | Compare(_, left, right) | FloatBinary(_, left, right) | FloatCompare(_, left, right) => Vec::from_array(
             [left, right],
         ),
@@ -289,6 +304,7 @@ fn insert(
             resolve(values, left, line)?,
             resolve(values, right, line)?,
         ),
+        FloatUnary(op, value) => ir::Operation::FloatUnary(op, resolve(values, value, line)?),
         Unary(op, value) => ir::Operation::Unary(op, resolve(values, value, line)?),
         Convert(conversion, value) => ir::Operation::Convert(
             conversion,

@@ -1,0 +1,38 @@
+package tests;
+
+use ecosystem::goir as ir;
+use ecosystem::goir::reader;
+use ecosystem::goir::opt;
+use std::testing;
+
+#[test]
+fn float_unary_constants_roundtrip_and_fold_to_bits() -> () {
+    let negative_nan: u64 = 0xfff8000000000042;
+    for (name, input, expected) in Vec::from_array(
+        [
+            ("fneg", negative_nan, 0x7ff8000000000042),
+            ("fabs", negative_nan, 0x7ff8000000000042),
+            ("fsqrt", float64_to_bits(-1.0), 0x7ff8000000000000),
+            ("ffloor", float64_to_bits(-0.5), float64_to_bits(-1.0)),
+            ("fceil", float64_to_bits(-0.5), 0x8000000000000000),
+            ("ftrunc", float64_to_bits(-0.5), 0x8000000000000000),
+            ("fnearest", float64_to_bits(1.5), float64_to_bits(2.0)),
+            ("fnearest", float64_to_bits(2.5), float64_to_bits(2.0)),
+        ],
+    ) {
+        let source = "function Round() -> (f64) {\nblock0():\n    v0: f64 = fconst_bits "
+            + input.to_string()
+            + "\n    v1: f64 = "
+            + name
+            + " v0\n    return v1\n}\n";
+        let function = testing::expect_ok(reader::read(source), "unary IR");
+        testing::assert_eq(testing::expect_ok(ir::display(function), "display"), source);
+        let folded = testing::expect_ok(opt::simplify(function), "fold");
+        let instructions = folded.blocks()[0].instructions;
+        testing::assert_eq(instructions.len(), 1);
+        match instructions[0].operation {
+            Constant(value) => testing::assert_eq(value.bits().to_u64(), expected),
+            _ => testing::assert(false),
+        }
+    }
+}

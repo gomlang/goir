@@ -1,0 +1,67 @@
+package amd64;
+
+use ecosystem::goir as ir;
+
+fn emit_float_unary(lines: Vec[string], op: ir::FloatUnaryOp, serial: Ref[isize]) -> () {
+    let label = serial.get();
+    serial.set(label + 1);
+    match op {
+        Neg | Abs => {
+            lines.push("    MOVQ X0, AX");
+            let opcode = if op == ir::FloatUnaryOp::Neg {
+                "BTCQ"
+            } else {
+                "BTRQ"
+            };
+            lines.push(f"    {opcode} $63, AX");
+            lines.push("    MOVQ AX, X0");
+        },
+        Sqrt => {
+            lines.push("    SQRTSD X0, X0");
+            lines.push("    UCOMISD X0, X0");
+            lines.push(f"    JPC unary_done{label}");
+            lines.push("    MOVQ $9221120237041090560, AX");
+            lines.push("    MOVQ AX, X0");
+            lines.push(f"unary_done{label}:");
+        },
+        Ceil | Floor | Trunc | Nearest => {
+            lines.push("    MOVQ X0, DX");
+            lines.push("    MOVQ DX, AX");
+            lines.push("    SHLQ $1, AX");
+            lines.push("    SHRQ $53, AX");
+            // At and above 2^52 the input is already integral, infinite or NaN.
+            lines.push("    CMPQ AX, $1075");
+            lines.push(f"    JGE unary_done{label}");
+            if op == ir::FloatUnaryOp::Nearest {
+                lines.push("    CVTSD2SQ X0, AX");
+            } else {
+                lines.push("    CVTTSD2SQ X0, AX");
+            }
+            if op == ir::FloatUnaryOp::Floor || op == ir::FloatUnaryOp::Ceil {
+                lines.push("    CVTSQ2SD AX, X1");
+                lines.push("    UCOMISD X1, X0");
+                let skip = if op == ir::FloatUnaryOp::Floor {
+                    "JCC"
+                } else {
+                    "JLS"
+                };
+                let adjust = if op == ir::FloatUnaryOp::Floor {
+                    "DECQ"
+                } else {
+                    "INCQ"
+                };
+                lines.push(f"    {skip} unary_integral{label}");
+                lines.push(f"    {adjust} AX");
+                lines.push(f"unary_integral{label}:");
+            }
+            lines.push("    CVTSQ2SD AX, X0");
+            // Conversion through an integer loses the sign of a zero result.
+            lines.push("    SHRQ $63, DX");
+            lines.push("    SHLQ $63, DX");
+            lines.push("    MOVQ X0, AX");
+            lines.push("    ORQ DX, AX");
+            lines.push("    MOVQ AX, X0");
+            lines.push(f"unary_done{label}:");
+        },
+    }
+}

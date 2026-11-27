@@ -187,6 +187,11 @@ fn lower_source(source: ir::Function) -> Result[Function, ir::Error] {
                         left: reg(identity, left, source)?,
                         right: reg(identity, right, source)?,
                     },
+                    FloatUnary(op, value) => Instruction::FloatUnary {
+                        dst,
+                        op,
+                        value: reg(identity, value, source)?,
+                    },
                     Unary(op, value) => Instruction::Unary {
                         dst,
                         op,
@@ -358,6 +363,11 @@ fn map_instruction(instruction: Instruction, mapping: Vec[isize]) -> Instruction
             condition: map_reg(condition, mapping),
             yes: map_reg(yes, mapping),
             no: map_reg(no, mapping),
+        },
+        FloatUnary { dst, op, value } => Instruction::FloatUnary {
+            dst: map_reg(dst, mapping),
+            op,
+            value: map_reg(value, mapping),
         },
         Unary { dst, op, value } => Instruction::Unary {
             dst: map_reg(dst, mapping),

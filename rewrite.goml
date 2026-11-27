@@ -51,6 +51,9 @@ fn rewritten_operation(
                 rewritten_value(source, values, right)?,
             ),
         ),
+        FloatUnary(op, value) => Ok(
+            Operation::FloatUnary(op, rewritten_value(source, values, value)?),
+        ),
         Unary(op, value) => Result::Ok(
             Operation::Unary(op, rewritten_value(source, values, value)?),
         ),

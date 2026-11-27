@@ -156,6 +156,11 @@ pub enum Instruction {
         yes: Reg,
         no: Reg,
     },
+    FloatUnary {
+        dst: Reg,
+        op: ir::FloatUnaryOp,
+        value: Reg,
+    },
     Unary {
         dst: Reg,
         op: ir::UnaryOp,
@@ -193,10 +198,10 @@ impl Instruction {
             } | Lea { dst, .. } | Compare { dst, .. } | Select { dst, .. } | FloatBinary { dst, .. } | FloatCompare {
                 dst,
                 ..,
-            } | FloatSelect { dst, .. } | Unary { dst, .. } | Convert { dst, .. } | StackLoad {
+            } | FloatSelect { dst, .. } | FloatUnary { dst, .. } | Unary { dst, .. } | Convert {
                 dst,
                 ..,
-            } => Vec::from_array([dst]),
+            } | StackLoad { dst, .. } => Vec::from_array([dst]),
             StackStore { .. } => Vec::new(),
             Call { results, .. } => copy_vec(results),
         }
@@ -236,6 +241,7 @@ impl Instruction {
             FloatSelect { .. } => Vec::from_array(
                 [Constraint::Any, Constraint::Fixed(FixedReg::X0), Constraint::Fixed(FixedReg::X1)],
             ),
+            FloatUnary { .. } => Vec::from_array([Constraint::Fixed(FixedReg::X0)]),
             Unary { .. } => Vec::from_array([Constraint::Fixed(FixedReg::AX)]),
             Convert { .. } | StackStore { .. } => Vec::from_array([Constraint::Any]),
             Call { .. } => {
@@ -270,7 +276,7 @@ impl Instruction {
             ),
             Unary { .. } | Compare { .. } | FloatCompare { .. } => Constraint::Fixed(FixedReg::AX),
             Select { .. } => Constraint::Reuse(1),
-            FloatSelect { .. } => Constraint::Fixed(FixedReg::X0),
+            FloatUnary { .. } | FloatSelect { .. } => Constraint::Fixed(FixedReg::X0),
             Call { .. } => Constraint::Any,
             _ => Constraint::Register,
         };
@@ -288,6 +294,14 @@ impl Instruction {
                 [Clobber::Flags, Clobber::Fixed(FixedReg::AX), Clobber::Fixed(FixedReg::CX)],
             ),
             Immediate { .. } | Lea { .. } | StackLoad { .. } | Convert { .. } => Vec::new(),
+            FloatUnary { .. } => Vec::from_array(
+                [
+                    Clobber::Flags,
+                    Clobber::Fixed(FixedReg::AX),
+                    Clobber::Fixed(FixedReg::DX),
+                    Clobber::Fixed(FixedReg::X1),
+                ],
+            ),
             Unary { .. } => Vec::from_array(
                 [Clobber::Flags, Clobber::Fixed(FixedReg::CX), Clobber::Fixed(FixedReg::DX)],
             ),
@@ -340,10 +354,10 @@ impl Instruction {
             BinaryImmediate { left, .. } | BinaryStack { left, .. } | FloatBinaryStack { left, .. } => Vec::from_array(
                 [left],
             ),
-            Unary { value, .. } | Lea { value, .. } | Convert { value, .. } | StackStore {
+            FloatUnary { value, .. } | Unary { value, .. } | Lea { value, .. } | Convert {
                 value,
                 ..,
-            } => Vec::from_array([value]),
+            } | StackStore { value, .. } => Vec::from_array([value]),
             Select { condition, yes, no, .. } | FloatSelect { condition, yes, no, .. } => Vec::from_array(
                 [condition, yes, no],
             ),

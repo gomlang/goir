@@ -160,6 +160,7 @@ fn allocated_instruction(
             lines.push("    MOVQ X1, X0");
             lines.push(f"select_done{label}:");
         },
+        FloatUnary { op, .. } => emit_float_unary(lines, op, serial),
         Unary { op, dst, .. } => emit_unary(lines, op, function.register_type(dst)?, serial),
         Convert { op, value, .. } => emit_conversion(
             lines,

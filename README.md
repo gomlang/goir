@@ -180,6 +180,10 @@ is NaN; not-equal is true. Positive and negative zero compare equal. Arithmetic
 NaN payloads are unspecified; constants, selections and copies preserve bits.
 `fmin` and `fmax` propagate either NaN as a canonical quiet NaN. For mixed
 signed zeroes, the minimum is negative zero and the maximum is positive zero.
+`funary` supports `Neg`, `Abs`, `Sqrt`, `Floor`, `Ceil`, `Trunc` and `Nearest`.
+Negation and absolute value operate on the sign bit. Square root returns a
+canonical quiet NaN for negative nonzero inputs and NaNs. Integral rounding
+preserves signed zero, infinity and NaN payloads. Nearest rounds ties to even.
 `select` takes already-computed SSA values and does not evaluate a branch lazily.
 
 `Datum::bits()` and `datum_from_bits(type, bits)` expose scalar bit patterns.
