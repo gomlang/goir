@@ -1,0 +1,96 @@
+package nativeasm;
+
+use ecosystem::goir as ir;
+
+fn xreg(s:string)->Result[isize,ir::Error] {
+    let names=Vec::from_array(["AX","CX","DX","BX","SP","BP","SI","DI"]);
+    let low=Vec::from_array(["AL","CL","DL","BL","SPL","BPL","SIL","DIL"]);
+    for i in 0..8 {if s==names[i] || s==low[i]{return Ok(i)}}
+    if let Some(n)=regnum(s,"R",16){return Ok(n)}
+    if let Some(n)=regnum(s,"X",16){return Ok(n)}
+    Err(invalid("x86 register "+s))
+}
+
+struct RM {mode:isize, rm:isize, sib:Option[u8],disp:i64,width:isize,extension:isize}
+
+fn rm(s:string)->Result[RM,ir::Error] {
+    if !s.contains("(") {
+        let r=xreg(s)?;
+        return Ok(RM{mode:3,rm:r&7,sib:None,disp:0,width:0,extension:r>>3})
+    }
+    let m=memory(s)?;
+    let b=xreg(m.base)?;
+    let disp=m.displacement;
+    if disp < -2147483648 || disp>2147483647{return Err(invalid("x86 disp32"))}
+    let mode=if disp==0 && b&7!=5{0}else if disp>=-128 && disp<=127{1}else{2};
+    let mut extension=b>>3;
+    let mut sib:Option[u8]=None;
+    if m.index.is_some()|| b&7==4{
+        let i=match m.index {Some(r)=>xreg(r)?,None=>4};
+        if i==4 && m.index.is_some(){return Err(invalid("SP cannot be an x86 index"))}
+        let scale=match m.scale {1=>0,2=>1,4=>2,_=>3};
+        sib=Some(((scale<<6)|((i&7)<<3)|(b&7)).to_u8());
+        extension|=(i>>3)<<1;
+    }
+    Ok(RM{mode,rm:if sib.is_some(){4}else{b&7},sib,disp,width:if mode==0{0}else if mode==1{1}else{4},extension})
+}
+
+fn modrm(out:Vec[u8],reg:isize,x:RM)->() {
+    out.push(((x.mode<<6)|((reg&7)<<3)|x.rm).to_u8());
+    if let Some(s)=x.sib{out.push(s);}
+    put(out,x.disp.to_u64(),x.width);
+}
+
+// Prefix, REX, opcode map and ModR/M form one instruction in architectural order.
+fn xinst(out:Vec[u8],prefix:u8,w:bool,code:u32,reg:isize,src:string)->Result[(),ir::Error] {
+    let x=rm(src)?;
+    if prefix!=0{out.push(prefix);}
+    let ext=(if w{8}else{0})|((reg>>3)<<2)|x.extension;
+    if ext!=0 || ((code==0x88||code==0x8a) && (reg>=4 || (x.mode==3 && x.rm>=4))){out.push((64|ext).to_u8());}
+    if code>65535{out.push((code>>16).to_u8());}
+    if code>255{out.push((code>>8).to_u8());}
+    out.push(code.to_u8());
+    modrm(out,reg,x);
+    Ok(())
+}
+
+fn xcc(s:string)->Option[u8]{
+    match s {
+        "EQ"|"E"=>Some(4),"NE"=>Some(5),"CS"|"LO"=>Some(2),"CC"|"HS"=>Some(3),"LS"=>Some(6),"HI"=>Some(7),
+        "MI"=>Some(8),"PL"|"NS"=>Some(9),"PS"=>Some(10),"PC"=>Some(11),"LT"=>Some(12),"GE"=>Some(13),"LE"=>Some(14),"GT"=>Some(15),_=>None,
+    }
+}
+
+fn xmov(out:Vec[u8],width:isize,src:string,dst:string)->Result[(),ir::Error] {
+    let w=width==8;
+    let prefix:u8=if width==2{0x66}else{0};
+    let xm=src.starts_with("X");
+    let xd=dst.starts_with("X");
+    if src.starts_with("$"){
+        let k=number(src)?;
+        if w && (k < -2147483648 || k>2147483647) || (width<8 && !dst.contains("(")) {
+            let reg=xreg(dst)?;
+            let wide=w&&(k<0 || k.to_u64()>0xffffffff);
+            if prefix!=0{out.push(prefix);}
+            if wide || reg>=8{out.push((64|(if wide{8}else{0})|(reg>>3)).to_u8());}
+            out.push(((if width==1{0xb0}else{0xb8})|(reg&7)).to_u8());
+            put(out,k.to_u64(),if w && !wide{4}else{width});
+        }else{
+            xinst(out,prefix,w,if width==1{0xc6}else{0xc7},0,dst)?;
+            put(out,k.to_u64(),if w{4}else{width});
+        }
+    }else if xm||xd{
+        if width==4{if xd{xinst(out,0x66,false,0x0f6e,xreg(dst)?,src)?;}else{xinst(out,0x66,false,0x0f7e,xreg(src)?,dst)?;}return Ok(())}
+        if width!=8{return Err(invalid("XMM integer move width"))}
+        if xd {
+            if xm||src.contains("("){xinst(out,0xf3,false,0x0f7e,xreg(dst)?,src)?;}
+            else{xinst(out,0x66,true,0x0f6e,xreg(dst)?,src)?;}
+        }else if dst.contains("("){xinst(out,0x66,false,0x0fd6,xreg(src)?,dst)?;}
+        else{xinst(out,0x66,true,0x0f7e,xreg(src)?,dst)?;}
+    }else if src.contains("(") {
+        xinst(out,prefix,w,if width==1{0x8a}else{0x8b},xreg(dst)?,src)?;
+    }else{
+        xinst(out,prefix,w,if width==1{0x88}else{0x89},xreg(src)?,dst)?;
+    }
+    Ok(())
+}

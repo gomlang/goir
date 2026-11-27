@@ -1,0 +1,87 @@
+package main
+
+import (
+	"bytes"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"os/exec"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+func main() {
+	arch := os.Args[1]
+	data, err := os.ReadFile(arch + ".txt")
+	must(err)
+	rows := strings.Split(strings.TrimSpace(string(data)), "\n")
+	ops := []string{"TEXT ·NativeAsmOracle(SB),4|512,$0-0"}
+	var want [][]byte
+	for _, row := range rows {
+		code, line, ok := strings.Cut(row, " ")
+		if !ok {
+			panic(row)
+		}
+		if code == "??" {
+			code = ""
+		}
+		bs, err := hex.DecodeString(code)
+		must(err)
+		want = append(want, bs)
+		ops = append(ops, "    "+line)
+	}
+	ops = append(ops, "    RET", "")
+	must(os.WriteFile("oracle.s", []byte(strings.Join(ops, "\n")), 0600))
+	cmd := exec.Command("go", "tool", "asm", "-S", "-o", "oracle.o", "oracle.s")
+	cmd.Env = append(os.Environ(), "GOARCH="+arch)
+	listing, err := cmd.CombinedOutput()
+	if err != nil {
+		panic(string(listing))
+	}
+	addr := regexp.MustCompile(`^\s+0x([0-9a-f]+) +\d+ +\(.*oracle.s:(\d+)\)\s+`)
+	dump := regexp.MustCompile(`^\s+0x[0-9a-f]+ ((?:[0-9a-f]{2} ){1,16}) `)
+	var raw []byte
+	offsets := map[int]int{}
+	for _, line := range strings.Split(string(listing), "\n") {
+		if m := addr.FindStringSubmatch(line); m != nil {
+			pos, err := strconv.ParseInt(m[1], 16, 32)
+			must(err)
+			i, err := strconv.Atoi(m[2])
+			must(err)
+			if _, found := offsets[i]; !found {
+				offsets[i] = int(pos)
+			}
+		} else if m := dump.FindStringSubmatch(line); m != nil {
+			b, err := hex.DecodeString(strings.ReplaceAll(m[1], " ", ""))
+			must(err)
+			raw = append(raw, b...)
+		}
+	}
+	var mismatch []byte
+	for i, expected := range want {
+		lo, ok := offsets[i+2]
+		if !ok {
+			panic("missing instruction offset: " + ops[i+1])
+		}
+		hi, ok := offsets[i+3]
+		if !ok {
+			panic("missing next offset: " + ops[i+1])
+		}
+		if !bytes.Equal(expected, raw[lo:hi]) {
+			mismatch = fmt.Appendf(mismatch, "%s: %s got %x want %x\n", arch, ops[i+1], expected, raw[lo:hi])
+		}
+	}
+	if len(mismatch) > 0 {
+		os.WriteFile("mismatch-"+arch+".txt", mismatch, 0600)
+		if len(mismatch) > 2000 {
+			mismatch = mismatch[:2000]
+		}
+		panic(string(mismatch))
+	}
+}
+func must(err error) {
+	if err != nil {
+		panic(err)
+	}
+}

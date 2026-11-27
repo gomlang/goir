@@ -1,0 +1,101 @@
+package nativeasm;
+
+// Architectural opcodes with all variable register and condition fields cleared.
+
+fn arm_binary_opcode(op: string) -> Option[u32] {
+    match op {
+        "ADD" => Some(0x8b000000),
+        "SUB" => Some(0xcb000000),
+        "SUBS" => Some(0xeb000000),
+        "MUL" => Some(0x9b007c00),
+        "SDIV" => Some(0x9ac00c00),
+        "UDIV" => Some(0x9ac00800),
+        "AND" => Some(0x8a000000),
+        "ORR" => Some(0xaa000000),
+        "EOR" => Some(0xca000000),
+        "LSL" => Some(0x9ac02000),
+        "LSR" => Some(0x9ac02400),
+        "ASR" => Some(0x9ac02800),
+        "ROR" => Some(0x9ac02c00),
+        "RORW" => Some(0x1ac02c00),
+        "FADDS" => Some(0x1e202800),
+        "FSUBS" => Some(0x1e203800),
+        "FMULS" => Some(0x1e200800),
+        "FDIVS" => Some(0x1e201800),
+        "FMINS" => Some(0x1e205800),
+        "FMAXS" => Some(0x1e204800),
+        "FADDD" => Some(0x1e602800),
+        "FSUBD" => Some(0x1e603800),
+        "FMULD" => Some(0x1e600800),
+        "FDIVD" => Some(0x1e601800),
+        "FMIND" => Some(0x1e605800),
+        "FMAXD" => Some(0x1e604800),
+        _ => None,
+    }
+}
+
+fn arm_unary_opcode(op: string) -> Option[u32] {
+    match op {
+        "FNEGS" => Some(0x1e214000),
+        "FABSS" => Some(0x1e20c000),
+        "FSQRTS" => Some(0x1e21c000),
+        "FRINTPS" => Some(0x1e24c000),
+        "FRINTNS" => Some(0x1e244000),
+        "FRINTMS" => Some(0x1e254000),
+        "FRINTZS" => Some(0x1e25c000),
+        "SCVTFS" => Some(0x9e220000),
+        "UCVTFS" => Some(0x9e230000),
+        "FCVTZSS" => Some(0x9e380000),
+        "FCVTZUS" => Some(0x9e390000),
+        "FCVTSD" => Some(0x1e22c000),
+        "FNEGD" => Some(0x1e614000),
+        "FABSD" => Some(0x1e60c000),
+        "FSQRTD" => Some(0x1e61c000),
+        "FRINTPD" => Some(0x1e64c000),
+        "FRINTND" => Some(0x1e644000),
+        "FRINTMD" => Some(0x1e654000),
+        "FRINTZD" => Some(0x1e65c000),
+        "SCVTFD" => Some(0x9e620000),
+        "UCVTFD" => Some(0x9e630000),
+        "FCVTZSD" => Some(0x9e780000),
+        "FCVTZUD" => Some(0x9e790000),
+        "FCVTDS" => Some(0x1e624000),
+        "CLZ" => Some(0xdac01000),
+        "RBIT" => Some(0xdac00000),
+        "REV" => Some(0xdac00c00),
+        "MOVB" => Some(0x93401c00),
+        "MOVBU" => Some(0xd3401c00),
+        "MOVH" => Some(0x93403c00),
+        "MOVHU" => Some(0xd3403c00),
+        "MOVW" => Some(0x93407c00),
+        "MOVWU" => Some(0x2a0003e0),
+        "FMOVD" => Some(0x1e604000),
+        _ => None,
+    }
+}
+
+fn arm_fcmp_opcode(op: string) -> Option[u32] {
+    match op {
+        "FCMPS" => Some(0x1e202000),
+        "FCMPD" => Some(0x1e602000),
+        _ => None,
+    }
+}
+
+fn arm_select_opcode(op: string) -> Option[u32] {
+    match op {
+        "FCSELS" => Some(0x1e200c00),
+        "FCSELD" => Some(0x1e600c00),
+        "CSEL" => Some(0x9a800000),
+        _ => None,
+    }
+}
+
+fn arm_vector_opcode(op: string) -> Option[u32] {
+    match op {
+        "VCNT" => Some(0x0e205800),
+        "VUADDLV" => Some(0x2e303800),
+        "VMOV" => Some(0x0e023c00),
+        _ => None,
+    }
+}

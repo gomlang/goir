@@ -1,0 +1,132 @@
+package tests;
+
+use ecosystem::goir as ir;
+use ecosystem::goir::isa;
+use ecosystem::goir::target;
+use ecosystem::goir::mach;
+use ecosystem::goir::abi;
+use ecosystem::goir::regalloc;
+use ecosystem::goir::nativeasm;
+use std::bytes;
+use std::encoding::hex;
+use std::fs;
+use std::testing;
+
+fn oracle_instruction(line: string, arch: mach::Architecture) -> Option[string] {
+    let s = line.trim();
+    if s == "" || s.starts_with("//") || s.starts_with("#") || s.ends_with(":")
+        || s.contains("(SB)") {
+        return None
+    }
+    let op = s.split(" ")[0];
+    if op == "RET" || op == "CALL" || op.starts_with("J") || op == "B" || op.starts_with("CB")
+        || op.starts_with("TB")
+        || (arch == mach::Architecture::Arm64 && op.starts_with("B"))
+        || op == "TEXT"
+        || op == "PCALIGN"
+        || op == "PCDATA"
+        || op == "FUNCDATA"
+        || op == "NO_LOCAL_POINTERS"
+        || s.contains(";") {
+        return None
+    }
+    if !s.contains("(FP)") {
+        return Some(s)
+    }
+    let args = Vec::new();
+    for arg in s.byte_slice(op.len(), s.len()).trim().split(",") {
+        let v = arg.trim();
+        if v.ends_with("(FP)") {
+            let parts = v.split("+");
+            if parts.len() != 2 {
+                return None
+            }
+            args.push(
+                parts[1].replace(
+                    "(FP)",
+                    if arch == mach::Architecture::Arm64 {
+                        "(RSP)"
+                    } else {
+                        "(SP)"
+                    },
+                ),
+            );
+        } else {
+            args.push(v);
+        }
+    }
+    Some(op + " " + args.join(", "))
+}
+
+#[test]
+fn nativeasm_instruction_bytes_match_go_tool_asm_for_typed_corpus() -> () {
+    let dir = "_artifact/nativeasm-oracle";
+    testing::assert_ok(fs::create_dir_all(dir));
+    let prefix = if fs::is_dir("examples/basic") {
+        "examples/basic/"
+    } else {
+        ""
+    };
+    testing::assert_ok(
+        fs::write_file_structured(
+            dir + "/oracle.go",
+            testing::expect_ok(
+                fs::read_file_structured(prefix + "tests/data/nativeasm_oracle.go.txt"),
+                "byte oracle",
+            ),
+        ),
+    );
+    let b = ir::ModuleBuilder::new();
+    for item in typed_corpus() {
+        let r = testing::expect_ok(
+            b.declare(item.function.name(), item.function.signature()),
+            "declare",
+        );
+        testing::assert_ok(b.define(r, item.function));
+    }
+    let m = testing::expect_ok(b.finish(), "typed module");
+    for arch in Vec::from_array([mach::Architecture::Amd64, mach::Architecture::Arm64]) {
+        let seen: HashMap[string, bool] = HashMap::new();
+        let cases = Vec::new();
+        let base = target::TargetIsa::for_platform(abi::OperatingSystem::Linux, arch);
+        let profiles = Vec::from_array([base]);
+        if arch == mach::Architecture::Amd64 {
+            profiles.push(
+                target::TargetIsa { cpu_features: target::CpuLevel::V3.features(), ..base },
+            );
+        }
+        for profile in profiles {
+            for module in Vec::from_array([m, profile_module(), calls_module(false)]) {
+                for quota in Vec::from_array([0, 1, 7]) {
+                    let pkg = testing::expect_ok(
+                        isa::emit_module(
+                            "generated",
+                            module,
+                            profile,
+                            regalloc::Options::uniform(quota),
+                            regalloc::Algorithm::Global,
+                        ),
+                        "emit assembly",
+                    );
+                    for raw in pkg.assembly.split("\n") {
+                        if let Some(line) = oracle_instruction(raw, arch) {
+                            if seen.get(line).is_none() {
+                                seen.insert(line, true);
+                                match nativeasm::encode_instruction(arch, line) {
+                                    Ok(code) => cases.push(
+                                        hex::encode(bytes::Bytes::from_vec(code)) + " " + line,
+                                    ),
+                                    Err(_) => cases.push("?? " + line),
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        testing::assert_ok(
+            fs::write_file_structured(dir + "/" + arch.name() + ".txt", cases.join("\n") + "\n"),
+        );
+        let _ = run_go(dir, Vec::from_array(["run", "oracle.go", arch.name()]));
+    }
+}

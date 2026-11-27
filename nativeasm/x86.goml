@@ -1,0 +1,322 @@
+package nativeasm;
+
+use ecosystem::goir as ir;
+
+fn x86(out: Vec[u8], op: string, a: Vec[string]) -> Result[(), ir::Error] {
+    match op {
+        "RET" => {
+            out.push(0xc3);
+            return Ok(())
+        },
+        "UD2" => {
+            out.extend(Vec::from_array([15, 11]));
+            return Ok(())
+        },
+        "CQO" => {
+            out.extend(Vec::from_array([72, 153]));
+            return Ok(())
+        },
+        "CDQ" => {
+            out.push(153);
+            return Ok(())
+        },
+        "STOSB" => {
+            out.push(0xaa);
+            return Ok(())
+        },
+        "REP;" => if a == Vec::from_array(["STOSB"]) {
+            out.extend(Vec::from_array([0xf3, 0xaa]));
+            return Ok(())
+        },
+        "BYTE" | "LONG" | "QUAD" => if a.len() == 1 {
+            put(
+                out,
+                number(a[0])?.to_u64(),
+                if op == "BYTE" {
+                    1
+                } else if op == "LONG" {
+                    4
+                } else {
+                    8
+                },
+            );
+            return Ok(())
+        },
+        _ => (),
+    }
+    if op.starts_with("SET") && a.len() == 1 {
+        let cc = xcc(op.byte_slice(3, op.len())).ok_or(invalid(op))?;
+        return xinst(out, 0, false, 0x0f90 | cc.to_u32(), 0, a[0])
+    }
+    if (op == "JMP" || op == "CALL") && a.len() == 1 {
+        return xinst(
+            out,
+            0,
+            false,
+            0xff,
+            if op == "JMP" {
+                4
+            } else {
+                2
+            },
+            a[0],
+        )
+    }
+    if op.starts_with("CMOV") && op.len() > 5 && a.len() == 2 {
+        let cc = xcc(op.byte_slice(5, op.len())).ok_or(invalid(op))?;
+        return xinst(out, 0, op.byte_get(4) == 81, 0x0f40 | cc.to_u32(), xreg(a[1])?, a[0])
+    }
+    if xfloat(out, op, a)? {
+        return Ok(())
+    }
+    if a.len() == 2 {
+        match op {
+            "MOVBQSX" | "MOVBQZX" | "MOVWQSX" | "MOVWQZX" | "MOVLQSX" => {
+                let code: u32 = match op {
+                    "MOVBQSX" => 0x0fbe,
+                    "MOVBQZX" => 0x0fb6,
+                    "MOVWQSX" => 0x0fbf,
+                    "MOVWQZX" => 0x0fb7,
+                    _ => 0x63,
+                };
+                return xinst(out, 0, true, code, xreg(a[1])?, a[0])
+            },
+            _ => (),
+        }
+    }
+    if op.len() < 2 {
+        return Err(invalid(op))
+    }
+    let size = match op.byte_get(op.len() - 1) {
+        81 => 8,
+        76 => 4,
+        87 => 2,
+        66 => 1,
+        _ => return Err(invalid(op)),
+    };
+    let name = op.byte_slice(0, op.len() - 1);
+    let pre: u8 = if size == 2 {
+        0x66
+    } else {
+        0
+    };
+    let wide = size == 8;
+    if name == "MOV" && a.len() == 2 {
+        return xmov(out, size, a[0], a[1])
+    }
+    if a.len() == 1 {
+        let r = a[0];
+        if name == "BSWAP" {
+            let id = xreg(r)?;
+            if wide || id >= 8 {
+                out.push(
+                    (64
+                        | (if wide {
+                            8
+                        } else {
+                            0
+                        })
+                        | (id >> 3)).to_u8(),
+                );
+            }
+            out.push(15);
+            out.push((0xc8 + (id & 7)).to_u8());
+            return Ok(())
+        }
+        let (code, sub): (u32, isize) = match name {
+            "INC" => (0xff, 0),
+            "DEC" => (0xff, 1),
+            "NEG" => (0xf7, 3),
+            "NOT" => (0xf7, 2),
+            "MUL" => (0xf7, 4),
+            "DIV" => (0xf7, 6),
+            "IDIV" => (0xf7, 7),
+            _ => return Err(invalid(op)),
+        };
+        return xinst(out, pre, wide, code, sub, r)
+    }
+    if a.len() != 2 {
+        return Err(invalid(op))
+    }
+    let src = a[0];
+    let dst = a[1];
+    if name == "LEA" {
+        return xinst(out, pre, wide, 0x8d, xreg(dst)?, src)
+    }
+    if name == "IMUL" {
+        if src.starts_with("$") {
+            let k = number(src)?;
+            let small = k >= -128 && k <= 127;
+            xinst(
+                out,
+                pre,
+                wide,
+                if small {
+                    0x6b
+                } else {
+                    0x69
+                },
+                xreg(dst)?,
+                dst,
+            )?;
+            put(
+                out,
+                k.to_u64(),
+                if small {
+                    1
+                } else {
+                    4
+                },
+            );
+            return Ok(())
+        }
+        return xinst(out, pre, wide, 0x0faf, xreg(dst)?, src)
+    }
+    if name == "POPCNT" || name == "LZCNT" || name == "TZCNT" || name == "BSR" || name == "BSF" {
+        let code: u32 = match name {
+            "POPCNT" => 0x0fb8,
+            "LZCNT" | "BSR" => 0x0fbd,
+            _ => 0x0fbc,
+        };
+        return xinst(
+            out,
+            if name == "BSF" || name == "BSR" {
+                0
+            } else {
+                0xf3
+            },
+            wide,
+            code,
+            xreg(dst)?,
+            src,
+        )
+    }
+    if name == "BTS" || name == "BTR" || name == "BTC" {
+        let sub = match name {
+            "BTS" => 5,
+            "BTR" => 6,
+            _ => 7,
+        };
+        xinst(out, pre, wide, 0x0fba, sub, dst)?;
+        out.push(number(src)?.to_u8());
+        return Ok(())
+    }
+    let count = match name {
+        "ROL" => 0,
+        "ROR" => 1,
+        "SHL" => 4,
+        "SHR" => 5,
+        "SAR" => 7,
+        _ => -1,
+    };
+    if count >= 0 {
+        if src == "CX" || src == "CL" {
+            return xinst(out, pre, wide, 0xd3, count, dst)
+        }
+        let k = number(src)?;
+        xinst(
+            out,
+            pre,
+            wide,
+            if k == 1 {
+                0xd1
+            } else {
+                0xc1
+            },
+            count,
+            dst,
+        )?;
+        if k != 1 {
+            out.push(k.to_u8());
+        }
+        return Ok(())
+    }
+    let group = match name {
+        "ADD" => 0,
+        "OR" => 1,
+        "AND" => 4,
+        "SUB" => 5,
+        "XOR" => 6,
+        "CMP" => 7,
+        "TEST" => 8,
+        _ => return Err(invalid(op)),
+    };
+    let (source, destination) = if name == "CMP" {
+        (dst, src)
+    } else {
+        (src, dst)
+    };
+    if source.starts_with("$") {
+        let k = number(source)?;
+        let small = size != 1 && group != 8 && k >= -128 && k <= 127;
+        let w = if small || size == 1 {
+            1
+        } else if size == 2 {
+            2
+        } else {
+            4
+        };
+        if !small && (destination == "AX" || destination == "AL") {
+            if pre != 0 {
+                out.push(pre);
+            }
+            if wide {
+                out.push(0x48);
+            }
+            out.push(
+                (if group == 8 {
+                    0xa8
+                } else {
+                    group * 8 + 4
+                }
+                    + (if size == 1 {
+                        0
+                    } else {
+                        1
+                    })).to_u8(),
+            );
+        } else {
+            let code: u32 = if group == 8 {
+                if size == 1 {
+                    0xf6
+                } else {
+                    0xf7
+                }
+            } else if small {
+                0x83
+            } else if size == 1 {
+                0x80
+            } else {
+                0x81
+            };
+            xinst(out, pre, wide, code, group & 7, destination)?;
+        }
+        put(out, k.to_u64(), w);
+        return Ok(())
+    }
+    if group == 8 {
+        return xinst(
+            out,
+            pre,
+            wide,
+            if size == 1 {
+                0x84
+            } else {
+                0x85
+            },
+            xreg(source)?,
+            destination,
+        )
+    }
+    let base = (group * 8
+        + (if size == 1 {
+            0
+        } else {
+            1
+        })).to_u32();
+    if source.contains("(") {
+        xinst(out, pre, wide, base + 2, xreg(destination)?, source)
+    } else {
+        xinst(out, pre, wide, base, xreg(source)?, destination)
+    }
+}

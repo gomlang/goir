@@ -1,0 +1,89 @@
+package nativeasm;
+
+use ecosystem::goir as ir;
+
+fn bitmask(width:isize)->u64 {let max:u64=0xffffffffffffffff; max>>(64-width)}
+
+// Logical immediates are repetitions of an element containing one rotated run of ones.
+fn logical(bits:u64)->Option[u32] {
+    let mut width=2;
+    while width<=64 {
+        let mask=bitmask(width);
+        let element=bits&mask;
+        let mut repeated=element;
+        let mut used=width;
+        while used<64 {repeated |= repeated << used;used*=2;}
+        if repeated==bits && element!=0 && element!=mask {
+            let mut ones=0;
+            for i in 0..width {if (element>>i)&1!=0 {ones+=1;}}
+            let run=bitmask(ones);
+            for rot in 0..width {
+                if ((run>>rot)|(run<<(width-rot)))&mask==element {
+                    let n:u32=if width==64 {1}else{0};
+                    let s=((-2*width)|(ones-1)).to_u32()&63;
+                    return Some((n<<22)|(rot.to_u32()<<16)|(s<<10))
+                }
+            }
+        }
+        width*=2;
+    }
+    None
+}
+
+fn arm_constant(out:Vec[u8],value:i64,dst:u32)->() {
+    if value==0 {word(out,0xaa1f03e0|dst);return}
+    let bits=value.to_u64();
+    let fields=Vec::new();
+    let mut zero=0;
+    let mut ones=0;
+    for i in 0..4 {
+        let v=((bits>>(16*i))&65535).to_u32();
+        fields.push(v);
+        if v==0 {zero+=1;}
+        if v==65535 {ones+=1;}
+    }
+    if let Some(mask)=logical(bits) {
+        let add_imm=value>=0 && (value<=4095 || (bits&4095==0 && (bits>>12)<=4095));
+        if add_imm || (zero<3 && ones<3) {word(out,0xb20003e0|mask|dst);return}
+    }
+    if zero<2 && ones<2 {
+        for i in 0..4 {
+            let half=65535.to_u64()<<(16*i);
+            for rotation in Vec::from_array([16,32]) {
+                let rotated=(bits<<rotation)|(bits>>(64-rotation));
+                if let Some(mask)=logical((bits&~half)|(rotated&half)) {
+                    word(out,0xb20003e0|mask|dst);
+                    word(out,0xf2800000|(i.to_u32()<<21)|(fields[i]<<5)|dst);
+                    return
+                }
+            }
+        }
+    }
+    let inverted=ones>zero;
+    let blank:u32=if inverted {65535}else{0};
+    let mut first=true;
+    for i in 0..4 {
+        if fields[i]!=blank || (i==0 && ones==4) {
+            let opcode:u32=if first {if inverted{0x92800000}else{0xd2800000}}else{0xf2800000};
+            let n=if first && inverted {fields[i]^65535}else{fields[i]};
+            word(out,opcode|(i.to_u32()<<21)|(n<<5)|dst);
+            first=false;
+        }
+    }
+}
+
+fn add_imm(out:Vec[u8],op:string,value:i64,src:u32,dst:u32)->Result[(),ir::Error] {
+    let minus=op=="SUB"||op=="SUBS"||op=="CMP";
+    let flags=op=="SUBS"||op=="CMP";
+    let imm=if value<0 {0.to_u64()-value.to_u64()}else{value.to_u64()};
+    let opcode:u32=0x91000000|(if minus!=(value<0){0x40000000}else{0})|(if flags{0x20000000}else{0});
+    if imm<=4095 || (imm&4095==0 && imm>>12<=4095) {
+        let encoded=if imm<=4095 {imm.to_u32()<<10}else{(1<<22)|((imm>>12).to_u32()<<10)};
+        word(out,opcode|encoded|(src<<5)|dst);
+    }else{
+        arm_constant(out,value,27);
+        let opreg:u32=if minus {if flags {0xeb000000}else{0xcb000000}}else{0x8b000000};
+        word(out,opreg|(27<<16)|(src<<5)|dst);
+    }
+    Ok(())
+}
