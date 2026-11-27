@@ -2,12 +2,18 @@ package tests;
 
 use ecosystem::goir::reader;
 use std::testing;
+use std::encoding::hex;
 
 #[test]
 fn version_one_snapshots_roundtrip_and_detect_corruption() -> () {
     let text = "goir 1\nmodule {\n}\n";
     let module = testing::expect_ok(reader::read_module(text), "versioned text");
     let binary = testing::expect_ok(reader::snapshot(module), "write");
+    let golden = testing::expect_ok(
+        hex::decode("474f4952010000000b000000e0a1172b6d6f64756c65207b0a7d0a"),
+        "historical version 1",
+    ).to_vec();
+    testing::assert(binary == golden);
     let restored = testing::expect_ok(reader::restore(binary), "restore");
     testing::assert_eq(testing::expect_ok(reader::versioned_module_text(restored), "text"), text);
     testing::assert(testing::expect_ok(reader::snapshot(restored), "binary again") == binary);
