@@ -189,23 +189,38 @@ fn expire(state: BlockState, position: isize, later: bool) -> () {
     }
 }
 
-fn state_for_block(planner: Planner, block: mach::Block) -> Result[BlockState, ir::Error] {
-    let current: Vec[Option[Location]] = Vec::new();
-    let uses: Vec[Vec[isize]] = Vec::new();
+fn new_block_state(count: isize, pool: isize, budget: Ref[isize]) -> Result[BlockState, ir::Error] {
+    let current = Vec::new();
+    let uses = Vec::new();
     let cursors = Vec::new();
     let saved = Vec::new();
-    for _ in 0..planner.function.register_count() {
-        spend(planner.budget)?;
+    for _ in 0..count {
+        spend(budget)?;
         current.push(Option::None);
         uses.push(Vec::new());
         cursors.push(0);
         saved.push(false);
     }
     let lanes = Vec::new();
-    for _ in 0..planner.pool {
+    for _ in 0..pool {
         lanes.push(Option::None);
     }
-    let state = BlockState { current, lanes, uses, cursors, saved };
+    Ok(BlockState { current, lanes, uses, cursors, saved })
+}
+
+fn prepare_block(planner: Planner, block: mach::Block, state: BlockState) -> Result[(), ir::Error] {
+    for lane in 0..state.lanes.len() {
+        state.lanes[lane] = None;
+    }
+    // All block inputs, outputs, definitions and uses have a local live interval.
+    for interval in planner.live.local_ranges[block.index] {
+        spend(planner.budget)?;
+        let i = interval.reg.index();
+        state.current[i] = None;
+        state.uses[i].clear();
+        state.cursors[i] = 0;
+        state.saved[i] = false;
+    }
     for reg in planner.live.live_in(block.index)? {
         set_location(state, reg, planner.canonical[reg.index()]);
         state.saved[reg.index()] = match planner.canonical[reg.index()] {
@@ -232,7 +247,7 @@ fn state_for_block(planner: Planner, block: mach::Block) -> Result[BlockState, i
     for reg in planner.live.live_out(block.index)? {
         state.uses[reg.index()].push(block.instructions.len() + 1);
     }
-    Result::Ok(state)
+    Result::Ok(())
 }
 
 fn call_plan(planner: Planner, state: BlockState, instruction: mach::Instruction, position: isize) -> Result[
@@ -459,13 +474,14 @@ fn allocate_plan(
     let constants = constants_for(function);
     let pool = pool_size(function, options)?;
     let blocks = Vec::new();
+    let state = new_block_state(function.register_count(), pool, budget)?;
+    let local = if algorithm == Algorithm::Global {
+        copy_vec(canonical)
+    } else {
+        canonical
+    };
     for block in function.blocks() {
         spend(budget)?;
-        let local = if algorithm == Algorithm::Global {
-            copy_vec(canonical)
-        } else {
-            canonical
-        };
         if algorithm == Algorithm::Global {
             for placement in placements[block.index] {
                 local[placement.reg.index()] = placement.location;
@@ -484,7 +500,7 @@ fn allocate_plan(
             constants,
             weights,
         };
-        let state = state_for_block(planner, block)?;
+        prepare_block(planner, block, state)?;
         let instructions = Vec::new();
         for position in 0..block.instructions.len() {
             spend(budget)?;

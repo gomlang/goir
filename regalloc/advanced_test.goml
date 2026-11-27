@@ -217,3 +217,22 @@ fn sparse_block_liveness_charges_for_present_values() -> () {
         }
     }
 }
+
+#[test]
+fn split_planning_charges_block_local_values_once() -> () {
+    let b = testing::expect_ok(ir::Builder::new("LongChain", Vec::new(), Vec::new()), "builder");
+    for i in 0..512 {
+        testing::expect_ok(b.iconst(i.to_i64()), "constant");
+        let next = testing::expect_ok(b.append_block(Vec::new()), "next block");
+        testing::assert_ok(b.jump(next, Vec::new()));
+        testing::assert_ok(b.switch_to(next));
+    }
+    testing::assert_ok(b.ret(Vec::new()));
+    let machine = testing::expect_ok(mach::lower(testing::expect_ok(b.finish(), "IR")), "machine");
+    let options = Options { max_steps: 100000, ..Options::uniform(1) };
+    let allocation = testing::expect_ok(
+        allocate_with_algorithm(machine, options, Algorithm::LinearScan),
+        "bounded allocation",
+    );
+    testing::assert_ok(check(allocation));
+}
