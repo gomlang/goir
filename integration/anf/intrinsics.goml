@@ -221,6 +221,18 @@ impl Lowerer {
             };
             return self.runtime_call(sig, values, body)
         }
+        if key == "array.repeat" || key == "array.set" {
+            let Array { len, elem } = ret else {
+                return Err(unsupported(key + " expects array result"))
+            };
+            let storage = native_array_storage(len, native_type(elem)?);
+            let setup = if key == "array.repeat" {
+                "r:=new(" + storage + ");for i:=range r {r[i].v=a0}"
+            } else {
+                "r:=new(" + storage + ");*r=*(*" + storage + ")(unsafe.Pointer(a0));r[a1].v=a2"
+            };
+            return self.runtime_call(sig, values, setup + ";return (*byte)(unsafe.Pointer(r))")
+        }
         if key == "array.get" {
             let (len, t) = match params[0] {
                 Array { len, elem } => (len, abi::go_type(native_type(elem)?)),

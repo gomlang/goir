@@ -299,3 +299,20 @@ fn discarded_index_still_checks_vector_bounds() -> () {
             + "(2)}",
     );
 }
+
+#[test]
+fn fixed_array_update_preserves_original_and_checks_bounds() -> () {
+    let source = "fn sample(x:u8,n:isize)->isize {let a=[x;5];let mut b=a; b[n]=x+1; a[n].to_isize()*10+b[n].to_isize()}\nfn main()->(){let _=sample(3,1);}";
+    let f = compiler::compile_source("arrays.goml", source);
+    let n = testing::expect_ok(adapter::lower_with_runtime(f.anf_value), "lower array update");
+    let symbol = adapter::symbol_name("sample");
+    native_oracle(
+        n.module,
+        n.runtime,
+        "package generated\nimport \"testing\"\nfunc TestValue(t *testing.T){for i:=range int64(5){if got:="
+            + symbol
+            + "(3,i);got!=34{t.Fatal(got)}};defer func(){if recover()==nil{t.Fatal(\"missing bounds panic\")}}();"
+            + symbol
+            + "(3,5)}",
+    );
+}

@@ -171,13 +171,7 @@ impl Lowerer {
             },
             Array { len, elem } => {
                 let el = native_type(elem)?;
-                let pad = 8 - el.memory_bytes();
-                let padding = if pad == 0 {
-                    ""
-                } else {
-                    f";_ [{pad}]byte"
-                };
-                let storage = f"[{len}]struct" + "{v " + abi::go_type(el) + padding + "}";
+                let storage = native_array_storage(len, el);
                 let c = self.codec(elem, encode)?;
                 body = if encode {
                     "x:=new(" + storage + ");for i,a:=range v{x[i].v=" + c

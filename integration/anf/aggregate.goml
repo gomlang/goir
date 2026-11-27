@@ -4,6 +4,17 @@ use gomlc::anf;
 use gomlc::ast;
 use gomlc::repr;
 use ecosystem::goir as ir;
+use ecosystem::goir::abi;
+
+fn native_array_storage(len: isize, element: ir::Type) -> string {
+    let pad = 8 - element.memory_bytes();
+    let padding = if pad == 0 {
+        ""
+    } else {
+        f";_ [{pad}]byte"
+    };
+    f"[{len}]struct" + "{v " + abi::go_type(element) + padding + "}"
+}
 
 // Acyclic call-free functions returning scalars cannot retain an address in
 // another frame. Each allocation site executes at most once per invocation.
