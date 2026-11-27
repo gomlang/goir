@@ -103,7 +103,7 @@ pub fn emit_module_for_target_with_algorithm(
             target_package(arm64::emit_module_with_algorithm(name, module, options, algorithm)?),
         )
     }
-    emit_target_module(name, module, options, algorithm, target)
+    emit_target_module(name, module, Some(options), algorithm, target)
 }
 
 fn emit_selected(allocation: regalloc::Allocation, lines: Vec[string]) -> Result[

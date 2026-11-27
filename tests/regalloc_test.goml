@@ -77,6 +77,16 @@ fn machine_snapshots_and_allocation_handles_remain_isolated() -> () {
         ).kind,
         ir::ErrorKind::LimitExceeded,
     );
+    testing::assert_eq(
+        testing::expect_err(
+            regalloc::allocate_with_options(
+                first,
+                regalloc::Options { max_steps: 100000001, ..regalloc::Options::standard() },
+            ),
+            "explicit work cap",
+        ).kind,
+        ir::ErrorKind::InvalidArgument,
+    );
     testing::assert_err(amd64::emit_with_options(source, regalloc::Options::uniform(8)));
 }
 

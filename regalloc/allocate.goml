@@ -142,7 +142,7 @@ impl Allocation {
 }
 
 pub fn allocate(function: mach::Function) -> Result[Allocation, ir::Error] {
-    allocate_with_options(function, Options::standard())
+    Ok(allocate_shared(function, None, Workspace::new(), Algorithm::Global, None)?.allocation)
 }
 
 fn lane_available(live: Liveness, owners: Vec[mach::Reg], reg: mach::Reg, budget: Ref[isize]) -> Result[
@@ -202,7 +202,7 @@ pub fn allocate_profiled_with_algorithm(
     workspace: Workspace,
     algorithm: Algorithm,
 ) -> Result[ProfiledAllocation, ir::Error] {
-    allocate_shared(function, options, workspace, algorithm, Option::None)
+    allocate_shared(function, Some(options), workspace, algorithm, Option::None)
 }
 
 pub fn allocate_profiled_with_graph(
@@ -212,16 +212,40 @@ pub fn allocate_profiled_with_graph(
     algorithm: Algorithm,
     graph: analysis::Graph,
 ) -> Result[ProfiledAllocation, ir::Error] {
-    allocate_shared(function, options, workspace, algorithm, Option::Some(graph))
+    allocate_shared(function, Some(options), workspace, algorithm, Option::Some(graph))
 }
 
 fn allocate_shared(
     function: mach::Function,
-    options: Options,
+    supplied: Option[Options],
     workspace: Workspace,
     algorithm: Algorithm,
     graph: Option[analysis::Graph],
 ) -> Result[ProfiledAllocation, ir::Error] {
+    let options = match supplied {
+        Some(options) => {
+            if !options.valid_quotas() || options.max_steps < 1 || options.max_steps > 100000000 {
+                return Err(
+                    ir::error(ir::ErrorKind::InvalidArgument, "invalid register allocation options"),
+                )
+            }
+            options
+        },
+        None => {
+            let defaults = Options::standard();
+            let ceiling = 2000000000;
+            let values = function.register_count();
+            let width = function.source().block_count() + values + 1;
+            // Fixed-point liveness visits blocks and intervals. Global allocation also
+            // charges interference comparisons between simultaneously live values.
+            let steps = if values > (ceiling - defaults.max_steps) / 8 / width {
+                ceiling
+            } else {
+                defaults.max_steps + values * width * 8
+            };
+            Options { max_steps: steps, ..defaults }
+        },
+    };
     if workspace.active.get() {
         return Result::Err(
             ir::error(ir::ErrorKind::InvalidState, "allocation workspace is already active"),
@@ -240,11 +264,6 @@ fn allocate_in_workspace(
     algorithm: Algorithm,
     graph: Option[analysis::Graph],
 ) -> Result[ProfiledAllocation, ir::Error] {
-    if !options.valid_quotas() || options.max_steps < 1 || options.max_steps > 100000000 {
-        return Result::Err(
-            ir::error(ir::ErrorKind::InvalidArgument, "invalid register allocation options"),
-        )
-    }
     let budget = Ref::new(options.max_steps);
     let started = time::Instant::now();
     let graph = match graph {

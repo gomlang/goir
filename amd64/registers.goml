@@ -716,7 +716,15 @@ fn emit_runtime_lines(
 }
 
 pub fn emit_package(name: string, functions: Vec[ir::Function]) -> Result[Package, ir::Error] {
-    emit_package_with_options(name, functions, regalloc::Options::standard())
+    emit_target_package(
+        name,
+        functions,
+        None,
+        regalloc::Algorithm::Global,
+        Target::standard(),
+        mach::CallContracts::abi0(),
+        256,
+    )
 }
 
 pub fn emit_package_with_options(
@@ -736,7 +744,7 @@ pub fn emit_package_with_algorithm(
     emit_target_package(
         name,
         functions,
-        options,
+        Some(options),
         algorithm,
         Target::standard(),
         mach::CallContracts::abi0(),
@@ -747,7 +755,7 @@ pub fn emit_package_with_algorithm(
 fn emit_target_package(
     name: string,
     functions: Vec[ir::Function],
-    options: regalloc::Options,
+    options: Option[regalloc::Options],
     algorithm: regalloc::Algorithm,
     target: Target,
     calls: mach::CallContracts,
@@ -759,13 +767,15 @@ fn emit_target_package(
             ir::error(ir::ErrorKind::LimitExceeded, "invalid native package function count"),
         )
     }
-    if options.integer_registers > 7 || options.float_registers > 7 {
-        return Result::Err(
-            ir::error(
-                ir::ErrorKind::Unsupported,
-                "amd64 allocator supports at most seven registers",
-            ),
-        )
+    if let Some(explicit) = options {
+        if explicit.integer_registers > 7 || explicit.float_registers > 7 {
+            return Result::Err(
+                ir::error(
+                    ir::ErrorKind::Unsupported,
+                    "amd64 allocator supports at most seven registers",
+                ),
+            )
+        }
     }
     let symbols = HashMap::new();
     let assembly = Vec::from_array(["#include \"funcdata.h\"\n"]);
@@ -780,9 +790,10 @@ fn emit_target_package(
         let context = |e: ir::Error| ir::error(e.kind, function.name() + ": " + e.message);
         let verified = ir::verified(function).map_err(context)?;
         let machine = target.lower_verified(verified).map_err(context)?.with_calls(calls);
-        let allocation = regalloc::allocate_with_algorithm(machine, options, algorithm).map_err(
-            context,
-        )?;
+        let allocation = match options {
+            Some(explicit) => regalloc::allocate_with_algorithm(machine, explicit, algorithm),
+            None => regalloc::allocate(machine),
+        }.map_err(context)?;
         let compiled = emit_allocated_function(allocation, false).map_err(context)?;
         assembly.push(compiled.assembly);
         declarations.push(compiled.declaration);
@@ -803,7 +814,7 @@ fn emit_target_package(
 }
 
 pub fn emit_module(name: string, module: ir::Module) -> Result[Package, ir::Error] {
-    emit_module_with_options(name, module, regalloc::Options::standard())
+    emit_target_module(name, module, None, regalloc::Algorithm::Global, Target::standard())
 }
 
 pub fn emit_module_with_options(name: string, module: ir::Module, options: regalloc::Options) -> Result[
@@ -819,13 +830,13 @@ pub fn emit_module_with_algorithm(
     options: regalloc::Options,
     algorithm: regalloc::Algorithm,
 ) -> Result[Package, ir::Error] {
-    emit_target_module(name, module, options, algorithm, Target::standard())
+    emit_target_module(name, module, Some(options), algorithm, Target::standard())
 }
 
 fn emit_target_module(
     name: string,
     module: ir::Module,
-    options: regalloc::Options,
+    options: Option[regalloc::Options],
     algorithm: regalloc::Algorithm,
     target: Target,
 ) -> Result[Package, ir::Error] {
