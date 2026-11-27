@@ -65,6 +65,36 @@ def prepare_driver(source, stage):
     return dest
 
 
+def qualify_compiler(compiler, reference, stage):
+    # The production compiler resolves builtin and standard sources relative to bin/gomlc.
+    check = stage / "compiler-smoke"
+    check.mkdir(exist_ok=True)
+    source = check / "sum.goml"
+    source.write_text("""use std::io;
+fn main() -> () {
+    let values = Vec::from_array([3, 5, 8]);
+    let mut sum = 0;
+    for value in values { sum = sum + value; }
+    io::println(sum);
+}
+""")
+    argv = ["run-single", "--dump-go", str(source)]
+    expected = run([str(reference), *argv], check, stdout=subprocess.PIPE).stdout
+    compiled = run([str(compiler), *argv], check, stdout=subprocess.PIPE).stdout
+    header = "== Go ==\n"
+    output = "16\n"
+    if not compiled.startswith(header) or not compiled.endswith("\n" + output):
+        raise RuntimeError("native compiler did not dump and execute the expected program")
+    (check / "sum.go").write_text(compiled[len(header):-len(output)])
+    if compiled != expected:
+        (check / "reference.go").write_text(expected.removeprefix(header).removesuffix(output))
+        raise RuntimeError("native gomlc output differs from the release compiler")
+    result = run(["go", "run", "sum.go"], check, stdout=subprocess.PIPE,
+                 env=dict(os.environ, GOWORK="off"))
+    if result.stdout != "16\n":
+        raise RuntimeError(f"native compiler generated incorrect execution output {result.stdout!r}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("compiler_source", type=Path, help="matching v0.1.62 GoML checkout")
@@ -91,8 +121,21 @@ def main():
         directory = stage / "native-package"
         env = dict(os.environ, GOML_NATIVE_ANF_OUTPUT=str(directory))
         run([str(compiler), *argv[1:]], project, env=env)
-        run(["go", "build", "-o", str(stage / "native-program"), "."], directory,
-            env=dict(os.environ, GOWORK="off"))
+        program = stage / "native-program"
+        qualifying = args.entry == "gomlc::cmd::gomlc"
+        if qualifying:
+            prefix = stage / "native-toolchain"
+            (prefix / "bin").mkdir(parents=True, exist_ok=True)
+            lib = prefix / "lib"
+            if not lib.exists():
+                lib.symlink_to(stage / "prefix/lib", target_is_directory=True)
+            program = prefix / "bin/gomlc"
+        run(["go", "build", "-o", str(program), "."], directory, env=dict(os.environ, GOWORK="off"))
+        if qualifying:
+            alias = stage / "native-program"
+            alias.unlink(missing_ok=True)
+            alias.symlink_to(program.relative_to(stage))
+            qualify_compiler(program, compiler, stage)
         return
     raise RuntimeError("link plan contains no entry " + args.entry)
 
