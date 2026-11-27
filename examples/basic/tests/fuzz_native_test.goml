@@ -122,10 +122,15 @@ fn native_seeded_modules_match_all_allocators_and_reduce_failures() -> () {
     );
     testing::assert(count > 0);
     let report = Vec::from_array(["seed\tfunctions\tcases\tbackends\tstatus"]);
+    let base = testing::expect_ok(
+        num::parse_int_structured(env::var_structured("GOIR_FUZZ_START").unwrap_or("0")),
+        "first seed",
+    );
+    testing::assert(base >= 0 && base <= 2147483647 && count <= 100000);
     let mut start = 0;
     while start < count {
         run_seed_batch(
-            start,
+            base + start,
             if count - start < 25 {
                 count - start
             } else {
@@ -254,7 +259,9 @@ fn run_seed_batch(start: isize, count: isize, report: Vec[string]) -> () {
                 ),
             );
         }
-        report.push(f"{seed}\t2\t{inputs.len()}\t{backends.len()}\tpass");
+        report.push(
+            f"{seed}\t{case.module.functions().len()}\t{inputs.len()}\t{backends.len()}\tpass",
+        );
     }
     testing::assert_ok(
         fs::write_file_structured(path::join(directory, "fuzz_test.go"), lines.join("\n") + "\n"),

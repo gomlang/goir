@@ -1,0 +1,67 @@
+package fuzz;
+
+use ecosystem::goir as ir;
+
+fn no_args(target: ir::Block) -> ir::Edge {
+    ir::Edge { target, arguments: Vec::new() }
+}
+
+fn recursive_body(target: ir::FuncRef, next: ir::FuncRef, salt: i64) -> Result[
+    ir::Function,
+    ir::Error,
+] {
+    let b = ir::Builder::for_function(target)?;
+    let n = b.parameters(b.entry())?[0];
+    let test = b.append_block(Vec::new())?;
+    let again = b.append_block(Vec::new())?;
+    let exit = b.append_block(Vec::new())?;
+    let trap = b.append_block(Vec::new())?;
+    let zero = b.iconst(0)?;
+    b.branch(b.icmp(ir::IntCC::SignedLess, n, zero)?, no_args(trap), no_args(test))?;
+    b.switch_to(trap)?;
+    b.trap(ir::TrapCode::BoundsOutOfRange)?;
+    b.switch_to(test)?;
+    b.branch(b.icmp(ir::IntCC::Equal, n, zero)?, no_args(exit), no_args(again))?;
+    b.switch_to(exit)?;
+    b.ret(Vec::from_array([b.iconst(salt)?]))?;
+    b.switch_to(again)?;
+    let value = b.call(next, Vec::from_array([b.binary(ir::BinaryOp::Sub, n, b.iconst(1)?)?]))?[0];
+    b.ret(Vec::from_array([b.binary(ir::BinaryOp::Xor, value, n)?]))?;
+    b.finish()
+}
+
+fn recursive_pair(module: ir::ModuleBuilder, seed: u64) -> Result[ir::FuncRef, ir::Error] {
+    let sig = ir::Signature::new(Vec::from_array([ir::Type::I64]), Vec::from_array([ir::Type::I64]))?;
+    let a = module.declare(f"Even{seed}", sig)?;
+    let b = module.declare(f"Odd{seed}", sig)?;
+    module.define(a, recursive_body(a, b, (seed & 31).to_i64())?)?;
+    module.define(b, recursive_body(b, a, (seed >> 5 & 31).to_i64())?)?;
+    Ok(a)
+}
+
+fn inner_memory(b: ir::Builder, input: ir::Value, index: ir::Value, ty: ir::Type, seed: u64) -> Result[
+    ir::Value,
+    ir::Error,
+] {
+    let width = ty.memory_bytes();
+    let local = b.addressable_slot(8, 8)?;
+    let base = b.stack_addr(local, 0)?;
+    let alias = b.ptr_add(base, b.iconst((seed % width.to_u64()).to_i64())?)?;
+    let flags = ir::MemFlags::standard();
+    b.store(input, base, 0, width, flags)?;
+    let header = b.append_block(Vec::from_array([ir::Type::I64]))?;
+    let body = b.append_block(Vec::new())?;
+    let exit = b.append_block(Vec::new())?;
+    let zero = b.iconst(0)?;
+    let one = b.iconst(1)?;
+    b.jump(header, Vec::from_array([b.binary(ir::BinaryOp::And, index, b.iconst(3)?)?]))?;
+    b.switch_to(header)?;
+    let n = b.parameters(header)?[0];
+    b.branch(b.icmp(ir::IntCC::NotEqual, n, zero)?, no_args(body), no_args(exit))?;
+    b.switch_to(body)?;
+    let byte = b.load(ir::Type::I64, alias, 0, 1, ir::MemExtend::Unsigned, flags)?;
+    b.store(b.binary(ir::BinaryOp::Xor, byte, n)?, alias, 0, 1, flags)?;
+    b.jump(header, Vec::from_array([b.binary(ir::BinaryOp::Sub, n, one)?]))?;
+    b.switch_to(exit)?;
+    b.load(ty, base, 0, width, ir::MemExtend::Exact, flags)
+}

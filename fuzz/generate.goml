@@ -76,6 +76,13 @@ pub fn generate(seed: u64) -> Result[Case, ir::Error] {
     let one = b.iconst(1)?;
     let mask = b.iconst(15)?;
     let count = b.binary(ir::BinaryOp::And, input[1], mask)?;
+    let count = if seed % 8 == 0 {
+        let pair = recursive_pair(module, seed)?;
+        let value = b.call(pair, Vec::from_array([count]))?[0];
+        b.binary(ir::BinaryOp::And, value, mask)?
+    } else {
+        count
+    };
     let delta = constant(b, ty, random(state).to_i64())?;
     let float_value = b.fconst(
         float64_from_bits(
@@ -130,6 +137,11 @@ pub fn generate(seed: u64) -> Result[Case, ir::Error] {
     )?;
     b.switch_to(body)?;
     let previous = b.stack_load(integer_slot)?;
+    let previous = if seed % 4 == 0 {
+        inner_memory(b, previous, counter, ty, seed >> 2)?
+    } else {
+        previous
+    };
     let arguments = Vec::from_array([previous]);
     let mixed = if seed % 2 == 0 {
         let pointer = b.function_addr(helper_ref)?;
