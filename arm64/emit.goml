@@ -75,7 +75,7 @@ pub fn emit_function(lines: Vec[string], allocation: regalloc::Allocation) -> Re
                 division = division || op.is_division();
             }
             emit_instruction(lines, inst, frame, machine, label)?;
-            abi::annotate(lines,start,source,original[n].locations[pos])?;
+            abi::annotate(lines, start, source, original[n].locations[pos])?;
             label += 1;
         }
         let start = lines.len();
@@ -131,7 +131,7 @@ pub fn emit_function(lines: Vec[string], allocation: regalloc::Allocation) -> Re
                 transfer(lines, block.edges[0], frame, n + 1);
             },
         }
-        abi::annotate(lines,start,source,original[n].terminator_location)?;
+        abi::annotate(lines, start, source, original[n].terminator_location)?;
     }
     let mut decl = abi::declaration(source)?;
     if checked {

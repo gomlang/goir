@@ -109,3 +109,33 @@ fn source_prefix(location: Option[SourceLoc]) -> string {
         None => "",
     }
 }
+
+fn attach_sources(function: Function, sites: Ref[SourceMap]) -> Result[Function, Error] {
+    if ptr_eq(sites, function.sites) {
+        return Ok(function)
+    }
+    let remap: Vec[SourceLoc] = Vec::new();
+    for p in function.sites.get().points {
+        let parent = p.inlined_at.map(|loc| remap[loc.index().to_isize()]);
+        remap.push(sites.get().add(SourcePoint { inlined_at: parent, ..p })?);
+    }
+    if remap.is_empty() {
+        return Ok(Function { sites, ..function })
+    }
+    let body = function.blocks();
+    for i in 0..body.len() {
+        let block = body[i];
+        for j in 0..block.instructions.len() {
+            let instruction = block.instructions[j];
+            block.instructions[j] = Instruction {
+                location: instruction.location.map(|loc| remap[loc.index().to_isize()]),
+                ..instruction,
+            };
+        }
+        body[i] = BlockData {
+            terminator_location: block.terminator_location.map(|loc| remap[loc.index().to_isize()]),
+            ..block,
+        };
+    }
+    Ok(Function { sites, body, ..function })
+}

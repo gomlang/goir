@@ -237,7 +237,9 @@ impl ModuleBuilder {
             }
         }
         verify(function)?;
-        self.module.definitions[target.slot] = Option::Some(function);
+        self.module.definitions[target.slot] = Option::Some(
+            attach_sources(function, self.module.sites)?,
+        );
         Result::Ok(())
     }
 
@@ -329,6 +331,7 @@ impl Module {
         // and function-address tokens keep their original indices.
         let retired = copy_vec(self.retired);
         let definitions = copy_vec(self.definitions);
+        let sites = Ref::new(self.sites.get().clone_map()?);
         for (target, replacement) in changes {
             check_reference(self, target)?;
             if target.imported || (!target.internal && replacement.is_none()) {
@@ -343,10 +346,13 @@ impl Module {
                     }
                 }
             }
-            definitions[target.slot] = replacement;
+            definitions[target.slot] = match replacement {
+                Some(f) => Some(attach_sources(f, sites)?),
+                None => None,
+            };
             retired[target.slot] = replacement.is_none();
         }
-        let result = Module { definitions, retired, ..self };
+        let result = Module { sites, definitions, retired, ..self };
         verify_module(result)?;
         Ok(result)
     }

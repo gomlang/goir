@@ -2,13 +2,20 @@ package abi;
 
 use ecosystem::goir as ir;
 
-pub fn annotate(lines: Vec[string], start: isize, function: ir::Function, location: Option[ir::SourceLoc]) -> Result[(), ir::Error] {
+pub fn annotate(
+    lines: Vec[string],
+    start: isize,
+    function: ir::Function,
+    location: Option[ir::SourceLoc],
+) -> Result[(), ir::Error] {
     if let Some(id) = location {
         let point = function.source_point(id)?;
         let file = point.file.replace("\\", "\\\\").replace("\"", "\\\"");
         let directive = f"#line {point.line} " + "\"" + file + "\"\n";
         for i in start..lines.len() {
-            if lines[i].starts_with("    ") { lines[i] = directive + lines[i]; }
+            if lines[i].starts_with("    ") {
+                lines[i] = directive + lines[i];
+            }
         }
     }
     Ok(())

@@ -919,4 +919,3 @@ fn emit_binary(
     lines.push("    " + typed_binary_opcode(op, ty) + " " + source + ", " + destination);
     normalize_small(lines, ty, destination);
 }
-
