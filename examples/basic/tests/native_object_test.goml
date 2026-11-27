@@ -1,0 +1,80 @@
+package tests;
+
+use ecosystem::goir as ir;
+use ecosystem::goir::native;
+use ecosystem::goir::mach;
+use std::bytes;
+use std::fs;
+use std::testing;
+
+#[test]
+fn system_tools_read_native_objects_for_each_target() -> () {
+    let dir = "_artifact/native-object-formats";
+    testing::assert_ok(fs::create_dir_all(dir));
+    for arch in Vec::from_array([mach::Architecture::Amd64, mach::Architecture::Arm64]) {
+        let arm = arch == mach::Architecture::Arm64;
+        let text: Vec[u8] = if arm {
+            Vec::from_array([0, 0, 0, 148, 192, 3, 95, 214])
+        } else {
+            Vec::from_array([232, 0, 0, 0, 0, 195])
+        };
+        let code = native::Code {
+            architecture: arch,
+            symbol: "Example",
+            text,
+            frame_bytes: 0,
+            relocations: Vec::from_array(
+                [
+                    native::Relocation {
+                        offset: if arm {
+                            0
+                        } else {
+                            1
+                        },
+                        symbol: "ForeignFunction",
+                        kind: if arm {
+                            native::RelocationKind::Call26
+                        } else {
+                            native::RelocationKind::Pc32
+                        },
+                        addend: if arm {
+                            0
+                        } else {
+                            -4
+                        },
+                    },
+                ],
+            ),
+            lines: Vec::from_array(
+                [
+                    native::Line {
+                        offset: 0,
+                        source: ir::SourcePoint {
+                            file: "lib/example.goml",
+                            line: 41,
+                            column: 3,
+                            inlined_at: None,
+                        },
+                    },
+                ],
+            ),
+        };
+        for (ext, result) in Vec::from_array(
+            [
+                ("elf", native::elf64(code)),
+                ("macho", native::macho64(code)),
+                ("coff", native::coff(code)),
+            ],
+        ) {
+            let file = arch.name() + "." + ext;
+            testing::assert_ok(
+                fs::write_bytes_structured(
+                    dir + "/" + file,
+                    bytes::Bytes::from_vec(testing::expect_ok(result, "object")),
+                ),
+            );
+            let symbols = run_go(dir, Vec::from_array(["tool", "nm", file]));
+            testing::assert(symbols.contains("Example") && symbols.contains("ForeignFunction"));
+        }
+    }
+}

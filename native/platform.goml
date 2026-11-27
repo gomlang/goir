@@ -1,0 +1,357 @@
+package native;
+
+use ecosystem::goir as ir;
+use module::mach;
+
+fn fixed_name(out: Vec[u8], name: string, width: isize) -> () {
+    for i in 0..width {
+        out.push(
+            if i < name.len() {
+                name.byte_get(i)
+            } else {
+                0
+            },
+        );
+    }
+}
+
+fn implicit_addend(text: Vec[u8], r: Relocation) -> Result[(), ir::Error] {
+    match r.kind {
+        Abs64 => patch(text, r.offset, r.addend.to_u64(), 8),
+        Pc32 => {
+            if r.addend < -2147483652 || r.addend > 2147483643 {
+                return Err(invalid("PC relative addend out of range"))
+            }
+            patch(text, r.offset, (r.addend + 4).to_u64(), 4);
+        },
+        Call26 => {
+            if r.addend < -134217728 || r.addend >= 134217728 || r.addend % 4 != 0 {
+                return Err(invalid("branch addend out of range"))
+            }
+            let bits = (r.addend >> 2).to_u32() & 0x03ffffff;
+            let opcode = text[r.offset + 3] & 252;
+            patch(text, r.offset, bits.to_u64(), 4);
+            text[r.offset + 3] |= opcode;
+        },
+    }
+    Ok(())
+}
+
+struct Section {
+    name: string,
+    data: Vec[u8],
+    relocs: Vec[u8],
+    count: isize,
+}
+
+fn sections(code: Code, ids: HashMap[string, isize], macho: bool) -> Result[Vec[Section], ir::Error] {
+    let text = code.text.copy();
+    let (debug, at) = dwarf_lines(code)?;
+    let result = Vec::new();
+    for i in 0..2 {
+        if i == 1 && debug.is_empty() {
+            continue
+        }
+        let data = if i == 0 {
+            text
+        } else {
+            debug
+        };
+        let relocations = if i == 0 {
+            code.relocations
+        } else {
+            Vec::from_array(
+                [
+                    Relocation {
+                        offset: at,
+                        symbol: code.symbol,
+                        kind: RelocationKind::Abs64,
+                        addend: 0,
+                    },
+                ],
+            )
+        };
+        let reloc = Vec::new();
+        for r in relocations {
+            implicit_addend(data, r)?;
+            put(reloc, r.offset.to_u64(), 4);
+            let idx = ids.get(r.symbol).unwrap_or(0).to_u64();
+            if macho {
+                let (pcrel, length, kind): (u64, u64, u64) = match r.kind {
+                    Abs64 => (0, 3, 0),
+                    Pc32 => (1, 2, 2),
+                    Call26 => (1, 2, 2),
+                };
+                put(reloc, idx | (pcrel << 24) | (length << 25) | (1 << 27) | (kind << 28), 4);
+            } else {
+                put(reloc, idx, 4);
+                put(
+                    reloc,
+                    match r.kind {
+                        Pc32 => 4,
+                        Call26 => 3,
+                        Abs64 => if code.architecture == mach::Architecture::Arm64 {
+                            14
+                        } else {
+                            1
+                        },
+                    },
+                    2,
+                );
+            }
+        }
+        result.push(
+            Section {
+                name: if i == 0 {
+                    ".text"
+                } else {
+                    ".debug_line"
+                },
+                data,
+                relocs: reloc,
+                count: relocations.len(),
+            },
+        );
+    }
+    Ok(result)
+}
+
+pub fn coff(code: Code) -> Result[Vec[u8], ir::Error] {
+    let (names, ids) = symbols(code)?;
+    let sections = sections(code, ids, false)?;
+    let out = Vec::new();
+    let strings: Vec[u8] = Vec::from_array([0, 0, 0, 0]);
+    put(
+        out,
+        if code.architecture == mach::Architecture::Arm64 {
+            0xaa64
+        } else {
+            0x8664
+        },
+        2,
+    );
+    put(out, sections.len().to_u64(), 2);
+    put(out, 0, 4);
+    put(out, 0, 4);
+    put(out, names.len().to_u64(), 4);
+    put(out, 0, 4);
+    let mut position = 20 + 40 * sections.len();
+    for s in sections {
+        let debug = s.name != ".text";
+        let name = if debug {
+            "/" + cstring(strings, s.name).to_string()
+        } else {
+            s.name
+        };
+        fixed_name(out, name, 8);
+        put(out, 0, 8);
+        put(out, s.data.len().to_u64(), 4);
+        put(out, position.to_u64(), 4);
+        position += s.data.len();
+        put(
+            out,
+            if s.count > 0 {
+                position.to_u64()
+            } else {
+                0
+            },
+            4,
+        );
+        position += s.relocs.len();
+        put(out, 0, 4);
+        put(out, s.count.to_u64(), 2);
+        put(out, 0, 2);
+        put(
+            out,
+            if debug {
+                0x42100040
+            } else {
+                0x60500020
+            },
+            4,
+        );
+    }
+    for s in sections {
+        out.extend(s.data);
+        out.extend(s.relocs);
+    }
+    patch(out, 8, out.len().to_u64(), 4);
+    for i in 0..names.len() {
+        let name = names[i];
+        if name.len() <= 8 {
+            fixed_name(out, name, 8);
+        } else {
+            put(out, 0, 4);
+            put(out, cstring(strings, name).to_u64(), 4);
+        }
+        put(out, 0, 4);
+        put(
+            out,
+            if i == 0 {
+                1
+            } else {
+                0
+            },
+            2,
+        );
+        put(
+            out,
+            if i == 0 {
+                32
+            } else {
+                0
+            },
+            2,
+        );
+        out.push(2);
+        out.push(0);
+    }
+    patch(strings, 0, strings.len().to_u64(), 4);
+    out.extend(strings);
+    Ok(out)
+}
+
+pub fn macho64(code: Code) -> Result[Vec[u8], ir::Error] {
+    let (names, ids) = symbols(code)?;
+    let sections = sections(code, ids, true)?;
+    let arm = code.architecture == mach::Architecture::Arm64;
+    let segment = 72 + 80 * sections.len();
+    let start = 32 + segment + 24;
+    let mut size = 0;
+    for s in sections {
+        size += s.data.len();
+    }
+    let mut relocation_start = (start + size + 3) / 4 * 4;
+    let out = Vec::new();
+    put(out, 0xfeedfacf, 4);
+    put(
+        out,
+        if arm {
+            0x100000c
+        } else {
+            0x1000007
+        },
+        4,
+    );
+    put(
+        out,
+        if arm {
+            0
+        } else {
+            3
+        },
+        4,
+    );
+    put(out, 1, 4);
+    put(out, 2, 4);
+    put(out, (segment + 24).to_u64(), 4);
+    put(out, 0, 8);
+    put(out, 25, 4);
+    put(out, segment.to_u64(), 4);
+    fixed_name(out, "", 16);
+    put(out, 0, 8);
+    put(out, size.to_u64(), 8);
+    put(out, start.to_u64(), 8);
+    put(out, size.to_u64(), 8);
+    put(out, 7, 4);
+    put(out, 7, 4);
+    put(out, sections.len().to_u64(), 4);
+    put(out, 0, 4);
+    let mut off = 0;
+    for s in sections {
+        let debug = s.name != ".text";
+        fixed_name(
+            out,
+            if debug {
+                "__debug_line"
+            } else {
+                "__text"
+            },
+            16,
+        );
+        fixed_name(
+            out,
+            if debug {
+                "__DWARF"
+            } else {
+                "__TEXT"
+            },
+            16,
+        );
+        put(out, off.to_u64(), 8);
+        put(out, s.data.len().to_u64(), 8);
+        put(out, (start + off).to_u64(), 4);
+        put(
+            out,
+            if debug {
+                0
+            } else {
+                2
+            },
+            4,
+        );
+        put(
+            out,
+            if s.count == 0 {
+                0
+            } else {
+                relocation_start.to_u64()
+            },
+            4,
+        );
+        put(out, s.count.to_u64(), 4);
+        put(
+            out,
+            if debug {
+                0x02000000
+            } else {
+                0x80000400
+            },
+            4,
+        );
+        put(out, 0, 8);
+        put(out, 0, 4);
+        off += s.data.len();
+        relocation_start += s.relocs.len();
+    }
+    let table = Vec::new();
+    let strings: Vec[u8] = Vec::from_array([0]);
+    for i in 0..names.len() {
+        put(table, cstring(strings, "_" + names[i]).to_u64(), 4);
+        table.push(
+            if i == 0 {
+                15
+            } else {
+                1
+            },
+        );
+        table.push(
+            if i == 0 {
+                1
+            } else {
+                0
+            },
+        );
+        put(table, 0, 2);
+        put(table, 0, 8);
+    }
+    pad(strings, 4);
+    let sympos = (relocation_start + 7) / 8 * 8;
+    put(out, 2, 4);
+    put(out, 24, 4);
+    put(out, sympos.to_u64(), 4);
+    put(out, names.len().to_u64(), 4);
+    put(out, (sympos + table.len()).to_u64(), 4);
+    put(out, strings.len().to_u64(), 4);
+    for s in sections {
+        out.extend(s.data);
+    }
+    pad(out, 4);
+    for s in sections {
+        out.extend(s.relocs);
+    }
+    pad(out, 8);
+    out.extend(table);
+    out.extend(strings);
+    Ok(out)
+}

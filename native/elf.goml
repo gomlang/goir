@@ -1,0 +1,188 @@
+package native;
+
+use ecosystem::goir as ir;
+use module::mach;
+
+struct ElfSection {
+    name: string,
+    ty: u32,
+    flags: u64,
+    align: isize,
+    entry: isize,
+    link: isize,
+    info: isize,
+    data: Vec[u8],
+}
+
+fn rela(out: Vec[u8], offset: isize, sym: isize, kind: u32, addend: i64) -> () {
+    put(out, offset.to_u64(), 8);
+    put(out, (sym.to_u64() << 32) | kind.to_u64(), 8);
+    put(out, addend.to_u64(), 8);
+}
+
+pub fn elf64(code: Code) -> Result[Vec[u8], ir::Error] {
+    let (names, ids) = symbols(code)?;
+    let arm = code.architecture == mach::Architecture::Arm64;
+    let strings: Vec[u8] = Vec::from_array([0]);
+    let symtab: Vec[u8] = Vec::new();
+    for _ in 0..24 {
+        symtab.push(0);
+    }
+    for i in 0..names.len() {
+        put(symtab, cstring(strings, names[i]).to_u64(), 4);
+        symtab.push(
+            if i == 0 {
+                18
+            } else {
+                16
+            },
+        );
+        symtab.push(0);
+        put(
+            symtab,
+            if i == 0 {
+                1
+            } else {
+                0
+            },
+            2,
+        );
+        put(symtab, 0, 8);
+        put(
+            symtab,
+            if i == 0 {
+                code.text.len().to_u64()
+            } else {
+                0
+            },
+            8,
+        );
+    }
+    let relocs = Vec::new();
+    for r in code.relocations {
+        let kind = match r.kind {
+            Pc32 => 2,
+            Call26 => 283,
+            Abs64 => if arm {
+                257
+            } else {
+                1
+            },
+        };
+        rela(relocs, r.offset, ids.get(r.symbol).unwrap_or(0) + 1, kind, r.addend);
+    }
+    let (debug, addr) = dwarf_lines(code)?;
+    let line_reloc = Vec::new();
+    if !debug.is_empty() {
+        rela(
+            line_reloc,
+            addr,
+            1,
+            if arm {
+                257
+            } else {
+                1
+            },
+            0,
+        );
+    }
+    let section_names: Vec[u8] = Vec::from_array([0]);
+    let template = ElfSection {
+        name: "",
+        ty: 1,
+        flags: 0,
+        align: 1,
+        entry: 0,
+        link: 0,
+        info: 0,
+        data: Vec::new(),
+    };
+    let sections = Vec::from_array(
+        [
+            ElfSection { name: ".text", flags: 6, align: 16, data: code.text, ..template },
+            ElfSection {
+                name: ".rela.text",
+                ty: 4,
+                align: 8,
+                entry: 24,
+                link: 3,
+                info: 1,
+                data: relocs,
+                ..template,
+            },
+            ElfSection {
+                name: ".symtab",
+                ty: 2,
+                align: 8,
+                entry: 24,
+                link: 4,
+                info: 1,
+                data: symtab,
+                ..template,
+            },
+            ElfSection { name: ".strtab", ty: 3, data: strings, ..template },
+            ElfSection { name: ".debug_line", data: debug, ..template },
+            ElfSection {
+                name: ".rela.debug_line",
+                ty: 4,
+                align: 8,
+                entry: 24,
+                link: 3,
+                info: 5,
+                data: line_reloc,
+                ..template,
+            },
+            ElfSection { name: ".shstrtab", ty: 3, data: section_names, ..template },
+            ElfSection { name: ".note.GNU-stack", ..template },
+        ],
+    );
+    let offsets = Vec::new();
+    for section in sections {
+        offsets.push(cstring(section_names, section.name));
+    }
+    let out: Vec[u8] = Vec::from_array([127, 69, 76, 70, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    put(out, 1, 2);
+    put(
+        out,
+        if arm {
+            183
+        } else {
+            62
+        },
+        2,
+    );
+    put(out, 1, 4);
+    put(out, 0, 8);
+    put(out, 0, 8);
+    put(out, 0, 8);
+    put(out, 0, 4);
+    put(out, 64, 2);
+    put(out, 0, 2);
+    put(out, 0, 2);
+    put(out, 64, 2);
+    put(out, 9, 2);
+    put(out, 7, 2);
+    let headers = Vec::new();
+    for _ in 0..64 {
+        headers.push(0);
+    }
+    for i in 0..sections.len() {
+        let section = sections[i];
+        pad(out, section.align);
+        put(headers, offsets[i].to_u64(), 4);
+        put(headers, section.ty.to_u64(), 4);
+        put(headers, section.flags, 8);
+        put(headers, 0, 8);
+        put(headers, out.len().to_u64(), 8);
+        put(headers, section.data.len().to_u64(), 8);
+        put(headers, section.link.to_u64(), 4);
+        put(headers, section.info.to_u64(), 4);
+        put(headers, section.align.to_u64(), 8);
+        put(headers, section.entry.to_u64(), 8);
+        out.extend(section.data);
+    }
+    pad(out, 8);
+    patch(out, 40, out.len().to_u64(), 8);
+    out.extend(headers);
+    Ok(out)
+}

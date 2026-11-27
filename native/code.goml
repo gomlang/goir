@@ -1,0 +1,99 @@
+package native;
+
+use ecosystem::goir as ir;
+use module::mach;
+use std::bytes;
+
+#[derive(Debug,PartialEq,Eq)]
+pub enum RelocationKind {
+    Pc32,
+    Call26,
+    Abs64,
+}
+
+pub struct Relocation {
+    pub offset: isize,
+    pub symbol: string,
+    pub kind: RelocationKind,
+    pub addend: i64,
+}
+
+pub struct Line {
+    pub offset: isize,
+    pub source: ir::SourcePoint,
+}
+
+pub struct Code {
+    pub architecture: mach::Architecture,
+    pub symbol: string,
+    pub text: Vec[u8],
+    pub relocations: Vec[Relocation],
+    pub lines: Vec[Line],
+    pub frame_bytes: isize,
+}
+
+fn put(out: Vec[u8], value: u64, width: isize) -> () {
+    for i in 0..width {
+        out.push((value >> (8 * i)).to_u8());
+    }
+}
+
+fn patch(out: Vec[u8], at: isize, value: u64, width: isize) -> () {
+    for i in 0..width {
+        out[at + i] = (value >> (8 * i)).to_u8();
+    }
+}
+
+fn pad(out: Vec[u8], align: isize) -> () {
+    while out.len() % align != 0 {
+        out.push(0);
+    }
+}
+
+fn cstring(out: Vec[u8], text: string) -> isize {
+    let index = out.len();
+    out.extend(bytes::Bytes::from_string(text).to_vec());
+    out.push(0);
+    index
+}
+
+fn invalid(message: string) -> ir::Error {
+    ir::error(ir::ErrorKind::InvalidArgument, message)
+}
+
+fn symbols(code: Code) -> Result[(Vec[string], HashMap[string, isize]), ir::Error] {
+    if code.text.len() > 16777216 || code.relocations.len() > 65535 || code.lines.len() > 262144 {
+        return Err(ir::error(ir::ErrorKind::LimitExceeded, "native object limit exceeded"))
+    }
+    let names = Vec::from_array([code.symbol]);
+    let indices = HashMap::new();
+    indices.set(code.symbol, 0);
+    for reloc in code.relocations {
+        let width = if reloc.kind == RelocationKind::Abs64 {
+            8
+        } else {
+            4
+        };
+        if reloc.offset < 0 || reloc.offset > code.text.len() - width
+            || (reloc.kind == RelocationKind::Call26
+                && (code.architecture != mach::Architecture::Arm64 || reloc.offset % 4 != 0))
+            || (reloc.kind == RelocationKind::Pc32 && code.architecture != mach::Architecture::Amd64) {
+            return Err(invalid("invalid native relocation"))
+        }
+        if indices.get(reloc.symbol).is_none() {
+            indices.set(reloc.symbol, names.len());
+            names.push(reloc.symbol);
+        }
+    }
+    for name in names {
+        if name.len() == 0 || name.len() > 1024 {
+            return Err(invalid("invalid native symbol"))
+        }
+        for i in 0..name.len() {
+            if name.byte_get(i) == 0 {
+                return Err(invalid("NUL in native symbol"))
+            }
+        }
+    }
+    Ok((names, indices))
+}

@@ -1,0 +1,83 @@
+package native;
+
+use ecosystem::goir as ir;
+
+fn uleb(out: Vec[u8], initial: u64) -> () {
+    let mut value = initial;
+    while value >= 128 {
+        out.push((value.to_u8() & 127) | 128);
+        value >>= 7;
+    }
+    out.push(value.to_u8());
+}
+
+fn sleb(out: Vec[u8], initial: i64) -> () {
+    let mut value = initial;
+    while true {
+        let byte = value.to_u8() & 127;
+        value >>= 7;
+        if (value == 0 && byte & 64 == 0) || (value == -1 && byte & 64 != 0) {
+            out.push(byte);
+            return
+        }
+        out.push(byte | 128);
+    }
+}
+
+/// DWARF v4 line program. The returned offset identifies the address operand
+/// of DW_LNE_set_address, which the object writer relocates against the function.
+fn dwarf_lines(code: Code) -> Result[(Vec[u8], isize), ir::Error] {
+    let out: Vec[u8] = Vec::new();
+    if code.lines.is_empty() {
+        return Ok((out, 0))
+    }
+    let files = Vec::new();
+    let ids = HashMap::new();
+    for line in code.lines {
+        if ids.get(line.source.file).is_none() {
+            files.push(line.source.file);
+            ids.set(line.source.file, files.len());
+        }
+    }
+    put(out, 0, 4);
+    put(out, 4, 2);
+    put(out, 0, 4);
+    out.extend(Vec::from_array([1, 1, 1, 251, 14, 13, 0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1, 0]));
+    for file in files {
+        cstring(out, file);
+        out.extend(Vec::from_array([0, 0, 0]));
+    }
+    out.push(0);
+    patch(out, 6, (out.len() - 10).to_u64(), 4);
+    out.extend(Vec::from_array([0, 9, 2]));
+    let addr = out.len();
+    put(out, 0, 8);
+    let mut pc = 0;
+    let mut previous: i64 = 1;
+    let mut file_id = 1;
+    for row in code.lines {
+        if row.offset < pc || row.offset >= code.text.len() || row.source.line == 0 {
+            return Err(invalid("invalid native line row"))
+        }
+        let id = ids.get(row.source.file).unwrap_or(0);
+        if id != file_id {
+            out.push(4);
+            uleb(out, id.to_u64());
+            file_id = id;
+        }
+        out.push(5);
+        uleb(out, row.source.column.to_u64());
+        out.push(2);
+        uleb(out, (row.offset - pc).to_u64());
+        pc = row.offset;
+        out.push(3);
+        sleb(out, row.source.line.to_i64() - previous);
+        previous = row.source.line.to_i64();
+        out.push(1);
+    }
+    out.push(2);
+    uleb(out, (code.text.len() - pc).to_u64());
+    out.extend(Vec::from_array([0, 1, 1]));
+    patch(out, 0, (out.len() - 4).to_u64(), 4);
+    Ok((out, addr))
+}
