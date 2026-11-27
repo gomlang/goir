@@ -111,7 +111,9 @@ def run_package(project, compiler, stage, package, link, expected, args):
         for symbol in symbols:
             if f"TEXT ·{symbol}(SB)," not in assembly:
                 raise ValueError(f"{package}: missing native assembly body for {symbol}")
-        exe = directory / "runner"
+        bindir = directory / "bin"
+        bindir.mkdir()
+        exe = bindir / "runner"
         checked(["go", "build", "-o", exe, "."], directory, env=dict(os.environ, GOWORK="off"))
         (directory / "lib").symlink_to(compiler.parents[1] / "lib", target_is_directory=True)
         passed = 0
