@@ -189,8 +189,12 @@ fn maps_constants_and_unsigned_shift_counts_match_go() -> () {
 
 #[test]
 fn filesystem_runtime_preserves_bytes_and_structured_error() -> () {
-    let source = "fn size(p:string) -> isize { let (ok, data, kind, _, _, _) = __goml_std_host_read_bytes_v2(p); if ok { data.len() } else { -kind } }\nfn main() -> () { let _=size(\"go.mod\"); }";
-    let f = compiler::compile_source("runtime.goml", source);
+    let source = "use std::fs;\nfn size(p:string) -> isize { match fs::read_bytes_structured(p) { Ok(data)=>data.len(),Err(_)=> -1 } }\nfn main() -> () { let _=size(\"go.mod\"); }";
+    let f = compiler::compile_source_with(
+        compiler::source_compiler_for_sources(Vec::from_array([source])),
+        "runtime.goml",
+        source,
+    );
     let native = testing::expect_ok(
         adapter::lower_with_runtime(f.anf_value),
         "lower filesystem ANF",
@@ -223,5 +227,26 @@ fn static_once_cell_calls_native_initializer_once() -> () {
             + "(13);got!=15{t.Fatal(got)};ch:=make(chan int64,32);for i:=int64(0);i<32;i++{go func(n int64){ch<-"
             + name
             + "(n)}(i)};for range 32{if got:=<-ch;got!=15{t.Fatal(got)}}}\n",
+    );
+}
+
+#[test]
+fn native_panic_callback_can_rethrow_through_a_second_catch() -> () {
+    let source = "use std::panic;\nfn caught()->isize { let got:Result[(),panic::Panic]=panic::catch(|| { let inner:Result[(),panic::Panic]=panic::catch(|| {panic::raise(\"native\")}); if let Err(info)=inner {panic::resume(info);} }); match got { Err(info)=>if info.message()==\"native\" {23} else {0},Ok(_)=>0 } }\nfn main()->(){let _=caught();}";
+    let f = compiler::compile_source_with(
+        compiler::source_compiler_for_sources(Vec::from_array([source])),
+        "caught.goml",
+        source,
+    );
+    let native = testing::expect_ok(
+        adapter::lower_with_runtime(f.anf_value),
+        "lower nested catches",
+    );
+    native_oracle(
+        native.module,
+        native.runtime,
+        "package generated\nimport \"testing\"\nfunc TestRethrow(t *testing.T){if v:="
+            + adapter::symbol_name("caught")
+            + "();v!=23{t.Fatal(v)}}",
     );
 }

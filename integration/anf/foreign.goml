@@ -176,6 +176,40 @@ impl Lowerer {
         Ok(fn_name)
     }
 
+    fn task_callback(self: Lowerer, t: repr::Type, index: isize) -> Result[string, ir::Error] {
+        let target = self.callback(t)?;
+        Ok("func() struct{}{ " + target.name() + f"(a{index})" + ";return struct{}{}}")
+    }
+
+    fn catch_panic(self: Lowerer, params: Vec[repr::Type], values: Vec[ir::Value]) -> Result[
+        Vec[ir::Value],
+        ir::Error,
+    ] {
+        let sig = ir::Signature::new(Vec::from_array([ir::Type::GcRef]), Vec::new())?;
+        let name = "GomlNativeRethrow";
+        let target = match self.runtime.host.get(name) {
+            Some(target) => target,
+            None => {
+                let target = self.module.import(name, sig)?;
+                self.runtime.host.insert(name, target);
+                self.runtime.declarations.push(
+                    "func " + name + "(env *byte){ (*(*func()struct{})(unsafe.Pointer(env)))() }",
+                );
+                target
+            },
+        };
+        let inputs = types(params)?;
+        inputs.push(ir::Type::FuncPtr(sig));
+        values.push(self.front.builder().function_addr(target)?);
+        let caught = self.callback(params[1])?;
+        let body = self.task_callback(params[0], 0)?;
+        let code = backend::runtime_hook_name("std.panic.catch") + "(" + body
+            + ",func(msg,stack string,rethrow func()struct{}) struct{}{c:=struct{code uintptr;env *byte}{a2,(*byte)(unsafe.Pointer(&rethrow))};"
+            + caught.name()
+            + "(a1,(*byte)(unsafe.Pointer(&msg)),(*byte)(unsafe.Pointer(&stack)),(*byte)(unsafe.Pointer(&c)));return struct{}{}})";
+        self.runtime_call(ir::Signature::new(inputs, Vec::new())?, values, code)
+    }
+
     fn standard_call(self: Lowerer, key: string, callable: anf::Imm, values: Vec[ir::Value]) -> Result[
         Vec[ir::Value],
         ir::Error,
@@ -185,9 +219,19 @@ impl Lowerer {
             _ => return Err(unsupported(key)),
         };
         self.register_hook(key)?;
+        if key == "std.panic.catch" {
+            return self.catch_panic(params, values)
+        }
         let args = Vec::new();
         for i in 0..params.len() {
-            args.push(self.codec(params[i], false)? + f"(a{i})");
+            if let Func { .. } = params[i] {
+                if key != "std.task.scope_run" && key != "std.task.scope_spawn" {
+                    return Err(unsupported(key))
+                }
+                args.push(self.task_callback(params[i], i)?);
+            } else {
+                args.push(self.codec(params[i], false)? + f"(a{i})");
+            }
         }
         let expr = backend::runtime_hook_name(key) + "(" + args.join(",") + ")";
         let code = match ret {
