@@ -61,11 +61,7 @@ fn fuzz_emit(source: ir::Module, name: string, backend: FuzzBackend) -> Result[
 ] {
     let mut module = source;
     if backend.optimize {
-        for target in module.references() {
-            if let Some(function) = module.function(target)? {
-                module = module.with_function(target, opt::simplify(function)?)?;
-            }
-        }
+        module = opt::optimize_module(module, opt::OptLevel::O2)?;
     }
     if backend.stack {
         amd64::emit_stack_module(name, module)

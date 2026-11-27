@@ -63,11 +63,19 @@ fn run_pipeline(function: ir::VerifiedFunction, level: OptLevel, options: Option
     if options.max_steps < 1 || options.max_steps > 100000000 {
         return Err(ir::error(ir::ErrorKind::InvalidArgument, "invalid SSA optimization options"))
     }
+    run_pipeline_budget(function, level, Ref::new(options.max_steps), profile)
+}
+
+fn run_pipeline_budget(
+    function: ir::VerifiedFunction,
+    level: OptLevel,
+    budget: Ref[isize],
+    profile: bool,
+) -> Result[Optimization, ir::Error] {
     let reports = Vec::new();
     if level == OptLevel::O0 {
         return Ok(Optimization { function, passes: reports })
     }
-    let budget = Ref::new(options.max_steps);
     let sequence = Vec::from_array(
         [Pass::Scalar, Pass::PromoteSlots, Pass::Scalar, Pass::Hoist, Pass::Scalar],
     );

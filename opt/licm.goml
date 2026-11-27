@@ -190,6 +190,7 @@ fn hoist_loop(
     checked: ir::VerifiedFunction,
     data: analysis::Analysis,
     natural_loop: analysis::Loop,
+    summaries: Vec[FunctionEffects],
     budget: Ref[isize],
 ) -> Result[ir::VerifiedFunction, ir::Error] {
     let function = checked.function();
@@ -220,7 +221,8 @@ fn hoist_loop(
             for position in 0..blocks[index].instructions.len() {
                 spend(budget)?;
                 let instruction = blocks[index].instructions[position];
-                if selected[index][position] || instruction.operation.has_effects()
+                if selected[index][position]
+                    || observable_operation(instruction.operation, summaries)
                     || instruction.results.len() != 1 {
                     continue;
                 }
@@ -293,6 +295,14 @@ fn hoist_invariants(checked: ir::VerifiedFunction, budget: Ref[isize]) -> Result
     ir::VerifiedFunction,
     ir::Error,
 ] {
+    hoist_invariants_with_calls(checked, Vec::new(), budget)
+}
+
+fn hoist_invariants_with_calls(
+    checked: ir::VerifiedFunction,
+    summaries: Vec[FunctionEffects],
+    budget: Ref[isize],
+) -> Result[ir::VerifiedFunction, ir::Error] {
     let mut current = checked;
     let context = analysis::Context::new();
     let loops = context.analyze_verified(current, budget)?.graph().loops();
@@ -303,7 +313,7 @@ fn hoist_invariants(checked: ir::VerifiedFunction, budget: Ref[isize]) -> Result
         for updated in data.graph().loops() {
             spend(budget)?;
             if updated.header == natural_loop.header {
-                current = hoist_loop(current, data, updated, budget)?;
+                current = hoist_loop(current, data, updated, summaries, budget)?;
                 break;
             }
         }

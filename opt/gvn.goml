@@ -73,7 +73,14 @@ fn expression_key(operation: ir::Operation) -> string {
         Convert(conversion, value) => f"convert:{conversion.debug()}:{value.index()}",
         Constant(ir::Datum::FuncPtr(sig, _)) => "null:" + sig.text(),
         FunctionAddr(target) => "function_addr:" + target.name(),
-        CallIndirect(_, _, _) | StackLoad(_) | StackStore(_, _) | Call(_, _) => "effectful",
+        Call(target, args) => {
+            let key = Vec::from_array([f"call:{target.index()}"]);
+            for arg in args {
+                key.push(arg.index().to_string());
+            }
+            key.join(":")
+        },
+        CallIndirect(_, _, _) | StackLoad(_) | StackStore(_, _) => "effectful",
     }
 }
 
@@ -81,6 +88,16 @@ fn number_values(
     blocks: Vec[ir::BlockData],
     aliases: Vec[Option[ir::Value]],
     constants: Vec[Option[ir::Datum]],
+    budget: Ref[isize],
+) -> Result[Vec[ir::BlockData], ir::Error] {
+    number_values_with_calls(blocks, aliases, constants, Vec::new(), budget)
+}
+
+fn number_values_with_calls(
+    blocks: Vec[ir::BlockData],
+    aliases: Vec[Option[ir::Value]],
+    constants: Vec[Option[ir::Datum]],
+    summaries: Vec[FunctionEffects],
     budget: Ref[isize],
 ) -> Result[Vec[ir::BlockData], ir::Error] {
     let graph = graph_for_blocks(blocks, budget)?;
@@ -91,7 +108,7 @@ fn number_values(
         for instruction in block.instructions {
             spend(budget)?;
             let operation = resolve_operation(instruction.operation, aliases, budget)?;
-            if !operation.has_effects() && instruction.results.len() == 1 {
+            if !observable_operation(operation, summaries) && instruction.results.len() == 1 {
                 let result = instruction.results[0];
                 if aliases[result.index()].is_none() {
                     let key = expression_key(operation);

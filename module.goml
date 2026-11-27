@@ -95,7 +95,9 @@ impl FuncRef {
         self.sig
     }
 
-    pub fn is_internal(self: FuncRef) -> bool { self.internal }
+    pub fn is_internal(self: FuncRef) -> bool {
+        self.internal
+    }
 
     pub fn is_imported(self: FuncRef) -> bool {
         self.imported
@@ -123,7 +125,8 @@ fn check_reference(module: Module, target: FuncRef) -> Result[(), Error] {
         )
     }
     if target.slot < 0 || target.slot >= module.targets.len()
-        || module.targets[target.slot] != target || module.retired[target.slot] {
+        || module.targets[target.slot] != target
+        || module.retired[target.slot] {
         return Result::Err(error(ErrorKind::InvalidHandle, "invalid function reference"))
     }
     Result::Ok(())
@@ -195,7 +198,10 @@ impl ModuleBuilder {
         self.add(name, signature, false, false)
     }
 
-    pub fn declare_internal(self: ModuleBuilder, name: string, signature: Signature) -> Result[FuncRef, Error] {
+    pub fn declare_internal(self: ModuleBuilder, name: string, signature: Signature) -> Result[
+        FuncRef,
+        Error,
+    ] {
         self.add(name, signature, false, true)
     }
 
@@ -242,7 +248,11 @@ impl ModuleBuilder {
 impl Module {
     pub fn references(self: Module) -> Vec[FuncRef] {
         let targets = Vec::new();
-        for target in self.targets { if !self.retired[target.slot] { targets.push(target); } }
+        for target in self.targets {
+            if !self.retired[target.slot] {
+                targets.push(target);
+            }
+        }
         targets
     }
 
@@ -263,13 +273,15 @@ impl Module {
 }
 
 pub fn verify_module(module: Module) -> Result[(), Error] {
-    if module.targets.is_empty() || module.targets.len() > 256
-        || module.targets.len() != module.retired.len() || module.targets.len() != module.definitions.len() {
-        return Result::Err(error(ErrorKind::LimitExceeded, "module requires 1..256 declarations"))
+    if module.targets.len() > 256 || module.targets.len() != module.retired.len()
+        || module.targets.len() != module.definitions.len() {
+        return Result::Err(error(ErrorKind::LimitExceeded, "invalid module declaration table"))
     }
     for target in module.targets {
         if module.retired[target.slot] {
-            if !target.internal || module.definitions[target.slot].is_some() { return Err(error(ErrorKind::InvalidState, "invalid retired definition")) }
+            if !target.internal || module.definitions[target.slot].is_some() {
+                return Err(error(ErrorKind::InvalidState, "invalid retired definition"))
+            }
             continue
         }
         check_reference(module, target)?;
@@ -304,19 +316,27 @@ pub fn verify_module(module: Module) -> Result[(), Error] {
     Result::Ok(())
 }
 
-
-// Replacements and removals are published together so retained function handles
-// and function-address tokens keep their original indices.
 impl Module {
-    pub fn with_definitions(self: Module, changes: Vec[(FuncRef, Option[Function])]) -> Result[Module, Error] {
+    pub fn with_definitions(self: Module, changes: Vec[(FuncRef, Option[Function])]) -> Result[
+        Module,
+        Error,
+    ] {
+        // Replacements and removals are published together so retained function handles
+        // and function-address tokens keep their original indices.
         let retired = copy_vec(self.retired);
         let definitions = copy_vec(self.definitions);
         for (target, replacement) in changes {
             check_reference(self, target)?;
-            if target.imported || (!target.internal && replacement.is_none()) { return Err(error(ErrorKind::InvalidArgument, "invalid module replacement")) }
+            if target.imported || (!target.internal && replacement.is_none()) {
+                return Err(error(ErrorKind::InvalidArgument, "invalid module replacement"))
+            }
             if let Some(f) = replacement {
                 if let Some(owner) = f.module_identity {
-                    if !ptr_eq(owner, self.identity) { return Err(error(ErrorKind::WrongFunction, "replacement belongs to another module")) }
+                    if !ptr_eq(owner, self.identity) {
+                        return Err(
+                            error(ErrorKind::WrongFunction, "replacement belongs to another module"),
+                        )
+                    }
                 }
             }
             definitions[target.slot] = replacement;

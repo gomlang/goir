@@ -30,16 +30,6 @@ pub fn read_program(source: string) -> Result[ir::Module, ir::Error] {
     builder.finish()
 }
 
-fn optimize_module(source: ir::Module) -> Result[ir::Module, ir::Error] {
-    let mut module = source;
-    for target in module.references() {
-        if let Some(function) = module.function(target)? {
-            module = module.with_function(target, opt::simplify(function)?)?;
-        }
-    }
-    Result::Ok(module)
-}
-
 pub fn entry(module: ir::Module, name: string) -> Result[ir::FuncRef, ir::Error] {
     let definitions = module.functions();
     for target in module.references() {
@@ -111,7 +101,7 @@ pub fn execute(request: Request, source: string) -> Result[Output, ir::Error] {
     }
     if request.optimize
         || (request.command == Command::Dump && request.stage == filetest::Stage::Optimize) {
-        module = optimize_module(module)?;
+        module = opt::optimize_module(module, opt::OptLevel::O2)?;
     }
     if request.command == Command::Run {
         let values = ir::interpret_module(

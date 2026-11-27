@@ -1,0 +1,95 @@
+package tests;
+
+use ecosystem::goir as ir;
+use ecosystem::goir::reader;
+use ecosystem::goir::opt;
+use std::testing;
+
+fn ipo_source() -> string {
+    "module {\ninternal Plus(i64) -> (i64)\ndeclare Main(i64) -> (i64)\ninternal Orphan() -> ()\nfunction Plus(i64) -> (i64) {\nblock0(v0: i64):\n v1: i64 = iconst 1\n v2: i64 = iadd v0, v1\n return v2\n}\nfunction Main(i64) -> (i64) {\nblock0(v0: i64):\n v1: i64 = call Plus(v0)\n v2: i64 = call Plus(v0)\n v3: i64 = imul v1, v2\n return v3\n}\nfunction Orphan() -> () {\nblock0():\n return\n}\n}\n"
+}
+
+#[test]
+fn ipo_inlines_and_removes_only_unreferenced_internal_functions() -> () {
+    let input = testing::expect_ok(reader::read_module(ipo_source()), "parse");
+    let refs = input.references();
+    let graph = testing::expect_ok(opt::analyze_module(input, Ref::new(10000)), "graph");
+    testing::assert(testing::expect_ok(graph.is_leaf(refs[0]), "leaf"));
+    testing::assert(!testing::expect_ok(graph.is_leaf(refs[1]), "caller"));
+    testing::assert(testing::expect_ok(graph.effects(refs[1]), "effects").pure());
+    let output = testing::expect_ok(opt::optimize_module(input, opt::OptLevel::O2), "inline");
+    testing::assert_eq(output.references().len(), 1);
+    testing::assert_eq(output.references()[0], refs[1]);
+    let text = testing::expect_ok(reader::display_module(output), "optimized");
+    testing::assert(!text.contains("call Plus"));
+    testing::assert_ok(reader::read_module(text));
+    for n in Vec::from_array([-7, 0, 4]) {
+        testing::assert_eq(
+            testing::expect_ok(
+                ir::interpret_module(output, refs[1], Vec::from_array([ir::Datum::I64(n)]), 30),
+                "inlined result",
+            )[0],
+            ir::Datum::I64((n + 1) * (n + 1)),
+        );
+    }
+    let calls = testing::expect_ok(
+        opt::optimize_module_with_options(
+            input,
+            opt::OptLevel::O2,
+            opt::ModuleOptions { inline_threshold: 0, ..opt::ModuleOptions::standard() },
+        ),
+        "contextual GVN",
+    );
+    let printed = testing::expect_ok(reader::display_module(calls), "display");
+    testing::assert_eq(printed.split("call Plus").len(), 2);
+    testing::assert(!printed.contains("Orphan"));
+    testing::assert_err(
+        opt::optimize_module_with_options(
+            input,
+            opt::OptLevel::O2,
+            opt::ModuleOptions { max_steps: 1, ..opt::ModuleOptions::standard() },
+        ),
+    );
+}
+
+#[test]
+fn self_tail_calls_become_loop_edges_and_reinitialize_frame_storage() -> () {
+    let text = "module {\ndeclare Down(i64) -> (i64)\nfunction Down(i64) -> (i64) {\n slot0: i64\nblock0(v0: i64):\n v1: i64 = iconst 0\n v2: bool = icmp eq v0, v1\n brif v2, block1(), block2()\nblock1():\n v3: i64 = stack_load slot0\n return v3\nblock2():\n stack_store slot0, v0\n v4: i64 = iconst 1\n v5: i64 = isub v0, v4\n v6: i64 = call Down(v5)\n return v6\n}\n}\n";
+    let source = testing::expect_ok(reader::read_module(text), "tail module");
+    let target = source.references()[0];
+    let graph = testing::expect_ok(opt::analyze_module(source, Ref::new(10000)), "graph");
+    testing::assert(testing::expect_ok(graph.recursive(target), "recursive component"));
+    testing::assert(testing::expect_ok(graph.effects(target), "effects").may_diverge);
+    let output = testing::expect_ok(
+        opt::optimize_module(source, opt::OptLevel::O2),
+        "tail transform",
+    );
+    testing::assert(
+        !testing::expect_ok(reader::display_module(output), "tail text").contains("call Down"),
+    );
+    testing::assert_eq(
+        testing::expect_ok(
+            ir::interpret_module(output, target, Vec::from_array([ir::Datum::I64(2000)]), 30000),
+            "large tail iteration",
+        )[0],
+        ir::Datum::I64(0),
+    );
+}
+
+#[test]
+fn module_effects_propagate_through_recursive_components_and_unknown_targets() -> () {
+    let text = "module {\nimport Extern() -> ()\ndeclare A() -> ()\ndeclare B() -> ()\ndeclare Indirect() -> ()\nfunction A() -> () {\nblock0():\n call B()\n return\n}\nfunction B() -> () {\nblock0():\n call Extern()\n call A()\n return\n}\nfunction Indirect() -> () {\nblock0():\n v0: fn() -> () = function_addr A\n call_indirect () -> () v0()\n return\n}\n}\n";
+    let source = testing::expect_ok(reader::read_module(text), "SCC module");
+    let refs = source.references();
+    let graph = testing::expect_ok(opt::analyze_module(source, Ref::new(10000)), "analyze");
+    testing::assert_eq(
+        testing::expect_ok(graph.component(refs[1]), "component A"),
+        testing::expect_ok(graph.component(refs[2]), "component B"),
+    );
+    for f in refs {
+        let facts = testing::expect_ok(graph.effects(f), "conservative effects");
+        testing::assert(
+            facts.reads_memory && facts.writes_memory && facts.may_trap && facts.may_diverge,
+        );
+    }
+}

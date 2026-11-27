@@ -281,8 +281,14 @@ pub fn rewrite_verified(checked: VerifiedFunction, body: Vec[BlockData]) -> Resu
     verified(function)
 }
 
-fn rewritten_terminator(source: Function, blocks: Vec[Option[Block]], values: Vec[Option[Value]], term: Terminator) -> Result[Terminator,Error] {
-        Ok(match term {
+fn rewritten_terminator(
+    source: Function,
+    blocks: Vec[Option[Block]],
+    values: Vec[Option[Value]],
+    term: Terminator,
+) -> Result[Terminator, Error] {
+    Ok(
+        match term {
             Jump(edge) => Terminator::Jump(rewritten_edge(source, blocks, values, edge)?),
             BrTable { index: selector, default, targets } => {
                 let edges = Vec::new();
@@ -313,5 +319,6 @@ fn rewritten_terminator(source: Function, blocks: Vec[Option[Block]], values: Ve
                 }
                 Terminator::Return(results)
             },
-        })
+        },
+    )
 }

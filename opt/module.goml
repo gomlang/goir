@@ -1,0 +1,236 @@
+package opt;
+
+use ecosystem::goir as ir;
+
+pub struct ModuleOptions {
+    pub max_steps: isize,
+    pub inline_threshold: isize,
+    pub max_inline_growth: isize,
+}
+
+impl ModuleOptions {
+    pub fn standard() -> ModuleOptions {
+        ModuleOptions { max_steps: 10000000, inline_threshold: 24, max_inline_growth: 256 }
+    }
+}
+
+struct InlineSite {
+    block: isize,
+    position: isize,
+    target: ir::FuncRef,
+    cost: isize,
+    benefit: isize,
+}
+
+fn inline_function(
+    input: ir::Function,
+    definitions: Vec[Option[ir::Function]],
+    sizes: Vec[isize],
+    graph: CallGraph,
+    options: ModuleOptions,
+    budget: Ref[isize],
+) -> Result[ir::Function, ir::Error] {
+    let mut current = input;
+    let mut growth = options.max_inline_growth;
+    while growth > 0 && options.inline_threshold > 0 {
+        let blocks = current.blocks();
+        let weights = graph_for_blocks(blocks, budget)?.block_weights();
+        let mut site: Option[InlineSite] = None;
+        for block in blocks {
+            for pos in 0..block.instructions.len() {
+                spend(budget)?;
+                if let Call(target, _) = block.instructions[pos].operation {
+                    let id = target.index();
+                    if target.is_imported() || graph.recursive(target)? || graph.indirect[id] {
+                        continue
+                    }
+                    let body = definitions[id].ok_or(
+                        ir::error(ir::ErrorKind::InvalidState, "missing inline definition"),
+                    )?;
+                    let cost = sizes[id];
+                    let hot = weights[block.id.index()] > 1;
+                    let factor = if hot || graph.sites[id] == 1 {
+                        2
+                    } else {
+                        1
+                    };
+                    if cost > options.inline_threshold * factor || cost > growth
+                        || current.block_count() + body.block_count() + 1
+                            > current.limits().max_blocks
+                        || current.value_count() + body.value_count() + body.stack_slots().len()
+                            > current.limits().max_values {
+                        continue
+                    }
+                    let benefit = factor * 1000 / cost;
+                    if let Some(previous) = site {
+                        if previous.benefit >= benefit {
+                            continue
+                        }
+                    }
+                    site = Some(
+                        InlineSite { block: block.id.index(), position: pos, target, cost, benefit },
+                    );
+                }
+            }
+        }
+        if let Some(chosen) = site {
+            let callee = definitions[chosen.target.index()].ok_or(
+                ir::error(ir::ErrorKind::InvalidState, "missing inline definition"),
+            )?;
+            current = ir::inline_direct_call(
+                ir::verified(current)?,
+                ir::verified(callee)?,
+                chosen.block,
+                chosen.position,
+                budget,
+            )?;
+            growth -= chosen.cost;
+        } else {
+            break
+        }
+    }
+    Ok(current)
+}
+
+fn simplify_calls(f: ir::Function, graph: CallGraph, budget: Ref[isize]) -> Result[
+    ir::Function,
+    ir::Error,
+] {
+    let mut relevant = false;
+    for block in f.blocks() {
+        for inst in block.instructions {
+            spend(budget)?;
+            if let Call(_, _) = inst.operation {
+                if !observable_operation(inst.operation, graph.summaries) {
+                    relevant = true;
+                    break
+                }
+            }
+        }
+        if relevant {
+            break
+        }
+    }
+    if !relevant {
+        return Ok(f)
+    }
+    let aliases = Vec::new();
+    let constants = Vec::new();
+    for _ in 0..f.value_count() {
+        aliases.push(Option::None);
+        constants.push(Option::None);
+    }
+    let body = number_values_with_calls(f.blocks(), aliases, constants, graph.summaries, budget)?;
+    let used = eliminate_with_calls(body, f.value_count(), graph.summaries, budget)?;
+    let checked = ir::rewrite_verified(ir::verified(f)?, used)?;
+    Ok(hoist_invariants_with_calls(checked, graph.summaries, budget)?.function())
+}
+
+fn prune_internal(module: ir::Module, count: isize, budget: Ref[isize]) -> Result[
+    ir::Module,
+    ir::Error,
+] {
+    let used = Vec::new();
+    let queue = Vec::new();
+    for _ in 0..count {
+        used.push(false);
+    }
+    for target in module.references() {
+        if !target.is_internal() {
+            used[target.index()] = true;
+            queue.push(target);
+        }
+    }
+    let mut index = 0;
+    while index < queue.len() {
+        let current = queue[index];
+        index += 1;
+        if let Some(f) = module.function(current)? {
+            for block in f.blocks() {
+                for inst in block.instructions {
+                    spend(budget)?;
+                    match inst.operation {
+                        Call(target, _) | FunctionAddr(target) => {
+                            if !used[target.index()] {
+                                used[target.index()] = true;
+                                queue.push(target);
+                            }
+                        },
+                        _ => (),
+                    }
+                }
+            }
+        }
+    }
+    let changes = Vec::new();
+    for target in module.references() {
+        if !used[target.index()] {
+            changes.push((target, Option::None));
+        }
+    }
+    module.with_definitions(changes)
+}
+
+pub fn optimize_module(module: ir::Module, level: OptLevel) -> Result[ir::Module, ir::Error] {
+    optimize_module_with_options(module, level, ModuleOptions::standard())
+}
+
+pub fn optimize_module_with_options(module: ir::Module, level: OptLevel, options: ModuleOptions) -> Result[
+    ir::Module,
+    ir::Error,
+] {
+    if options.max_steps < 1 || options.max_steps > 100000000 || options.inline_threshold < 0
+        || options.inline_threshold > 1000000
+        || options.max_inline_growth < 0
+        || options.max_inline_growth > 1000000 {
+        return Err(ir::error(ir::ErrorKind::InvalidArgument, "invalid module optimization options"))
+    }
+    if level == OptLevel::O0 {
+        ir::verify_module(module)?;
+        return Ok(module)
+    }
+    let budget = Ref::new(options.max_steps);
+    let graph = analyze_module(module, budget)?;
+    let definitions: Vec[Option[ir::Function]] = Vec::new();
+    let costs = Vec::new();
+    let changes = Vec::new();
+    for size in graph.sizes {
+        definitions.push(None);
+        costs.push(size);
+    }
+    for target in module.references() {
+        definitions[target.index()] = module.function(target)?;
+    }
+    let mut i = graph.members.len();
+    while i > 0 {
+        i -= 1;
+        for target in graph.members[i] {
+            let id = target.index();
+            if let Some(input) = definitions[id] {
+                let mut current = input;
+                if graph.self_calls[id] && current.block_count() < current.limits().max_blocks {
+                    current = ir::eliminate_self_tail_calls(ir::verified(current)?, target, budget)?;
+                }
+                if level == OptLevel::O2 && !graph.edges[id].is_empty() {
+                    current = inline_function(current, definitions, costs, graph, options, budget)?;
+                    current = simplify_calls(current, graph, budget)?;
+                }
+                current = run_pipeline_budget(ir::verified(current)?, level, budget, false)?.function.function();
+                definitions[id] = Some(current);
+                changes.push((target, Option::Some(current)));
+                let mut size = 0;
+                for b in current.blocks() {
+                    spend(budget)?;
+                    size += 1 + b.instructions.len();
+                }
+                costs[id] = size;
+            }
+        }
+    }
+    let output = module.with_definitions(changes)?;
+    if level == OptLevel::O2 {
+        prune_internal(output, graph.sizes.len(), budget)
+    } else {
+        Ok(output)
+    }
+}

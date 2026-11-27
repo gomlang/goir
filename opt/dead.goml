@@ -21,6 +21,15 @@ fn eliminate(blocks: Vec[ir::BlockData], count: isize, budget: Ref[isize]) -> Re
     Vec[ir::BlockData],
     ir::Error,
 ] {
+    eliminate_with_calls(blocks, count, Vec::new(), budget)
+}
+
+fn eliminate_with_calls(
+    blocks: Vec[ir::BlockData],
+    count: isize,
+    summaries: Vec[FunctionEffects],
+    budget: Ref[isize],
+) -> Result[Vec[ir::BlockData], ir::Error] {
     let reachable = Vec::new();
     for _ in blocks {
         reachable.push(false);
@@ -57,7 +66,7 @@ fn eliminate(blocks: Vec[ir::BlockData], count: isize, budget: Ref[isize]) -> Re
                 spend(budget)?;
                 dependencies[result.index()] = operands;
             }
-            if instruction.operation.has_effects() {
+            if observable_operation(instruction.operation, summaries) {
                 roots.extend(operands);
             }
         }
@@ -110,7 +119,7 @@ fn eliminate(blocks: Vec[ir::BlockData], count: isize, budget: Ref[isize]) -> Re
         let instructions = Vec::new();
         for instruction in block.instructions {
             spend(budget)?;
-            let mut needed = instruction.operation.has_effects();
+            let mut needed = observable_operation(instruction.operation, summaries);
             for result in instruction.results {
                 spend(budget)?;
                 needed = needed || live[result.index()];
