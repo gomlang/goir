@@ -193,3 +193,33 @@ fn frontend_preserves_assignment_snapshots_and_reports_work_limits() -> () {
         ir::ErrorKind::LimitExceeded,
     );
 }
+
+#[test]
+fn sparse_locals_and_long_live_range_fit_linear_work_budget() -> () {
+    let f = testing::expect_ok(
+        ir::Frontend::with_limits(
+            "Sparse",
+            Vec::new(),
+            Vec::from_array([ir::Type::I64]),
+            ir::Limits { max_verify_steps: 15000, ..ir::Limits::standard() },
+        ),
+        "frontend",
+    );
+    let v = testing::expect_ok(f.declare_var(ir::Type::I64), "live variable");
+    let n = testing::expect_ok(f.builder().iconst(37), "input");
+    testing::assert_ok(f.def_var(v, n));
+    for _ in 0..200 {
+        let local = testing::expect_ok(f.declare_var(ir::Type::I64), "local");
+        testing::assert_ok(f.def_var(local, n));
+        let next = testing::expect_ok(f.append_block(), "next block");
+        testing::assert_ok(f.jump(next));
+        testing::assert_ok(f.switch_to(next));
+    }
+    let result = testing::expect_ok(f.use_var(v), "live in");
+    testing::assert_ok(f.ret(Vec::from_array([result])));
+    let complete = testing::expect_ok(f.finish(), "propagate 200 edges");
+    testing::assert(
+        testing::expect_ok(ir::interpret(complete, Vec::new(), 2000), "run")
+            == Vec::from_array([ir::Datum::I64(37)]),
+    );
+}

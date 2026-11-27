@@ -10,7 +10,7 @@ pub struct Frontend {
     engine: Builder,
     identity: Ref[()],
     types: Vec[Type],
-    definitions: Vec[Vec[Option[Value]]],
+    definitions: Vec[HashMap[isize, Value]],
     parameters: Vec[Vec[Variable]],
     sealed: Vec[bool],
     predecessors: Vec[Vec[Block]],
@@ -31,7 +31,7 @@ impl Frontend {
             engine,
             identity: Ref::new(()),
             types: Vec::new(),
-            definitions: Vec::from_array([Vec::new()]),
+            definitions: Vec::from_array([HashMap::new()]),
             parameters: Vec::from_array([Vec::new()]),
             sealed: Vec::from_array([true]),
             predecessors: Vec::from_array([Vec::new()]),
@@ -95,10 +95,7 @@ impl Frontend {
         }
         let variable = Variable { slot: self.types.len(), owner: self.identity };
         self.types.push(ty);
-        for definitions in self.definitions {
-            frontend_spend(self)?;
-            definitions.push(Option::None);
-        }
+        frontend_spend(self)?;
         Result::Ok(variable)
     }
 
@@ -111,7 +108,7 @@ impl Frontend {
                 error(ErrorKind::TypeMismatch, "assignment differs from variable type"),
             )
         }
-        self.definitions[self.engine.current.get().slot][variable.slot] = Option::Some(value);
+        self.definitions[self.engine.current.get().slot].insert(variable.slot, value);
         Result::Ok(())
     }
 
@@ -119,7 +116,7 @@ impl Frontend {
         frontend_spend(self)?;
         let ty = self.variable_type(variable)?;
         check_block(self.engine.function, block)?;
-        if let Some(value) = self.definitions[block.slot][variable.slot] {
+        if let Some(value) = self.definitions[block.slot].get(variable.slot) {
             return Result::Ok(value)
         }
         if block == self.entry() {
@@ -141,7 +138,7 @@ impl Frontend {
         function.values.push(ValueData { ty, block, position: -1 });
         function.body[block.slot].parameters.push(value);
         self.parameters[block.slot].push(variable);
-        self.definitions[block.slot][variable.slot] = Option::Some(value);
+        self.definitions[block.slot].insert(variable.slot, value);
         Result::Ok(value)
     }
 
@@ -154,12 +151,7 @@ impl Frontend {
     pub fn append_block(self: Frontend) -> Result[Block, Error] {
         self.require_open()?;
         let block = self.engine.append_block(Vec::new())?;
-        let definitions = Vec::new();
-        for _ in self.types {
-            frontend_spend(self)?;
-            definitions.push(Option::None);
-        }
-        self.definitions.push(definitions);
+        self.definitions.push(HashMap::new());
         self.parameters.push(Vec::new());
         self.sealed.push(false);
         self.predecessors.push(Vec::new());
@@ -294,41 +286,56 @@ impl Frontend {
                 )
             }
         }
-        let mut changed = true;
-        while changed {
-            let before = self.engine.function.values.len();
-            for index in 0..self.engine.function.body.len() {
-                frontend_spend(self)?;
-                let source = self.engine.function.body[index].id;
-                let term = self.engine.function.body[index].terminator.ok_or(
-                    error(ErrorKind::ControlFlow, "frontend block is missing a terminator"),
-                )?;
-                let next = match term {
-                    Jump(edge) => Terminator::Jump(self.fill_edge(source, edge)?),
-                    BrTable { index: selector, default, targets } => {
-                        let edges = Vec::new();
-                        for edge in targets {
-                            edges.push(self.fill_edge(source, edge)?);
-                        }
-                        Terminator::BrTable {
-                            index: selector,
-                            default: self.fill_edge(source, default)?,
-                            targets: edges,
-                        }
-                    },
-                    Branch(condition, yes, no) => Terminator::Branch(
-                        condition,
-                        self.fill_edge(source, yes)?,
-                        self.fill_edge(source, no)?,
-                    ),
-                    Trap(code) => Terminator::Trap(code),
-                    Return(values) => Terminator::Return(values),
-                };
-                let mut block = self.engine.function.body[index];
-                block.terminator = Option::Some(next);
-                self.engine.function.body[index] = block;
+        let pending = Vec::new();
+        // Discover live-in parameters once per (block, variable). A new parameter
+        // is immediately propagated to all predecessors, including backedges.
+        for index in 0..self.parameters.len() {
+            for var in self.parameters[index] {
+                pending.push((index, var));
             }
-            changed = before != self.engine.function.values.len();
+        }
+        let mut cursor = 0;
+        while cursor < pending.len() {
+            let (target, var) = pending[cursor];
+            cursor += 1;
+            for pred in self.predecessors[target] {
+                let before = self.parameters[pred.slot].len();
+                self.read_block(var, pred)?;
+                if self.parameters[pred.slot].len() != before {
+                    pending.push((pred.slot, var));
+                }
+            }
+        }
+        for index in 0..self.engine.function.body.len() {
+            frontend_spend(self)?;
+            let source = self.engine.function.body[index].id;
+            let term = self.engine.function.body[index].terminator.ok_or(
+                error(ErrorKind::ControlFlow, "frontend block is missing a terminator"),
+            )?;
+            let next = match term {
+                Jump(edge) => Terminator::Jump(self.fill_edge(source, edge)?),
+                BrTable { index: selector, default, targets } => {
+                    let edges = Vec::new();
+                    for edge in targets {
+                        edges.push(self.fill_edge(source, edge)?);
+                    }
+                    Terminator::BrTable {
+                        index: selector,
+                        default: self.fill_edge(source, default)?,
+                        targets: edges,
+                    }
+                },
+                Branch(condition, yes, no) => Terminator::Branch(
+                    condition,
+                    self.fill_edge(source, yes)?,
+                    self.fill_edge(source, no)?,
+                ),
+                Trap(code) => Terminator::Trap(code),
+                Return(values) => Terminator::Return(values),
+            };
+            let mut block = self.engine.function.body[index];
+            block.terminator = Option::Some(next);
+            self.engine.function.body[index] = block;
         }
         self.engine.finish()
     }
