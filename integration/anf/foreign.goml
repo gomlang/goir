@@ -145,10 +145,25 @@ impl Lowerer {
             },
             MutSlice { elem } | Slice { elem } => {
                 let el = native_type(elem)?;
-                if el == ir::Type::GcRef {
-                    return Err(unsupported("Go slice elements require matching storage"))
-                }
-                body = if encode {
+                body = if el == ir::Type::GcRef {
+                    if let MutSlice { .. } = t {
+                        return Err(
+                            unsupported("mutable Go slice elements require matching storage"),
+                        )
+                    }
+                    let c = self.codec(elem, encode)?;
+                    if encode {
+                        "if v==nil {var x []*byte;return (*byte)(unsafe.Pointer(&x))};out:=make([]*byte,len(v));for i,x:=range v{out[i]="
+                            + c
+                            + "(x)};return (*byte)(unsafe.Pointer(&out))"
+                    } else {
+                        "src:=*(*[]*byte)(unsafe.Pointer(v));if src==nil{return nil};out:=make("
+                            + host
+                            + ",len(src));for i,x:=range src{out[i]="
+                            + c
+                            + "(x)};return out"
+                    }
+                } else if encode {
                     "return (*byte)(unsafe.Pointer(&v))"
                 } else {
                     "return *(*" + host + ")(unsafe.Pointer(v))"
