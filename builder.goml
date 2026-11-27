@@ -151,6 +151,12 @@ impl Builder {
         self.ins(Operation::FunctionAddr(target))
     }
 
+    pub fn safepoint(self: Builder) -> Result[(), Error] {
+        self.require_insertion()?;
+        let _ = self.insert(Operation::Safepoint, Vec::new())?;
+        Ok(())
+    }
+
     pub fn call_closure(self: Builder, signature: Signature, pointer: Value, arguments: Vec[Value]) -> Result[
         Vec[Value],
         Error,

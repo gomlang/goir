@@ -177,6 +177,7 @@ fn checker_binding(
 
 fn checker_same_instruction(left: mach::Instruction, right: mach::Instruction) -> bool {
     match (left, right) {
+        (Safepoint, Safepoint) => true,
         (Immediate { dst: a, value: x }, Immediate { dst: b, value: y }) => a == b && x == y,
         (StackAddress { dst: a, slot: x, offset: p }, StackAddress { dst: b, slot: y, offset: q }) => a
             == b
@@ -320,7 +321,9 @@ fn checker_shape(
                 return Result::Err(checker_error("allocated operand count differs from machine IR"))
             }
             let call = match expected {
-                DivRem { .. } | StoreGcRef { .. } | Bulk { .. } | CallIndirect { .. } | Call { .. } => true,
+                DivRem { .. } | Safepoint | StoreGcRef { .. } | Bulk { .. } | CallIndirect { .. } | Call {
+                    ..,
+                } => true,
                 _ => false,
             };
             for operand_index in 0..operands.len() {

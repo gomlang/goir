@@ -48,7 +48,7 @@ fn expression_key(operation: ir::Operation) -> string {
     };
     match normalized {
         Load { ty, ptr, offset, width, ext, .. } => f"load:{ty.name()}:{ptr.index()}:{offset}:{width}:{ext.text()}",
-        MemoryCopy(_, _, _) | MemoryFill(_, _, _) | StoreGcRef { .. } | Store { .. } => "effectful",
+        MemoryCopy(_, _, _) | MemoryFill(_, _, _) | Safepoint | StoreGcRef { .. } | Store { .. } => "effectful",
         StackAddr(slot, offset) => f"stackaddr:{slot.index()}:{offset}",
         GlobalAddr(id) => f"global:{id.index()}",
         PtrAdd(a, b) => f"ptradd:{a.index()}:{b.index()}",

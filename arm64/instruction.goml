@@ -226,6 +226,14 @@ fn emit_instruction(
             }
             move_bits(lines, "R13", dst);
         },
+        Safepoint => {
+            lines.push("    MOVD 16(g), R10");
+            lines.push("    MOVD $-1314, R11");
+            lines.push("    CMP R10, R11");
+            lines.push(f"    BNE goir_poll_done{label}");
+            lines.push(f"    CALL ·goirPoll_{source.name()}(SB)");
+            lines.push(f"goir_poll_done{label}:");
+        },
         StoreGcRef { offset, .. } => {
             move_bits(lines, place(list[0].location, frame.spills), "R10");
             move_bits(lines, place(list[1].location, frame.spills), "R11");

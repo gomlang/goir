@@ -57,7 +57,7 @@ impl Function {
             return inst.clobbers()
         }
         match inst {
-            StoreGcRef { .. } | Call { .. } | CallIndirect { .. } => inst.clobbers(),
+            Safepoint | StoreGcRef { .. } | Call { .. } | CallIndirect { .. } => inst.clobbers(),
             _ => Vec::from_array([Clobber::Flags]),
         }
     }

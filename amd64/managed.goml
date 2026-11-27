@@ -33,7 +33,7 @@ fn root_words(bits: Vec[bool]) -> Vec[isize] {
 
 fn may_call(operation: ir::Operation) -> bool {
     match operation {
-        StoreGcRef { .. } | Call(_, _) | CallClosure(_, _, _) | CallIndirect(_, _, _) | MemoryCopy(_, _, _) | MemoryFill(_, _, _) => true,
+        Safepoint | StoreGcRef { .. } | Call(_, _) | CallClosure(_, _, _) | CallIndirect(_, _, _) | MemoryCopy(_, _, _) | MemoryFill(_, _, _) => true,
         Binary(op, _, _) => op.is_checked_shift(),
         _ => false,
     }
@@ -191,4 +191,15 @@ fn gc_write(lines: Vec[string], offset: i32, name: string, serial: Ref[isize]) -
     lines.push(f"    CALL ·goirStoreGcRef_{name}(SB)");
     lines.push(f"gc_done{label}:");
     lines.push("    PCDATA $PCDATA_UnsafePoint, $-1");
+}
+
+fn poll(lines: Vec[string], name: string, serial: Ref[isize]) -> () {
+    let id = serial.get();
+    serial.set(id + 1);
+    lines.push("    MOVQ TLS, AX");
+    lines.push("    MOVQ 0(AX)(TLS*1), AX");
+    lines.push("    CMPQ 16(AX), $-1314");
+    lines.push(f"    JNE goir_poll_done{id}");
+    lines.push(f"    CALL ·goirPoll_{name}(SB)");
+    lines.push(f"goir_poll_done{id}:");
 }

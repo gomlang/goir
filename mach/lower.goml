@@ -178,6 +178,10 @@ fn lower_for_arch(checked: ir::VerifiedFunction, arch: Architecture, features: X
                     instructions.push(Instruction::Call { target, arguments: values, results });
                     continue;
                 },
+                Safepoint => {
+                    instructions.push(Instruction::Safepoint);
+                    continue;
+                },
                 StoreGcRef { base_obj, offset, new_ref } => {
                     instructions.push(
                         Instruction::StoreGcRef {
@@ -588,6 +592,7 @@ fn map_instruction(instruction: Instruction, mapping: Vec[isize]) -> Instruction
             width,
             ext,
         },
+        Safepoint => Instruction::Safepoint,
         StoreGcRef { base_obj, offset, new_ref } => Instruction::StoreGcRef {
             base_obj: map_reg(base_obj, mapping),
             offset,

@@ -6,6 +6,7 @@ use std::num;
 enum ParsedOperation {
     Bulk(bool, isize, isize, isize),
     Load(ir::Type, isize, i32, isize, ir::MemExtend, ir::MemFlags),
+    Safepoint,
     StoreGcRef(isize, isize, i32),
     Store(isize, isize, i32, isize, ir::MemFlags),
     Constant(ir::Datum),
@@ -133,6 +134,7 @@ fn instruction(cursor: Cursor, references: Vec[ir::FuncRef], data: HashMap[strin
             let ptr = value_id(cursor)?;
             ParsedOperation::Load(ty, ptr, memory_offset(cursor)?, width, ext, flags)
         },
+        "safepoint" => ParsedOperation::Safepoint,
         "store_gc_ref" => {
             let value = value_id(cursor)?;
             cursor.expect(",")?;
@@ -380,6 +382,7 @@ fn operation_uses(operation: ParsedOperation) -> Vec[isize] {
     match operation {
         Bulk(_, a, b, n) => Vec::from_array([a, b, n]),
         Load(_, ptr, _, _, _, _) => Vec::from_array([ptr]),
+        Safepoint => Vec::new(),
         StoreGcRef(value, ptr, _) => Vec::from_array([value, ptr]),
         Store(value, ptr, _, _, _) => Vec::from_array([value, ptr]),
         GlobalAddr(_) | StackAddr(_, _) | FunctionAddr(_) | Constant(_) | StackLoad(_) => Vec::new(),
@@ -477,6 +480,10 @@ fn insert(
             width,
             ext,
             flags,
+        },
+        Safepoint => {
+            builder.safepoint()?;
+            return Ok(Vec::new())
         },
         StoreGcRef(value, base, offset) => {
             builder.store_gc_ref(

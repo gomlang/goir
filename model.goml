@@ -271,6 +271,7 @@ pub enum Operation {
         ext: MemExtend,
         flags: MemFlags,
     },
+    Safepoint,
     StoreGcRef {
         base_obj: Value,
         offset: i32,
@@ -619,6 +620,7 @@ pub fn operands(operation: Operation) -> Vec[Value] {
     match operation {
         MemoryCopy(dst, src, n) | MemoryFill(dst, src, n) => Vec::from_array([dst, src, n]),
         Load { ptr, .. } => Vec::from_array([ptr]),
+        Safepoint => Vec::new(),
         StoreGcRef { base_obj, new_ref, .. } => Vec::from_array([base_obj, new_ref]),
         Store { ptr, value, .. } => Vec::from_array([ptr, value]),
         FunctionAddr(_) | Constant(_) | StackAddr(_, _) | GlobalAddr(_) | StackLoad(_) => Vec::new(),
@@ -684,6 +686,7 @@ fn operation_types(function: Function, operation: Operation) -> Result[Vec[Type]
             }
             Ok(Vec::from_array([Type::GcRef]))
         },
+        Safepoint => Ok(Vec::new()),
         Constant(Datum::Closure(sig, token)) => {
             if token != 0 {
                 return Err(error(ErrorKind::InvalidArgument, "closure constants must be nil"))
@@ -927,6 +930,12 @@ impl Operation {
                 writes_memory: false,
                 may_trap: !flags.notrap,
                 call: false,
+            },
+            Safepoint => Effects {
+                reads_memory: true,
+                writes_memory: true,
+                call: true,
+                may_trap: false,
             },
             StoreGcRef { .. } => Effects {
                 reads_memory: true,

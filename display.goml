@@ -105,6 +105,7 @@ fn edge_text(edge: Edge) -> string {
 fn operation_text(operation: Operation) -> string {
     match operation {
         Load { ty, ptr, offset, width, ext, flags } => f"load {ty.name()} {width} {ext.text()} {flags.text()} v{ptr.slot}, {offset}",
+        Safepoint => "safepoint",
         StoreGcRef { base_obj, offset, new_ref } => f"store_gc_ref v{new_ref.slot}, v{base_obj.slot}, {offset}",
         Store { value, ptr, offset, width, flags } => f"store {width} {flags.text()} v{value.slot}, v{ptr.slot}, {offset}",
         MemoryCopy(dst, src, n) => f"memory_copy v{dst.slot}, v{src.slot}, v{n.slot}",

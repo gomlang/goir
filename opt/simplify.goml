@@ -59,6 +59,7 @@ fn resolve_operation(operation: ir::Operation, aliases: Vec[Option[ir::Value]], 
                 flags,
             },
         ),
+        Safepoint => Ok(operation),
         StoreGcRef { base_obj, offset, new_ref } => Ok(
             ir::Operation::StoreGcRef {
                 base_obj: resolve(base_obj, aliases, budget)?,

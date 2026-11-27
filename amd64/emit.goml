@@ -73,6 +73,10 @@ fn instruction(
             save(lines, value.results[0], dst, base);
             return Ok(())
         },
+        Safepoint => {
+            poll(lines, function.name(), serial);
+            return Ok(())
+        },
         StoreGcRef { base_obj, offset, new_ref } => {
             load(lines, base_obj, "AX", base);
             load(lines, new_ref, "CX", base);
@@ -432,7 +436,7 @@ fn emit_stack_functions(name: string,functions: Vec[ir::Function],limit: isize) 
     }
     let mut build_tag = "";
     for function in functions {
-        if function.has_managed_references() {
+        if function.has_managed_references() || function.has_safepoints() {
             build_tag = "//go:build go1.26 && !go1.27\n\n";
             break;
         }

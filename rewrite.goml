@@ -15,7 +15,7 @@ fn rewritten_operation(
     operation: Operation,
 ) -> Result[Operation, Error] {
     match operation {
-        FunctionAddr(_) | Constant(_) => Result::Ok(operation),
+        Safepoint | FunctionAddr(_) | Constant(_) => Result::Ok(operation),
         Binary(op, left, right) => Result::Ok(
             Operation::Binary(
                 op,

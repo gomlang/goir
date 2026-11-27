@@ -338,12 +338,9 @@ fn instruction_plan(
 ) -> Result[AllocatedInstruction, ir::Error] {
     expire(state, position, false);
     match instruction {
-        DivRem { .. } | StoreGcRef { .. } | Bulk { .. } | CallIndirect { .. } | Call { .. } => return call_plan(
-            planner,
-            state,
-            instruction,
-            position,
-        ),
+        DivRem { .. } | Safepoint | StoreGcRef { .. } | Bulk { .. } | CallIndirect { .. } | Call {
+            ..,
+        } => return call_plan(planner, state, instruction, position),
         _ => (),
     }
     let before = Vec::new();

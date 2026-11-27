@@ -10,13 +10,14 @@ pub struct CallContracts {
 }
 
 fn small_leaf(function: ir::Function) -> bool {
-    if function.has_managed_references() || function.value_count() * 8 + function.local_bytes() > 256 {
+    if function.has_managed_references()
+        || function.value_count() * 8 + function.local_bytes() > 256 {
         return false
     }
     for block in function.blocks() {
         for inst in block.instructions {
             match inst.operation {
-                Call(_, _) | CallIndirect(_, _, _) | MemoryCopy(_, _, _) | MemoryFill(_, _, _) => return false,
+                Safepoint | Call(_, _) | CallIndirect(_, _, _) | MemoryCopy(_, _, _) | MemoryFill(_, _, _) => return false,
                 Binary(op, _, _) => if op.is_division() || op.is_checked_shift() {
                     return false
                 },
@@ -59,7 +60,9 @@ impl CallContracts {
 
 impl Function {
     pub fn with_calls(self: Function, calls: CallContracts) -> Function {
-        if self.source_value.has_managed_references() { return self }
+        if self.source_value.has_managed_references() {
+            return self
+        }
         Function { calls, ..self }
     }
 

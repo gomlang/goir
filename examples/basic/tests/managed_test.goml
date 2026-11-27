@@ -37,7 +37,12 @@ fn generated_managed_frames_keep_references_across_gc_and_stack_growth() -> () {
         "hold",
     );
     let b = testing::expect_ok(ir::Builder::for_function(f), "builder");
-    let slot = testing::expect_ok(b.stack_slot(ir::Type::GcRef), "slot");
+    let record = testing::expect_ok(
+        b.stack_record(Vec::from_array([ir::Type::I64, ir::Type::GcRef, ir::Type::F64])),
+        "mixed record",
+    );
+    testing::assert(record.pointer_words() == Vec::from_array([1]));
+    let slot = testing::expect_ok(record.field(1), "reference field");
     let p = testing::expect_ok(b.parameters(b.entry()), "args")[0];
     testing::assert_ok(b.stack_store(slot, p));
     let heap = testing::expect_ok(b.call(produce, Vec::new()), "heap result")[0];
@@ -95,6 +100,47 @@ fn generated_managed_frames_keep_references_across_gc_and_stack_growth() -> () {
     );
     testing::assert_ok(b.ret(result));
     testing::assert_ok(module.define(invoke, testing::expect_ok(b.finish(), "closure function")));
+    let waitsig = testing::expect_ok(ir::Signature::new(refs, Vec::new()), "poll signature");
+    let wait = testing::expect_ok(module.declare("WaitForFlag", waitsig), "wait");
+    let b = testing::expect_ok(ir::Builder::for_function(wait), "loop");
+    let p = testing::expect_ok(b.parameters(b.entry()), "flag")[0];
+    let loopb = testing::expect_ok(b.append_block(Vec::new()), "header");
+    let end = testing::expect_ok(b.append_block(Vec::new()), "exit");
+    testing::assert_ok(b.jump(loopb, Vec::new()));
+    testing::assert_ok(b.switch_to(loopb));
+    let flag = testing::expect_ok(
+        b.load(ir::Type::I32, p, 0, 4, ir::MemExtend::Exact, flags),
+        "read flag",
+    );
+    let zero = testing::expect_ok(b.ins(ir::Operation::Constant(ir::Datum::I32(0))), "zero");
+    let check = testing::expect_ok(b.icmp(ir::IntCC::Equal, flag, zero), "waiting");
+    testing::assert_ok(
+        b.branch(
+            check,
+            ir::Edge { target: loopb, arguments: Vec::new() },
+            ir::Edge { target: end, arguments: Vec::new() },
+        ),
+    );
+    testing::assert_ok(b.switch_to(end));
+    testing::assert_ok(b.ret(Vec::new()));
+    let instrumented = testing::expect_ok(
+        ir::with_loop_safepoints(testing::expect_ok(b.finish(), "loop body")),
+        "instrument latch",
+    );
+    testing::assert(instrumented.has_safepoints());
+    testing::assert_ok(module.define(wait, instrumented));
+    let addr_sig = testing::expect_ok(
+        ir::Signature::new(refs, single),
+        "stack address probe signature",
+    );
+    let capture = testing::expect_ok(module.import("CaptureAddress", addr_sig), "sample address");
+    let relocate = testing::expect_ok(module.declare("Relocate", addr_sig), "relocate");
+    let b = testing::expect_ok(ir::Builder::for_function(relocate), "relocate builder");
+    let param = testing::expect_ok(b.parameters(b.entry()), "local address");
+    let _ = testing::expect_ok(b.call(collect, Vec::new()), "grow/copy stack");
+    let sampled = testing::expect_ok(b.call(capture, param), "observe moved pointer");
+    testing::assert_ok(b.ret(sampled));
+    testing::assert_ok(module.define(relocate, testing::expect_ok(b.finish(), "relocated frame")));
     let wide_types = Vec::new();
     let wide_decls = Vec::new();
     let wide_args = Vec::new();
@@ -135,7 +181,12 @@ fn generated_managed_frames_keep_references_across_gc_and_stack_growth() -> () {
         fs::write_file_structured(path::join(dir, "go.mod"), "module managedprobe\n\ngo 1.26.0\n"),
     );
     testing::assert_ok(fs::write_file_structured(path::join(dir, "hold_amd64.s"), output.assembly));
-    testing::assert_ok(fs::write_file_structured(path::join(dir, "hold.go"), output.declarations));
+    testing::assert_ok(
+        fs::write_file_structured(
+            path::join(dir, "hold.go"),
+            output.declarations.replace("func Relocate(", "//go:noescape\nfunc Relocate("),
+        ),
+    );
     testing::assert_ok(
         fs::write_file_structured(
             path::join(dir, "probe.go"),
@@ -158,6 +209,18 @@ fn generated_managed_frames_keep_references_across_gc_and_stack_growth() -> () {
         fs::write_file_structured(
             path::join(dir, "closure_test.go"),
             "package generated\nimport \"testing\"\nfunc TestClosures(t *testing.T){var capture int64=39; closure:=func(n int64)int64 {return capture+n}; if v:=Invoke(closure,3);v!=42{t.Fatal(v)};capture=99;if v:=Invoke(closure,-4);v!=95{t.Fatal(v)};defer func(){if v:=recover();v!=\"captured panic\"{t.Fatal(v)}}(); Invoke(func(int64)int64{panic(\"captured panic\")},1)}\n",
+        ),
+    );
+    testing::assert_ok(
+        fs::write_file_structured(
+            path::join(dir, "poll_test.go"),
+            "package generated\nimport (\"runtime\";\"sync/atomic\";\"testing\";\"time\";\"unsafe\")\nfunc TestLoopPreemption(t *testing.T){ old:=runtime.GOMAXPROCS(1);defer runtime.GOMAXPROCS(old);var flag uint32;go func(){time.Sleep(25*time.Millisecond);atomic.StoreUint32(&flag,1)}();WaitForFlag((*byte)(unsafe.Pointer(&flag)));if atomic.LoadUint32(&flag)!=1{t.Fatal(flag)}}\n",
+        ),
+    );
+    testing::assert_ok(
+        fs::write_file_structured(
+            path::join(dir, "relocate_test.go"),
+            "package generated\nimport (\"testing\";\"unsafe\")\nfunc CaptureAddress(p *byte) int64 {return int64(uintptr(unsafe.Pointer(p)))}\nfunc TestStackReferenceRelocated(t *testing.T) { ch:=make(chan [3]uintptr); go func(){var x byte=39;before:=uintptr(unsafe.Pointer(&x));seen:=uintptr(Relocate(&x));after:=uintptr(unsafe.Pointer(&x));ch<-[3]uintptr{before,seen,after}}();a:=<-ch;if a[0]==a[2]||a[1]!=a[2]{t.Fatalf(\"stack addresses before %x observed %x after %x\",a[0],a[1],a[2])}}\nfunc TestNilClosurePanics(t *testing.T){defer func(){if recover()==nil{t.Fatal(\"nil closure returned\")}}();Invoke(nil,1)}\n",
         ),
     );
     let wide_test = Vec::from_array(
@@ -225,7 +288,10 @@ fn generated_managed_frames_keep_references_across_gc_and_stack_growth() -> () {
                 };
                 testing::assert_ok(fs::write_file_structured(path::join(dir, file), pkg.assembly));
                 testing::assert_ok(
-                    fs::write_file_structured(path::join(dir, "hold.go"), pkg.declarations),
+                    fs::write_file_structured(
+                        path::join(dir, "hold.go"),
+                        pkg.declarations.replace("func Relocate(", "//go:noescape\nfunc Relocate("),
+                    ),
                 );
             }
             let result = run_go(

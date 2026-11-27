@@ -73,6 +73,7 @@ fn allocated_instruction(
             indexed_operand(address),
             place_at(operands[operands.len() - 1].location, base),
         ),
+        Safepoint => poll(lines, function.source().name(), serial),
         StoreGcRef { offset, .. } => {
             move_operand(lines, place_at(operands[0].location, base), "AX");
             move_operand(lines, place_at(operands[1].location, base), "CX");
@@ -789,7 +790,7 @@ fn emit_target_package(
     }
     let mut build_tag = "";
     for function in functions {
-        if function.has_managed_references() {
+        if function.has_managed_references() || function.has_safepoints() {
             build_tag = "//go:build go1.26 && !go1.27\n\n";
             break;
         }

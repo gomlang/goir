@@ -27,6 +27,7 @@ pub struct Request {
     pub output: string,
     pub package_name: string,
     pub import_path: string,
+    pub loop_polls: bool,
     pub entry: string,
     pub arguments: Vec[ir::Datum],
     pub fuel: u64,
@@ -40,7 +41,7 @@ pub struct Request {
 }
 
 pub fn help() -> string {
-    "goir check INPUT\ngoir dump INPUT --stage verify|optimize|lower|allocate|compile\ngoir snapshot INPUT --out DIR [--entry NAME] [--arg i64:42]\ngoir compile INPUT --out DIR [--package generated] [--import-path PATH]\ngoir run INPUT [--entry NAME] [--arg i64:42] [--fuel 100000]\ngoir bench INPUT [--samples 15] [--out DIR]\ngoir fuzz SEED --out DIR\nCompilation options: --algorithm global|linear [--registers 0..7 | --integer-registers 0..7 --float-registers 0..7] --no-opt\nTarget options: --target {linux|darwin|windows}-{amd64|arm64}-go1.26-{abi0|abiinternal} --cpu x86-64-v1|x86-64-v2|x86-64-v3|sse2|avx|avx2|armv8-a\nArguments: i64:N, i32:N, bool:true|false, f64:N, f64bits:U64\n"
+    "goir check INPUT\ngoir dump INPUT --stage verify|optimize|lower|allocate|compile\ngoir snapshot INPUT --out DIR [--entry NAME] [--arg i64:42]\ngoir compile INPUT --out DIR [--package generated] [--import-path PATH]\ngoir run INPUT [--entry NAME] [--arg i64:42] [--fuel 100000]\ngoir bench INPUT [--samples 15] [--out DIR]\ngoir fuzz SEED --out DIR\nCompilation options: --algorithm global|linear [--registers 0..7 | --integer-registers 0..7 --float-registers 0..7] --no-opt --loop-polls\nTarget options: --target {linux|darwin|windows}-{amd64|arm64}-go1.26-{abi0|abiinternal} --cpu x86-64-v1|x86-64-v2|x86-64-v3|sse2|avx|avx2|armv8-a\nArguments: i64:N, i32:N, bool:true|false, f64:N, f64bits:U64\n"
 }
 
 fn invalid(message: string) -> ir::Error {
@@ -173,6 +174,7 @@ pub fn parse(arguments: Vec[string]) -> Result[Request, ir::Error] {
         output: "",
         package_name: "generated",
         import_path: "",
+        loop_polls: false,
         entry: "",
         arguments: Vec::new(),
         fuel: 100000,
@@ -215,6 +217,11 @@ pub fn parse(arguments: Vec[string]) -> Result[Request, ir::Error] {
             return Result::Err(invalid("duplicate option: " + option))
         }
         seen.push(option);
+        if option == "--loop-polls" {
+            request.loop_polls = true;
+            index += 1;
+            continue;
+        }
         if option == "--no-opt" {
             request.optimize = false;
             index += 1;

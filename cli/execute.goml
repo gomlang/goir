@@ -104,6 +104,15 @@ pub fn execute(request: Request, source: string) -> Result[Output, ir::Error] {
         || (request.command == Command::Dump && request.stage == filetest::Stage::Optimize) {
         module = opt::optimize_module(module, opt::OptLevel::O2)?;
     }
+    if request.loop_polls {
+        let changed = Vec::new();
+        for target in module.references() {
+            if let Some(f) = module.function(target)? {
+                changed.push((target, Option::Some(ir::with_loop_safepoints(f)?)));
+            }
+        }
+        module = module.with_definitions(changed)?;
+    }
     if request.command == Command::Run {
         let values = ir::interpret_module(
             module,

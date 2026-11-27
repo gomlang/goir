@@ -83,7 +83,9 @@ pub fn go_type(ty: Type) -> string {
 }
 
 pub fn validate_identifier(name: string) -> Result[(), Error] {
-    if name.len() < 1 || name.len() > 128 || name == "_" || name.starts_with("goirClosure_")
+    if name.len() < 1 || name.len() > 128 || name == "_" || name.starts_with("goirPoll_")
+        || name.starts_with("goirPollFrame_")
+        || name.starts_with("goirClosure_")
         || name.starts_with("goirStoreGcRef_")
         || name.starts_with("goirPanicNegativeShift_") {
         return Result::Err(error(ErrorKind::InvalidArgument, "invalid Go identifier"))
@@ -169,6 +171,11 @@ pub fn declaration(function: Function) -> Result[string, Error] {
                     + "(dst **byte, value *byte) { *dst = value }\n";
             }
         }
+    }
+    if function.has_safepoints() {
+        let name = function.name();
+        helper = helper
+            + f"//go:noinline\nfunc goirPoll_{name}() {{ var frame [256]byte; goirPollFrame_{name}(&frame) }}\n//go:noinline\nfunc goirPollFrame_{name}(frame *[256]byte) {{ frame[255]++ }}\n";
     }
     Result::Ok(
         "func " + function.name() + "(" + inputs.join(", ") + ")" + suffix + "\n" + helper

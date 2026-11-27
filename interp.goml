@@ -80,7 +80,7 @@ fn evaluate(
             ty,
             flags,
         )?,
-        MemoryCopy(_, _, _) | MemoryFill(_, _, _) | StoreGcRef { .. } | Store { .. } => return Err(
+        Safepoint | MemoryCopy(_, _, _) | MemoryFill(_, _, _) | StoreGcRef { .. } | Store { .. } => return Err(
             error(ErrorKind::InvalidState, "unexpected store in scalar evaluator"),
         ),
         StackAddr(slot, offset) => slots[slot.slot] + offset.to_i64(),
@@ -240,6 +240,7 @@ fn execute(
                         },
                     }
                 },
+                Safepoint => (),
                 StoreGcRef { base_obj, offset, new_ref } => memory.store(
                     current.values[base_obj.slot],
                     offset,

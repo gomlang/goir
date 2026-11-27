@@ -8,6 +8,7 @@ fn machine_text(instruction: mach::Instruction) -> string {
     match instruction {
         StackAddress { dst, slot, offset } => f"{dst.debug()} = stack_addr slot{slot.index()}, {offset}",
         GlobalAddress { dst, id } => f"{dst.debug()} = global_addr {id.name()}",
+        Safepoint => "safepoint",
         StoreGcRef { base_obj, offset, new_ref } => f"store_gc_ref {new_ref.debug()}, {base_obj.debug()}, {offset}",
         EffectiveAddress { dst, address } => f"{dst.debug()} = address {address.text()}",
         Load { dst, address, width, ext } => f"{dst.debug()} = load {width} {ext.text()} {address.text()}",

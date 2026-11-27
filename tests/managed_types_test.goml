@@ -9,7 +9,7 @@ fn managed_references_reject_forged_addresses_and_raw_accesses() -> () {
     let b = testing::expect_ok(
         ir::Builder::new(
             "Refs",
-            Vec::from_array([ir::Type::Ptr, ir::Type::GcRef]),
+            Vec::from_array([ir::Type::RawPtr, ir::Type::GcRef]),
             Vec::from_array([ir::Type::GcRef]),
         ),
         "builder",

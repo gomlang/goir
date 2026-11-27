@@ -1,0 +1,45 @@
+package goir;
+
+impl Type {
+    pub const RawPtr: Type = Type::Ptr;
+}
+
+pub struct StackRecord {
+    fields: Vec[StackSlot],
+    pointers: Vec[isize],
+}
+
+impl StackRecord {
+    pub fn field(self: StackRecord, index: isize) -> Result[StackSlot, Error] {
+        if index < 0 || index >= self.fields.len() {
+            return Err(error(ErrorKind::InvalidHandle, "stack record field out of bounds"))
+        }
+        Ok(self.fields[index])
+    }
+
+    pub fn pointer_words(self: StackRecord) -> Vec[isize] {
+        copy_vec(self.pointers)
+    }
+}
+
+impl Builder {
+    pub fn stack_record(self: Builder, types: Vec[Type]) -> Result[StackRecord, Error] {
+        self.require_open()?;
+        let slots = self.function.slots.len();
+        let first = (self.function.local_bytes() + 7) / 8 * 8;
+        if types.is_empty() || types.len() > 4096 - slots
+            || types.len() > self.function.limits.max_values - slots
+            || types.len() > (1048576 - first) / 8 {
+            return Err(error(ErrorKind::LimitExceeded, "stack record exceeds frame bounds"))
+        }
+        let fields = Vec::new();
+        let pointers = Vec::new();
+        for i in 0..types.len() {
+            if types[i].is_managed() {
+                pointers.push(i);
+            }
+            fields.push(self.stack_slot(types[i])?);
+        }
+        Ok(StackRecord { fields, pointers })
+    }
+}

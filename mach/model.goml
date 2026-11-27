@@ -91,6 +91,7 @@ pub enum Instruction {
         width: isize,
         ext: ir::MemExtend,
     },
+    Safepoint,
     StoreGcRef {
         base_obj: Reg,
         offset: i32,
@@ -282,7 +283,7 @@ impl Instruction {
             } | Convert { dst, .. } | StackLoad { dst, .. } => Vec::from_array([dst]),
             DivRem { quotient, remainder, .. } => Vec::from_array([quotient, remainder]),
             EffectiveAddress { dst, .. } | Load { dst, .. } => Vec::from_array([dst]),
-            StoreGcRef { .. } | Bulk { .. } | Store { .. } | StackStore { .. } => Vec::new(),
+            Safepoint | StoreGcRef { .. } | Bulk { .. } | Store { .. } | StackStore { .. } => Vec::new(),
             CallIndirect { results, .. } | Call { results, .. } => copy_vec(results),
         }
     }
@@ -351,7 +352,7 @@ impl Instruction {
             FloatUnary { .. } => Vec::from_array([Constraint::Fixed(PReg::new(32))]),
             Unary { .. } => Vec::from_array([Constraint::Fixed(PReg::new(0))]),
             Convert { .. } | StackStore { .. } => Vec::from_array([Constraint::Any]),
-            StoreGcRef { .. } | Bulk { .. } | CallIndirect { .. } | Call { .. } => {
+            Safepoint | StoreGcRef { .. } | Bulk { .. } | CallIndirect { .. } | Call { .. } => {
                 let constraints = Vec::new();
                 for _ in uses {
                     constraints.push(Constraint::Any);
@@ -468,7 +469,7 @@ impl Instruction {
                 [Clobber::Flags, Clobber::Fixed(PReg::new(0)), Clobber::Fixed(PReg::new(2))],
             ),
             FloatCompare { .. } => Vec::from_array([Clobber::Flags, Clobber::Fixed(PReg::new(2))]),
-            StoreGcRef { .. } | Bulk { .. } | CallIndirect { .. } | Call { .. } => {
+            Safepoint | StoreGcRef { .. } | Bulk { .. } | CallIndirect { .. } | Call { .. } => {
                 let output = Vec::new();
                 for index in 0..14 {
                     output.push(Clobber::Register(index));
@@ -497,6 +498,7 @@ impl Instruction {
             Compare { left, right, .. } => right.uses(left),
             DivRem { left, right, .. } => Vec::from_array([left, right]),
             Bulk { dest, src, length, .. } => Vec::from_array([dest, src, length]),
+            Safepoint => Vec::new(),
             StoreGcRef { base_obj, new_ref, .. } => Vec::from_array([base_obj, new_ref]),
             EffectiveAddress { address, .. } | Load { address, .. } => address.uses(),
             Store { address, value, .. } => {

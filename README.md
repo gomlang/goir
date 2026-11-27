@@ -451,33 +451,40 @@ avoid rechecking their input. Rewritten outputs are still verified, and the
 allocation checker runs before context emission. Existing public entry points
 continue to validate untrusted inputs.
 
-## Go runtime boundary
+## Go runtime integration
 
-The generated assembly uses normal Go stack-splitting prologues supplied by
-the assembler, preserves its frame-pointer convention and declares
-`NO_LOCAL_POINTERS`. It does not set `NOSPLIT`. Go declarations and the Go
-toolchain supply the ABI wrappers and argument/result metadata for the supported
-scalar signatures. Emission itself is a pure library operation and does not
-invoke the toolchain.
+The runtime profile `GoRuntimeProfile::Go1_26` covers amd64 and arm64. Generated packages that use managed references, closure values or cooperative polling carry the build constraint `go1.26 && !go1.27`. The default calling convention is the Go assembler's ABI0.
 
-ABI0 support does not imply ABIInternal support. Go's
-[internal ABI](https://github.com/golang/go/blob/go1.26.0/src/cmd/compile/abi-internal.md)
-is version-dependent. Direct register-ABI output, Go object files, managed
-pointers, heap writes, GC maps for managed locals, closures, interfaces,
-general panic/defer lowering and JIT loading remain future work. Arithmetic traps
-are supported within the scalar boundary.
+`Type::RawPtr` (also spelled `Type::Ptr`) maps to Go `uintptr`. Use it for native memory or addresses the caller keeps pinned. A `GcRef` maps to Go `*byte`. The verifier accepts a nil reference constant, rejects integer arithmetic and bitcasts on managed references, and checks that reference field offsets are nonnegative and word-aligned. Allocate Go heap objects through typed Go imports. Use a managed base and a static byte offset for field access. The allocation's Go field types must match the IR accesses.
 
-The Go 1.26 runtime-boundary probe checks two concrete cases: a hand-written,
-no-call ABI0 leaf reads a heap pointer supplied by a typed Go prototype while
-other goroutines run GC; an ordinary package's `ABIInternal` selector is rejected
-by the assembler ([ABI selector restriction](https://github.com/golang/go/blob/go1.26.0/src/cmd/asm/internal/asm/parse.go)).
-The pointer probe is separate from the scalar IR and emitter.
-It does not establish pointer liveness across calls, pointer-containing stack
-frames, stack relocation or heap write-barrier support. Those require separate
-runtime metadata and conformance work before adding managed references.
+`Builder.stack_record` reserves consecutive typed words for private aggregate fields. The allocation checker replays physical moves at calls and confirms a stack home for each live managed value. The emitter combines those spill homes with live managed fields to produce synchronized argument and local `FUNCDATA` maps and `PCDATA` indices. The maps allow Go to trace heap roots and relocate pointers when it copies a goroutine stack.
 
-The [Go assembly guide](https://go.dev/doc/asm#runtime-coordination) describes the current integration
-boundary.
+`store_gc_ref` tests the Go 1.26 write-barrier flag in assembly. During marking it calls a generated typed Go store helper so the Go compiler emits the runtime barrier. `--loop-polls` or `ir::with_loop_safepoints` inserts a poll at natural-loop latches. The fast path reads the current goroutine's stack guard. A pending preemption enters a Go function with a checked stack frame, letting the scheduler service the request. `Closure(signature)` represents a Go function value. `call_closure` passes its environment through DX on amd64 or R26 on arm64 when using ABIInternal.
+
+### Building ABIInternal output
+
+Use the final Go package import path when emitting cooperative assembly. For example, compile a package that will be imported as `example.org/compiler/generated` with
+
+```sh
+goml run --example cli -- compile tests/data/loop.goir --out _artifact/generated \
+  --package generated --import-path example.org/compiler/generated \
+  --target linux-amd64-go1.26-abiinternal --loop-polls
+```
+
+In the destination Go module, pass the package-scoped assembler flag recorded in `target.txt`.
+
+```sh
+go test -asmflags='example.org/compiler/generated=-p runtime' ./...
+```
+
+The Go 1.26 assembler enables explicit `<ABIInternal>` selectors for compilation under the runtime package identity. The generated assembly therefore spells package symbols with the supplied import path. Register inputs have spill homes for stack growth. Calls and returns use the architecture's integer and floating-point register sequences and place overflow arguments and results in the caller frame. Use `abi::internal_signature` to inspect these assignments. [Go 1.26 ABIInternal specification](https://github.com/golang/go/blob/go1.26.0/src/cmd/compile/abi-internal.md)
+
+The conformance test generates packages for both architectures and conventions. It exercises pointer-bearing records and spills across GC and stack growth, heap mutations during concurrent GC, wide indirect calls, captured Go closures and panic/recover across generated frames. On an amd64 host, set `GOIR_QEMU_AARCH64` to run the arm64 executable.
+
+```sh
+GODEBUG=asyncpreemptoff=1 GOIR_QEMU_AARCH64=qemu-aarch64 \
+  goml test --example basic generated_managed_frames --timeout 240s
+```
 
 ## Limits
 

@@ -247,7 +247,7 @@ pub fn emit_module_with_algorithm(
     }
     let mut tag = "";
     for f in module.functions() {
-        if f.has_managed_references() {
+        if f.has_managed_references() || f.has_safepoints() {
             tag = "//go:build go1.26 && !go1.27\n\n";
             break;
         }

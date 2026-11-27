@@ -1,0 +1,60 @@
+package goir;
+
+impl Function {
+    pub fn has_safepoints(self: Function) -> bool {
+        for block in self.body {
+            for inst in block.instructions {
+                if let Operation::Safepoint = inst.operation {
+                    return true
+                }
+            }
+        }
+        false
+    }
+}
+
+pub fn with_loop_safepoints(f: Function) -> Result[Function, Error] {
+    let checked = verified(f)?;
+    let blocks = f.blocks();
+    let edges = Vec::new();
+    for block in blocks {
+        let targets = Vec::new();
+        for edge in successors(
+            block.terminator.ok_or(error(ErrorKind::ControlFlow, "missing terminator"))?,
+        ) {
+            targets.push(edge.target.index());
+        }
+        edges.push(targets);
+    }
+    let tree = dominator_tree(edges, Ref::new(f.limits.max_verify_steps))?;
+    let mut changed = false;
+    for i in 0..blocks.len() {
+        let block = blocks[i];
+        for target in edges[i] {
+            if tree.dominates(target, i) {
+                let mut exists = false;
+                for inst in block.instructions {
+                    if let Operation::Safepoint = inst.operation {
+                        exists = true;
+                    }
+                }
+                if !exists {
+                    block.instructions.push(
+                        Instruction {
+                            operation: Operation::Safepoint,
+                            results: Vec::new(),
+                            location: block.terminator_location,
+                        },
+                    );
+                    changed = true;
+                }
+                break;
+            }
+        }
+    }
+    if changed {
+        Ok(rewrite_verified(checked, blocks)?.function())
+    } else {
+        Ok(f)
+    }
+}
