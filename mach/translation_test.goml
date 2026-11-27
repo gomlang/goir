@@ -1,0 +1,101 @@
+package mach;
+
+use ecosystem::goir as ir;
+use std::testing;
+
+#[test]
+fn immediate_and_scaled_address_selection_preserves_boundary_bits() -> () {
+    let inputs = Vec::from_array(
+        [
+            -9223372036854775808,
+            -2147483649,
+            -2147483648,
+            -257,
+            -129,
+            -1,
+            0,
+            1,
+            3,
+            5,
+            9,
+            31,
+            32,
+            63,
+            64,
+            127,
+            255,
+            2147483647,
+            2147483648,
+            9223372036854775807,
+        ],
+    );
+    let owner = Ref::new(());
+    let left = Reg { owner, slot: 0, class_value: RegClass::Integer };
+    let right = Reg { owner, slot: 1, class_value: RegClass::Integer };
+    let facts: Vec[Option[ir::Operation]] = Vec::from_array([None, None]);
+    for ty in Vec::from_array([ir::Type::I32, ir::Type::I64]) {
+        for op in Vec::from_array(
+            [
+                ir::BinaryOp::Mul,
+                ir::BinaryOp::And,
+                ir::BinaryOp::Or,
+                ir::BinaryOp::Xor,
+                ir::BinaryOp::Add,
+                ir::BinaryOp::Sub,
+                ir::BinaryOp::Rotl,
+                ir::BinaryOp::Rotr,
+                ir::BinaryOp::ShrU,
+                ir::BinaryOp::ShrS,
+                ir::BinaryOp::Shl,
+            ],
+        ) {
+            for x in inputs {
+                for y in inputs {
+                    let a = ir::datum_from_bits(ty, x);
+                    let b = ir::datum_from_bits(ty, y);
+                    let expected = testing::expect_ok(ir::evaluate_binary(op, a, b), "original");
+                    for which in 0..2 {
+                        facts[0] = if which == 0 {
+                            Some(ir::Operation::Constant(a))
+                        } else {
+                            None
+                        };
+                        facts[1] = if which == 1 {
+                            Some(ir::Operation::Constant(b))
+                        } else {
+                            None
+                        };
+                        let got = match match_binary(op, left, right, facts, ty) {
+                            Immediate(input, c) => testing::expect_ok(
+                                ir::evaluate_binary(
+                                    op,
+                                    if input == left {
+                                        a
+                                    } else {
+                                        b
+                                    },
+                                    ir::datum_from_bits(ty, c),
+                                ),
+                                "selected",
+                            ),
+                            Lea(input, scale) => {
+                                let v = if input == left {
+                                    a.bits().to_u64()
+                                } else {
+                                    b.bits().to_u64()
+                                };
+                                ir::datum_from_bits(ty, (v + v * scale.to_u64()).to_i64())
+                            },
+                            Registers => continue,
+                            _ => {
+                                testing::fail("unexpected selection");
+                                continue
+                            },
+                        };
+                        testing::assert_eq(got, expected);
+                    }
+                }
+            }
+        }
+    }
+}

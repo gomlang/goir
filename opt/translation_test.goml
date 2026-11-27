@@ -1,0 +1,88 @@
+package opt;
+
+use ecosystem::goir as ir;
+use std::testing;
+
+fn binary_rules() -> Vec[ir::BinaryOp] {
+    Vec::from_array(
+        [
+            ir::BinaryOp::Add,
+            ir::BinaryOp::Sub,
+            ir::BinaryOp::Mul,
+            ir::BinaryOp::And,
+            ir::BinaryOp::Or,
+            ir::BinaryOp::Xor,
+            ir::BinaryOp::ShrS,
+            ir::BinaryOp::ShrU,
+            ir::BinaryOp::Shl,
+            ir::BinaryOp::Rotl,
+            ir::BinaryOp::Rotr,
+            ir::BinaryOp::Smin,
+            ir::BinaryOp::Smax,
+            ir::BinaryOp::Umin,
+            ir::BinaryOp::Umax,
+            ir::BinaryOp::DivS,
+            ir::BinaryOp::DivU,
+            ir::BinaryOp::RemS,
+            ir::BinaryOp::RemU,
+            ir::BinaryOp::ShrSChecked,
+            ir::BinaryOp::ShrUChecked,
+            ir::BinaryOp::ShlChecked,
+        ],
+    )
+}
+
+#[test]
+fn integer_fold_rules_preserve_every_byte_pair_and_trap() -> () {
+    let ty = ir::Type::I8;
+    let b = testing::expect_ok(
+        ir::Builder::new("Rule", Vec::from_array([ty, ty]), Vec::new()),
+        "builder",
+    );
+    let p = testing::expect_ok(b.parameters(b.entry()), "parameters");
+    let facts: Vec[Option[ir::Datum]] = Vec::from_array([None, None]);
+    for op in binary_rules() {
+        for x in -128..128 {
+            let a = ir::Datum::I8(x.to_i8());
+            for y in -128..128 {
+                let d = ir::Datum::I8(y.to_i8());
+                let original = ir::evaluate_binary(op, a, d);
+                for mode in 0..4 {
+                    if mode == 3 && x != y {
+                        continue
+                    }
+                    facts[0] = if mode == 0 || mode == 1 {
+                        Some(a)
+                    } else {
+                        None
+                    };
+                    facts[1] = if mode == 0 || mode == 2 {
+                        Some(d)
+                    } else {
+                        None
+                    };
+                    let right = if mode == 3 {
+                        p[0]
+                    } else {
+                        p[1]
+                    };
+                    let replacement = match fold_binary(ty, op, p[0], right, facts) {
+                        Keep => continue,
+                        Alias(v) => if v == p[0] {
+                            a
+                        } else {
+                            d
+                        },
+                        Constant(c) => c,
+                    };
+                    match original {
+                        Ok(result) => if result != replacement {
+                            testing::fail(f"{op.name()}({x},{y}) changed bits, mode {mode}");
+                        },
+                        Err(_) => testing::fail(f"{op.name()}({x},{y}) erased trap, mode {mode}"),
+                    }
+                }
+            }
+        }
+    }
+}
