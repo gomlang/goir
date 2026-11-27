@@ -124,6 +124,21 @@ fn lower_source(source: ir::Function) -> Result[Function, ir::Error] {
                 results.push(reg(identity, result, source)?);
             }
             match instruction.operation {
+                CallIndirect(signature, pointer, arguments) => {
+                    let values = Vec::new();
+                    for argument in arguments {
+                        values.push(reg(identity, argument, source)?);
+                    }
+                    instructions.push(
+                        Instruction::CallIndirect {
+                            signature,
+                            pointer: reg(identity, pointer, source)?,
+                            arguments: values,
+                            results,
+                        },
+                    );
+                    continue;
+                },
                 Call(target, arguments) => {
                     let values = Vec::new();
                     for argument in arguments {
@@ -204,6 +219,7 @@ fn lower_source(source: ir::Function) -> Result[Function, ir::Error] {
                         op,
                         value: reg(identity, value, source)?,
                     },
+                    FunctionAddr(target) => Instruction::FunctionAddr { dst, target },
                     StackLoad(slot) => Instruction::StackLoad { dst, slot },
                     _ => return Result::Err(
                         ir::error(
@@ -381,10 +397,20 @@ fn map_instruction(instruction: Instruction, mapping: Vec[isize]) -> Instruction
             op,
             value: map_reg(value, mapping),
         },
+        FunctionAddr { dst, target } => Instruction::FunctionAddr {
+            dst: map_reg(dst, mapping),
+            target,
+        },
         StackLoad { dst, slot } => Instruction::StackLoad { dst: map_reg(dst, mapping), slot },
         StackStore { slot, value } => Instruction::StackStore {
             slot,
             value: map_reg(value, mapping),
+        },
+        CallIndirect { signature, pointer, arguments, results } => Instruction::CallIndirect {
+            signature,
+            pointer: map_reg(pointer, mapping),
+            arguments: map_regs(arguments, mapping),
+            results: map_regs(results, mapping),
         },
         Call { target, arguments, results } => Instruction::Call {
             target,

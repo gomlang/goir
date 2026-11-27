@@ -70,7 +70,8 @@ fn evaluate(function: Function, operation: Operation, values: Vec[i64], slots: V
             datum_from_bits(function.values[value.slot].ty, values[value.slot]),
         )?.bits(),
         StackLoad(slot) => slots[slot.slot],
-        StackStore(_, _) | Call(_, _) => return Result::Err(
+        FunctionAddr(target) => target.index().to_i64() + 1,
+        CallIndirect(_, _, _) | StackStore(_, _) | Call(_, _) => return Result::Err(
             error(ErrorKind::InvalidState, "scalar evaluation received a call"),
         ),
     };
@@ -159,7 +160,26 @@ fn execute(
             let instruction = block.instructions[current.position];
             current.position = current.position + 1;
             frames[index] = current;
-            match instruction.operation {
+            let operation = match instruction.operation {
+                CallIndirect(signature, pointer, arguments) => {
+                    let module = module.ok_or(
+                        error(ErrorKind::InvalidState, "indirect call requires interpret_module"),
+                    )?;
+                    let token = current.values[pointer.slot];
+                    if token <= 0 || token > module.targets.len().to_i64() {
+                        return Err(error(ErrorKind::ArithmeticTrap, "invalid indirect call target"))
+                    }
+                    let target = module.targets[token.to_isize() - 1];
+                    if target.sig != signature {
+                        return Err(
+                            error(ErrorKind::TypeMismatch, "indirect call signature mismatch"),
+                        )
+                    }
+                    Operation::Call(target, arguments)
+                },
+                other => other,
+            };
+            match operation {
                 Call(target, arguments) => {
                     let module = module.ok_or(
                         error(ErrorKind::InvalidState, "calls require interpret_module"),

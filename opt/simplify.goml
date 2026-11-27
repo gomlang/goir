@@ -49,7 +49,7 @@ fn resolve_operation(operation: ir::Operation, aliases: Vec[Option[ir::Value]], 
     ir::Error,
 ] {
     match operation {
-        Constant(_) | StackLoad(_) => Result::Ok(operation),
+        FunctionAddr(_) | Constant(_) | StackLoad(_) => Result::Ok(operation),
         StackStore(slot, value) => Result::Ok(
             ir::Operation::StackStore(slot, resolve(value, aliases, budget)?),
         ),
@@ -72,6 +72,15 @@ fn resolve_operation(operation: ir::Operation, aliases: Vec[Option[ir::Value]], 
                 resolve(b, aliases, budget)?,
             ),
         ),
+        CallIndirect(signature, pointer, arguments) => {
+            let values = Vec::new();
+            for value in arguments {
+                values.push(resolve(value, aliases, budget)?);
+            }
+            Result::Ok(
+                ir::Operation::CallIndirect(signature, resolve(pointer, aliases, budget)?, values),
+            )
+        },
         Call(target, arguments) => {
             let values = Vec::new();
             for value in arguments {

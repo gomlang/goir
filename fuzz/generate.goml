@@ -130,7 +130,13 @@ pub fn generate(seed: u64) -> Result[Case, ir::Error] {
     )?;
     b.switch_to(body)?;
     let previous = b.stack_load(integer_slot)?;
-    let mixed = b.call(helper_ref, Vec::from_array([previous]))?[0];
+    let arguments = Vec::from_array([previous]);
+    let mixed = if seed % 2 == 0 {
+        let pointer = b.function_addr(helper_ref)?;
+        b.call_indirect(helper_ref.signature(), pointer, arguments)?[0]
+    } else {
+        b.call(helper_ref, arguments)?[0]
+    };
     let operations = Vec::from_array(
         [
             ir::BinaryOp::Add,
@@ -259,6 +265,7 @@ pub fn manifest(case: Case) -> string {
                 I32(value) => f"arg=i32:{value}",
                 F32(value) => f"arg=f32bits:{float32_to_bits(value)}",
                 F64(value) => f"arg=f64bits:{float64_to_bits(value)}",
+                FuncPtr(sig, token) => f"arg=funcptr:{token}:" + sig.text(),
                 Bool(value) => f"arg=bool:{value}",
             },
         );

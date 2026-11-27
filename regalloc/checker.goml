@@ -240,6 +240,11 @@ fn checker_same_instruction(left: mach::Instruction, right: mach::Instruction) -
             Select { dst: a, condition: x, yes: p, no: q },
             Select { dst: b, condition: y, yes: r, no: s },
         ) => a == b && x == y && p == r && q == s,
+        (FunctionAddr { dst: a, target: x }, FunctionAddr { dst: b, target: y }) => a == b && x == y,
+        (
+            CallIndirect { signature: a, pointer: x, arguments: p, results: r },
+            CallIndirect { signature: b, pointer: y, arguments: q, results: s },
+        ) => a == b && x == y && p == q && r == s,
         (Call { target: a, arguments: p, results: x }, Call { target: b, arguments: q, results: y }) => a
             == b
             && p == q
@@ -277,7 +282,7 @@ fn checker_shape(
                 return Result::Err(checker_error("allocated operand count differs from machine IR"))
             }
             let call = match expected {
-                Call { .. } => true,
+                CallIndirect { .. } | Call { .. } => true,
                 _ => false,
             };
             for operand_index in 0..operands.len() {

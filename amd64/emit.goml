@@ -144,9 +144,23 @@ fn instruction(
             lines.push(f"    MOVQ AX, {offset}(SP)");
             return Result::Ok(())
         },
-        Call(target, arguments) => {
-            let plan = abi::amd64_abi0_signature(target.signature())?;
+        FunctionAddr(target) => {
             abi::validate_identifier(target.name())?;
+            lines.push("    LEAQ ·" + target.name() + "(SB), AX");
+        },
+        Call(_, arguments) | CallIndirect(_, _, arguments) => {
+            let (signature, destination) = match value.operation {
+                Call(target, _) => {
+                    abi::validate_identifier(target.name())?;
+                    (target.signature(), "·" + target.name() + "(SB)")
+                },
+                CallIndirect(sig, pointer, _) => {
+                    load(lines, pointer, "CX", base);
+                    (sig, "CX")
+                },
+                _ => return Err(ir::error(ir::ErrorKind::InvalidState, "invalid call")),
+            };
+            let plan = abi::amd64_abi0_signature(signature)?;
             for position in 0..arguments.len() {
                 load(lines, arguments[position], "AX", base);
                 let slot = plan.parameters[position];
@@ -154,7 +168,7 @@ fn instruction(
                 let offset = slot.offset;
                 lines.push(f"    {opcode} AX, {offset}(SP)");
             }
-            lines.push("    CALL ·" + target.name() + "(SB)");
+            lines.push("    CALL " + destination);
             for position in 0..value.results.len() {
                 let slot = plan.results[position];
                 let opcode = abi_load_opcode(slot.ty);
@@ -320,8 +334,13 @@ fn outgoing_bytes(function: ir::Function) -> Result[isize, ir::Error] {
     let mut size = 0;
     for block in function.blocks() {
         for instruction in block.instructions {
-            if let ir::Operation::Call(target, _) = instruction.operation {
-                let plan = abi::amd64_abi0_signature(target.signature())?;
+            let signature = match instruction.operation {
+                Call(target, _) => Option::Some(target.signature()),
+                CallIndirect(sig, _, _) => Option::Some(sig),
+                _ => Option::None,
+            };
+            if let Some(sig) = signature {
+                let plan = abi::amd64_abi0_signature(sig)?;
                 let bytes = (plan.argument_bytes + 7) / 8 * 8;
                 if bytes > size {
                     size = bytes;
@@ -337,7 +356,18 @@ pub fn emit_stack_module(name: string, module: ir::Module) -> Result[Package, ir
     for target in module.references() {
         abi::validate_identifier(target.name())?;
         if Vec::from_array(
-            ["init", "main", "int64", "int32", "int16", "int8", "float32", "float64", "bool"],
+            [
+                "init",
+                "main",
+                "int64",
+                "int32",
+                "int16",
+                "int8",
+                "float32",
+                "float64",
+                "bool",
+                "uintptr",
+            ],
         ).contains(target.name()) {
             return Result::Err(
                 ir::error(
@@ -592,7 +622,7 @@ fn emit_float_binary(
 
 fn abi_load_opcode(ty: ir::Type) -> string {
     match ty {
-        I64 | F64 => "MOVQ",
+        FuncPtr(_) | I64 | F64 => "MOVQ",
         I8 => "MOVBQSX",
         I16 => "MOVWQSX",
         I32 | F32 => "MOVL",
@@ -602,7 +632,7 @@ fn abi_load_opcode(ty: ir::Type) -> string {
 
 fn abi_store_opcode(ty: ir::Type) -> string {
     match ty {
-        I64 | F64 => "MOVQ",
+        FuncPtr(_) | I64 | F64 => "MOVQ",
         I8 => "MOVB",
         I16 => "MOVW",
         I32 | F32 => "MOVL",

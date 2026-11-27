@@ -24,6 +24,9 @@ fn machine_text(instruction: mach::Instruction) -> string {
         Convert { dst, op, value } => f"{dst.debug()} = {op.name()} {value.debug()}",
         StackLoad { dst, slot } => f"{dst.debug()} = stack_load slot{slot.index()}",
         StackStore { slot, value } => f"stack_store slot{slot.index()}, {value.debug()}",
+        FunctionAddr { dst, target } => f"{dst.debug()} = function_addr " + target.name(),
+        CallIndirect { pointer, signature, .. } => "call_indirect " + signature.text() + " "
+            + pointer.debug(),
         Call { target, .. } => "call " + target.name(),
     }
 }

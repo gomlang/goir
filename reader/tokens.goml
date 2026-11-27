@@ -87,7 +87,20 @@ impl Cursor {
 }
 
 fn type_name(cursor: Cursor) -> Result[ir::Type, ir::Error] {
+    type_at_depth(cursor, 0)
+}
+
+fn type_at_depth(cursor: Cursor, depth: isize) -> Result[ir::Type, ir::Error] {
+    if depth > 32 {
+        return Err(
+            ir::error(
+                ir::ErrorKind::LimitExceeded,
+                "function pointer signature nesting exceeds limit",
+            ),
+        )
+    }
     match cursor.next()? {
+        "fn" => Ok(ir::Type::FuncPtr(signature_at_depth(cursor, depth + 1)?)),
         "i64" => Result::Ok(ir::Type::I64),
         "i8" => Result::Ok(ir::Type::I8),
         "i16" => Result::Ok(ir::Type::I16),
@@ -100,10 +113,20 @@ fn type_name(cursor: Cursor) -> Result[ir::Type, ir::Error] {
 }
 
 fn types(cursor: Cursor) -> Result[Vec[ir::Type], ir::Error] {
+    types_at_depth(cursor, 0)
+}
+
+fn signature_at_depth(cursor: Cursor, depth: isize) -> Result[ir::Signature, ir::Error] {
+    let inputs = types_at_depth(cursor, depth)?;
+    cursor.expect("->")?;
+    ir::Signature::new(inputs, types_at_depth(cursor, depth)?)
+}
+
+fn types_at_depth(cursor: Cursor, depth: isize) -> Result[Vec[ir::Type], ir::Error] {
     cursor.expect("(")?;
     let output = Vec::new();
     while cursor.peek() != ")" {
-        output.push(type_name(cursor)?);
+        output.push(type_at_depth(cursor, depth)?);
         if cursor.peek() != ")" {
             cursor.expect(",")?;
         }
@@ -159,4 +182,11 @@ fn value_ids(cursor: Cursor, end: string) -> Result[Vec[isize], ir::Error] {
         cursor.expect(end)?;
     }
     Result::Ok(output)
+}
+
+pub fn read_signature(text: string) -> Result[ir::Signature, ir::Error] {
+    let cursor = tokenize(text, 1)?;
+    let signature = signature_at_depth(cursor, 0)?;
+    cursor.end()?;
+    Ok(signature)
 }

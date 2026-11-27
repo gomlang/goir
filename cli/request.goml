@@ -1,5 +1,6 @@
 package cli;
 
+use ecosystem::goir::reader;
 use ecosystem::goir as ir;
 use module::amd64;
 use module::filetest;
@@ -52,6 +53,16 @@ fn prefix(value: string, start: string) -> Option[string] {
 }
 
 pub fn parse_datum(text: string) -> Result[ir::Datum, ir::Error] {
+    if let Some(value) = prefix(text, "funcptr:") {
+        let parts = value.split(":");
+        if parts.len() != 2 {
+            return Err(invalid("expected function pointer token and signature"))
+        }
+        let token = num::parse_int_bits(parts[0], 10, 64).map_err(
+            |_| invalid("invalid function pointer token"),
+        )?;
+        return Ok(ir::Datum::FuncPtr(reader::read_signature(parts[1])?, token))
+    }
     if let Some(value) = prefix(text, "i64:") {
         return Result::Ok(
             ir::Datum::I64(
@@ -127,6 +138,7 @@ pub fn datum_text(value: ir::Datum) -> string {
         I32(value) => f"i32:{value}",
         F32(value) => f"f32bits:{float32_to_bits(value)}",
         F64(value) => f"f64bits:{float64_to_bits(value)}",
+        FuncPtr(sig, token) => f"funcptr:{token}:" + sig.text(),
         Bool(value) => f"bool:{value}",
     }
 }

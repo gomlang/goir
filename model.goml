@@ -9,6 +9,7 @@ pub enum Type {
     F32,
     F64,
     Bool,
+    FuncPtr(Signature),
 }
 
 impl Type {
@@ -223,6 +224,7 @@ pub enum Datum {
     F32(f32),
     F64(f64),
     Bool(bool),
+    FuncPtr(Signature, i64),
 }
 
 impl Datum {
@@ -235,6 +237,7 @@ impl Datum {
             F32(_) => Type::F32,
             F64(_) => Type::F64,
             Bool(_) => Type::Bool,
+            FuncPtr(signature, _) => Type::FuncPtr(signature),
         }
     }
 }
@@ -251,6 +254,8 @@ pub enum Operation {
     Convert(IntConversion, Value),
     StackLoad(StackSlot),
     StackStore(StackSlot, Value),
+    FunctionAddr(FuncRef),
+    CallIndirect(Signature, Value, Vec[Value]),
     Call(FuncRef, Vec[Value]),
 }
 
@@ -367,6 +372,11 @@ fn copy_terminator(term: Terminator) -> Terminator {
 
 fn copy_operation(operation: Operation) -> Operation {
     match operation {
+        CallIndirect(sig, pointer, arguments) => Operation::CallIndirect(
+            sig,
+            pointer,
+            copy_vec(arguments),
+        ),
         Call(target, arguments) => Operation::Call(target, copy_vec(arguments)),
         _ => operation,
     }
@@ -494,7 +504,7 @@ fn check_block(function: Function, block: Block) -> Result[(), Error] {
 
 pub fn operands(operation: Operation) -> Vec[Value] {
     match operation {
-        Constant(_) | StackLoad(_) => Vec::new(),
+        FunctionAddr(_) | Constant(_) | StackLoad(_) => Vec::new(),
         FloatUnary(_, value) | Unary(_, value) | Convert(_, value) | StackStore(_, value) => Vec::from_array(
             [value],
         ),
@@ -502,6 +512,11 @@ pub fn operands(operation: Operation) -> Vec[Value] {
             [left, right],
         ),
         Select(condition, yes, no) => Vec::from_array([condition, yes, no]),
+        CallIndirect(_, pointer, arguments) => {
+            let values = Vec::from_array([pointer]);
+            values.extend(arguments);
+            values
+        },
         Call(_, arguments) => copy_vec(arguments),
     }
 }
@@ -544,6 +559,17 @@ fn require_float(function: Function, value: Value) -> Result[Type, Error] {
 
 fn operation_types(function: Function, operation: Operation) -> Result[Vec[Type], Error] {
     match operation {
+        Constant(Datum::FuncPtr(signature, bits)) => {
+            if bits != 0 {
+                return Err(
+                    error(
+                        ErrorKind::InvalidArgument,
+                        "non-null code addresses require function_addr",
+                    ),
+                )
+            }
+            Ok(Vec::from_array([Type::FuncPtr(signature)]))
+        },
         Constant(value) => Result::Ok(Vec::from_array([value.value_type()])),
         Binary(_, left, right) => {
             let ty = require_integer_pair(function, left, right)?;
@@ -624,27 +650,43 @@ fn operation_types(function: Function, operation: Operation) -> Result[Vec[Type]
             require_type(function, value, function.stack_slot_type(slot)?)?;
             Result::Ok(Vec::new())
         },
+        FunctionAddr(target) => {
+            check_callee_owner(function, target)?;
+            Ok(Vec::from_array([Type::FuncPtr(target.signature())]))
+        },
+        CallIndirect(signature, pointer, arguments) => {
+            require_type(function, pointer, Type::FuncPtr(signature))?;
+            call_types(function, signature, arguments)
+        },
         Call(target, arguments) => {
-            let owner = function.module_identity.ok_or(
-                error(ErrorKind::WrongFunction, "call requires a module function builder"),
-            )?;
-            if !ptr_eq(owner, target.owner) {
-                return Result::Err(
-                    error(ErrorKind::WrongFunction, "call target belongs to another module"),
-                )
-            }
-            let inputs = target.signature().parameter_types();
-            if inputs.len() != arguments.len() {
-                return Result::Err(
-                    error(ErrorKind::TypeMismatch, "call argument count differs from signature"),
-                )
-            }
-            for index in 0..arguments.len() {
-                require_type(function, arguments[index], inputs[index])?;
-            }
-            Result::Ok(target.signature().result_types())
+            check_callee_owner(function, target)?;
+            call_types(function, target.signature(), arguments)
         },
     }
+}
+
+fn check_callee_owner(function: Function, target: FuncRef) -> Result[(), Error] {
+    let owner = function.module_identity.ok_or(
+        error(ErrorKind::WrongFunction, "symbol requires a module function builder"),
+    )?;
+    if !ptr_eq(owner, target.owner) {
+        return Err(error(ErrorKind::WrongFunction, "symbol belongs to another module"))
+    }
+    Ok(())
+}
+
+fn call_types(function: Function, signature: Signature, arguments: Vec[Value]) -> Result[
+    Vec[Type],
+    Error,
+] {
+    let inputs = signature.inputs;
+    if inputs.len() != arguments.len() {
+        return Err(error(ErrorKind::TypeMismatch, "call argument count differs from signature"))
+    }
+    for index in 0..arguments.len() {
+        require_type(function, arguments[index], inputs[index])?;
+    }
+    Ok(signature.result_types())
 }
 
 impl Operation {
@@ -678,7 +720,7 @@ impl Operation {
                 may_trap: false,
                 call: false,
             },
-            Call(_, _) => Effects {
+            CallIndirect(_, _, _) | Call(_, _) => Effects {
                 reads_memory: true,
                 writes_memory: true,
                 may_trap: true,

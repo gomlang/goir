@@ -2,18 +2,6 @@ package reader;
 
 use ecosystem::goir as ir;
 
-fn signature_text(signature: ir::Signature) -> string {
-    let inputs = Vec::new();
-    let outputs = Vec::new();
-    for ty in signature.parameter_types() {
-        inputs.push(ty.name());
-    }
-    for ty in signature.result_types() {
-        outputs.push(ty.name());
-    }
-    "(" + inputs.join(", ") + ") -> (" + outputs.join(", ") + ")"
-}
-
 pub fn display_module(module: ir::Module) -> Result[string, ir::Error] {
     ir::verify_module(module)?;
     let lines = Vec::from_array(["module {"]);
@@ -29,7 +17,7 @@ pub fn display_module(module: ir::Module) -> Result[string, ir::Error] {
                 "declare "
             })
                 + target.name()
-                + signature_text(target.signature()),
+                + target.signature().text(),
         );
     }
     for function in module.functions() {

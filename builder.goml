@@ -35,6 +35,7 @@ impl Builder {
             || inputs.len() > limits.max_block_parameters {
             return Result::Err(error(ErrorKind::LimitExceeded, "function signature exceeds limits"))
         }
+        check_signature_shape(inputs, outputs)?;
         let identity = Ref::new(());
         let entry = Block { slot: 0, owner: identity };
         let values = Vec::new();
@@ -127,6 +128,19 @@ impl Builder {
             )
         }
         Result::Ok(self.insert(operation, types)?[0])
+    }
+
+    pub fn function_addr(self: Builder, target: FuncRef) -> Result[Value, Error] {
+        self.ins(Operation::FunctionAddr(target))
+    }
+
+    pub fn call_indirect(self: Builder, signature: Signature, pointer: Value, arguments: Vec[Value]) -> Result[
+        Vec[Value],
+        Error,
+    ] {
+        self.require_insertion()?;
+        let operation = Operation::CallIndirect(signature, pointer, copy_vec(arguments));
+        self.insert(operation, operation_types(self.function, operation)?)
     }
 
     pub fn call(self: Builder, target: FuncRef, arguments: Vec[Value]) -> Result[Vec[Value], Error] {

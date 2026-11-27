@@ -179,6 +179,16 @@ pub enum Instruction {
         slot: ir::StackSlot,
         value: Reg,
     },
+    FunctionAddr {
+        dst: Reg,
+        target: ir::FuncRef,
+    },
+    CallIndirect {
+        signature: ir::Signature,
+        pointer: Reg,
+        arguments: Vec[Reg],
+        results: Vec[Reg],
+    },
     Call {
         target: ir::FuncRef,
         arguments: Vec[Reg],
@@ -189,28 +199,30 @@ pub enum Instruction {
 impl Instruction {
     pub fn definitions(self: Instruction) -> Vec[Reg] {
         match self {
-            Immediate { dst, .. } | FloatImmediate { dst, .. } | Divide { dst, .. } | CheckedShift {
+            FunctionAddr { dst, .. } | Immediate { dst, .. } | FloatImmediate { dst, .. } | Divide {
                 dst,
                 ..,
-            } | BinaryStack { dst, .. } | FloatBinaryStack { dst, .. } | Binary { dst, .. } | BinaryImmediate {
+            } | CheckedShift { dst, .. } | BinaryStack { dst, .. } | FloatBinaryStack { dst, .. } | Binary {
                 dst,
                 ..,
-            } | Lea { dst, .. } | Compare { dst, .. } | Select { dst, .. } | FloatBinary { dst, .. } | FloatCompare {
+            } | BinaryImmediate { dst, .. } | Lea { dst, .. } | Compare { dst, .. } | Select {
                 dst,
                 ..,
-            } | FloatSelect { dst, .. } | FloatUnary { dst, .. } | Unary { dst, .. } | Convert {
+            } | FloatBinary { dst, .. } | FloatCompare { dst, .. } | FloatSelect { dst, .. } | FloatUnary {
                 dst,
                 ..,
-            } | StackLoad { dst, .. } => Vec::from_array([dst]),
+            } | Unary { dst, .. } | Convert { dst, .. } | StackLoad { dst, .. } => Vec::from_array(
+                [dst],
+            ),
             StackStore { .. } => Vec::new(),
-            Call { results, .. } => copy_vec(results),
+            CallIndirect { results, .. } | Call { results, .. } => copy_vec(results),
         }
     }
 
     pub fn operands(self: Instruction) -> Vec[Operand] {
         let uses = self.uses();
         let constraints = match self {
-            Immediate { .. } | FloatImmediate { .. } | StackLoad { .. } => Vec::new(),
+            FunctionAddr { .. } | Immediate { .. } | FloatImmediate { .. } | StackLoad { .. } => Vec::new(),
             Divide { .. } => Vec::from_array(
                 [Constraint::Fixed(FixedReg::AX), Constraint::Fixed(FixedReg::CX)],
             ),
@@ -244,7 +256,7 @@ impl Instruction {
             FloatUnary { .. } => Vec::from_array([Constraint::Fixed(FixedReg::X0)]),
             Unary { .. } => Vec::from_array([Constraint::Fixed(FixedReg::AX)]),
             Convert { .. } | StackStore { .. } => Vec::from_array([Constraint::Any]),
-            Call { .. } => {
+            CallIndirect { .. } | Call { .. } => {
                 let constraints = Vec::new();
                 for _ in uses {
                     constraints.push(Constraint::Any);
@@ -277,7 +289,7 @@ impl Instruction {
             Unary { .. } | Compare { .. } | FloatCompare { .. } => Constraint::Fixed(FixedReg::AX),
             Select { .. } => Constraint::Reuse(1),
             FloatUnary { .. } | FloatSelect { .. } => Constraint::Fixed(FixedReg::X0),
-            Call { .. } => Constraint::Any,
+            CallIndirect { .. } | Call { .. } => Constraint::Any,
             _ => Constraint::Register,
         };
         for reg in self.definitions() {
@@ -310,7 +322,7 @@ impl Instruction {
             } => Vec::from_array(
                 [Clobber::Flags, Clobber::Fixed(FixedReg::AX), Clobber::Fixed(FixedReg::CX)],
             ),
-            Immediate { .. } | Lea { .. } | StackLoad { .. } | Convert { .. } => Vec::new(),
+            FunctionAddr { .. } | Immediate { .. } | Lea { .. } | StackLoad { .. } | Convert { .. } => Vec::new(),
             FloatUnary { .. } => Vec::from_array(
                 [
                     Clobber::Flags,
@@ -332,7 +344,7 @@ impl Instruction {
                 [Clobber::Flags, Clobber::Fixed(FixedReg::AX), Clobber::Fixed(FixedReg::DX)],
             ),
             FloatCompare { .. } => Vec::from_array([Clobber::Flags, Clobber::Fixed(FixedReg::DX)]),
-            Call { .. } => {
+            CallIndirect { .. } | Call { .. } => {
                 let output = Vec::new();
                 for index in 0..14 {
                     output.push(Clobber::Register(index));
@@ -358,7 +370,7 @@ impl Instruction {
 
     pub fn uses(self: Instruction) -> Vec[Reg] {
         match self {
-            Immediate { .. } | FloatImmediate { .. } | StackLoad { .. } => Vec::new(),
+            FunctionAddr { .. } | Immediate { .. } | FloatImmediate { .. } | StackLoad { .. } => Vec::new(),
             Binary { left, right, .. } | Divide { left, right, .. } | CheckedShift {
                 left,
                 right,
@@ -378,6 +390,11 @@ impl Instruction {
             Select { condition, yes, no, .. } | FloatSelect { condition, yes, no, .. } => Vec::from_array(
                 [condition, yes, no],
             ),
+            CallIndirect { pointer, arguments, .. } => {
+                let values = copy_vec(arguments);
+                values.push(pointer);
+                values
+            },
             Call { arguments, .. } => copy_vec(arguments),
         }
     }
@@ -476,6 +493,12 @@ fn copy_vec[T](input: Vec[T]) -> Vec[T] {
 
 fn copy_instruction(instruction: Instruction) -> Instruction {
     match instruction {
+        CallIndirect { signature, pointer, arguments, results } => Instruction::CallIndirect {
+            signature,
+            pointer,
+            arguments: copy_vec(arguments),
+            results: copy_vec(results),
+        },
         Call { target, arguments, results } => Instruction::Call {
             target,
             arguments: copy_vec(arguments),

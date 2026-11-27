@@ -172,19 +172,7 @@ fn typed_rotation() -> ir::Function {
 }
 
 fn typed_literal(value: ir::Datum) -> string {
-    match value {
-        F32(_) => "math.Float32frombits(" + value.bits().to_u32().to_string() + ")",
-        F64(_) => "math.Float64frombits(" + value.bits().to_u64().to_string() + ")",
-        I8(integer) => "int8(" + integer.to_string() + ")",
-        I16(integer) => "int16(" + integer.to_string() + ")",
-        I32(integer) => "int32(" + integer.to_string() + ")",
-        I64(integer) => integer.to_string(),
-        Bool(boolean) => if boolean {
-            "true"
-        } else {
-            "false"
-        },
-    }
+    literal(value)
 }
 
 fn typed_expect(lines: Vec[string], source: string, expected: ir::Datum, label: string) -> () {

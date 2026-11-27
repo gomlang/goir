@@ -1,0 +1,75 @@
+package tests;
+
+use ecosystem::goir as ir;
+use ecosystem::goir::reader;
+use ecosystem::goir::cli;
+use std::testing;
+
+#[test]
+fn indirect_call_checks_signatures_and_roundtrips_nested_pointer_types() -> () {
+    let one = Vec::from_array([ir::Type::I64]);
+    let sig = testing::expect_ok(ir::Signature::new(one, one), "callee signature");
+    let ptr = ir::Type::FuncPtr(sig);
+    let caller_sig = testing::expect_ok(
+        ir::Signature::new(Vec::from_array([ptr, ir::Type::I64]), one),
+        "caller signature",
+    );
+    let module = ir::ModuleBuilder::new();
+    let callee = testing::expect_ok(module.import("Negate", sig), "import");
+    let caller = testing::expect_ok(module.declare("Invoke", caller_sig), "declare");
+    let builder = testing::expect_ok(ir::Builder::for_function(caller), "builder");
+    let args = testing::expect_ok(builder.parameters(builder.entry()), "args");
+    let operand = Vec::from_array([args[1]]);
+    testing::assert_eq(
+        testing::expect_err(
+            builder.call_indirect(caller_sig, args[0], operand),
+            "mismatched pointer signature",
+        ).kind,
+        ir::ErrorKind::TypeMismatch,
+    );
+    testing::assert_eq(
+        testing::expect_err(builder.call_indirect(sig, args[1], operand), "integer pointer").kind,
+        ir::ErrorKind::TypeMismatch,
+    );
+    testing::assert_err(builder.ins(ir::Operation::Constant(ir::Datum::FuncPtr(sig, 7))));
+    let foreign = testing::expect_ok(ir::ModuleBuilder::new().import("Other", sig), "foreign");
+    testing::assert_err(builder.function_addr(foreign));
+    let result = testing::expect_ok(builder.call_indirect(sig, args[0], operand), "call");
+    testing::assert_ok(builder.ret(result));
+    testing::assert_ok(module.define(caller, testing::expect_ok(builder.finish(), "body")));
+    let module = testing::expect_ok(module.finish(), "module");
+    let text = testing::expect_ok(reader::display_module(module), "display");
+    let parsed = testing::expect_ok(reader::read_module(text), "roundtrip");
+    testing::assert_eq(testing::expect_ok(reader::display_module(parsed), "parsed display"), text);
+    let caller = parsed.references()[caller.index()];
+    let address = ir::Datum::FuncPtr(sig, callee.index().to_i64() + 1);
+    testing::assert(
+        testing::expect_ok(cli::parse_datum(cli::datum_text(address)), "pointer text") == address,
+    );
+    testing::assert(
+        testing::expect_ok(
+            ir::interpret_module_with_host(
+                parsed,
+                caller,
+                Vec::from_array([address, ir::Datum::I64(17)]),
+                20,
+                8,
+                |_, values| Ok(Vec::from_array([ir::Datum::I64(-values[0].bits())])),
+            ),
+            "host",
+        )
+            == Vec::from_array([ir::Datum::I64(-17)]),
+    );
+    testing::assert_eq(
+        testing::expect_err(
+            ir::interpret_module(
+                parsed,
+                caller,
+                Vec::from_array([ir::Datum::FuncPtr(sig, 0), ir::Datum::I64(17)]),
+                20,
+            ),
+            "null",
+        ).kind,
+        ir::ErrorKind::ArithmeticTrap,
+    );
+}

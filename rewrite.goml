@@ -15,7 +15,7 @@ fn rewritten_operation(
     operation: Operation,
 ) -> Result[Operation, Error] {
     match operation {
-        Constant(_) => Result::Ok(operation),
+        FunctionAddr(_) | Constant(_) => Result::Ok(operation),
         Binary(op, left, right) => Result::Ok(
             Operation::Binary(
                 op,
@@ -70,6 +70,19 @@ fn rewritten_operation(
                 Operation::StackStore(
                     StackSlot { slot: slot.slot, owner: identity },
                     rewritten_value(source, values, value)?,
+                ),
+            )
+        },
+        CallIndirect(signature, pointer, arguments) => {
+            let output = Vec::new();
+            for argument in arguments {
+                output.push(rewritten_value(source, values, argument)?);
+            }
+            Result::Ok(
+                Operation::CallIndirect(
+                    signature,
+                    rewritten_value(source, values, pointer)?,
+                    output,
                 ),
             )
         },

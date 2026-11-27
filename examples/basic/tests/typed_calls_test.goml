@@ -53,7 +53,10 @@ fn typed_call_module(optimize: bool) -> ir::Module {
     for number in Vec::from_array([0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.25]) {
         constants.push(testing::expect_ok(b.fconst(number), "float constant"));
     }
-    let result = testing::expect_ok(b.call(pair, p), "nested float call");
+    let local = testing::expect_ok(b.function_addr(pair), "internal code pointer");
+    let imported = testing::expect_ok(b.function_addr(helper), "Go ABI0 code pointer");
+    let chosen = testing::expect_ok(b.select(p[2], local, imported), "select call target");
+    let result = testing::expect_ok(b.call_indirect(signature, chosen, p), "indirect float call");
     let mut sum = result[0];
     for constant in constants {
         sum = testing::expect_ok(b.fbinary(ir::FloatOp::Add, sum, constant), "constant across call");

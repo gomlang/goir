@@ -23,7 +23,7 @@ fn slots(types: Vec[Type], offset: Ref[isize]) -> Vec[Slot] {
     let result = Vec::new();
     for ty in types {
         let size = match ty {
-            I64 | F64 => 8,
+            FuncPtr(_) | I64 | F64 => 8,
             I16 => 2,
             I8 => 1,
             I32 | F32 => 4,
@@ -59,6 +59,7 @@ pub fn go_type(ty: Type) -> string {
         I32 => "int32",
         F32 => "float32",
         F64 => "float64",
+        FuncPtr(_) => "uintptr",
         Bool => "bool",
     }
 }
@@ -117,7 +118,7 @@ pub fn validate_identifier(name: string) -> Result[(), Error] {
 pub fn declaration(function: Function) -> Result[string, Error] {
     validate_identifier(function.name())?;
     if Vec::from_array(
-        ["init", "main", "int64", "int32", "int16", "int8", "float32", "float64", "bool"],
+        ["init", "main", "int64", "int32", "int16", "int8", "float32", "float64", "bool", "uintptr"],
     ).contains(function.name()) {
         return Result::Err(
             error(

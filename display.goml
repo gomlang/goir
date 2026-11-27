@@ -10,7 +10,22 @@ impl Type {
             F32 => "f32",
             F64 => "f64",
             Bool => "bool",
+            FuncPtr(signature) => "fn" + signature.text(),
         }
+    }
+}
+
+impl Signature {
+    pub fn text(self: Signature) -> string {
+        let inputs = Vec::new();
+        let outputs = Vec::new();
+        for ty in self.inputs {
+            inputs.push(ty.name());
+        }
+        for ty in self.outputs {
+            outputs.push(ty.name());
+        }
+        "(" + inputs.join(", ") + ") -> (" + outputs.join(", ") + ")"
     }
 }
 
@@ -98,6 +113,12 @@ fn operation_text(operation: Operation) -> string {
         Convert(conversion, value) => conversion.name() + f" v{value.slot}",
         StackLoad(slot) => f"stack_load slot{slot.slot}",
         StackStore(slot, value) => f"stack_store slot{slot.slot}, v{value.slot}",
+        Constant(Datum::FuncPtr(signature, _)) => "null_func " + signature.text(),
+        FunctionAddr(target) => "function_addr " + target.name(),
+        CallIndirect(signature, pointer, arguments) => "call_indirect " + signature.text()
+            + f" v{pointer.slot}("
+            + value_list(arguments)
+            + ")",
         Call(target, arguments) => "call " + target.name() + "(" + value_list(arguments) + ")",
     }
 }

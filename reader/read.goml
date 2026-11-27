@@ -8,6 +8,8 @@ enum ParsedOperation {
     Binary(ir::BinaryOp, isize, isize),
     Compare(ir::IntCC, isize, isize),
     Select(isize, isize, isize),
+    FunctionAddr(ir::FuncRef),
+    CallIndirect(ir::Signature, isize, Vec[isize]),
     Call(ir::FuncRef, Vec[isize]),
     FloatBinary(ir::FloatOp, isize, isize),
     FloatCompare(ir::FloatCC, isize, isize),
@@ -87,7 +89,8 @@ fn comparison_name(name: string, line: isize) -> Result[ir::IntCC, ir::Error] {
 }
 
 fn instruction(cursor: Cursor, references: Vec[ir::FuncRef]) -> Result[ParsedInstruction, ir::Error] {
-    let definitions = if cursor.peek() == "call" || cursor.peek() == "stack_store" {
+    let definitions = if cursor.peek() == "call" || cursor.peek() == "call_indirect"
+        || cursor.peek() == "stack_store" {
         Vec::new()
     } else {
         typed_values(cursor, "=")?
@@ -246,6 +249,18 @@ fn instruction(cursor: Cursor, references: Vec[ir::FuncRef]) -> Result[ParsedIns
             cursor.expect(",")?;
             ParsedOperation::Select(condition, yes, value_id(cursor)?)
         },
+        "function_addr" => ParsedOperation::FunctionAddr(
+            reference(references, cursor.next()?, cursor.line)?,
+        ),
+        "null_func" => ParsedOperation::Constant(
+            ir::Datum::FuncPtr(signature_at_depth(cursor, 0)?, 0),
+        ),
+        "call_indirect" => {
+            let sig = signature_at_depth(cursor, 0)?;
+            let pointer = value_id(cursor)?;
+            cursor.expect("(")?;
+            ParsedOperation::CallIndirect(sig, pointer, value_ids(cursor, ")")?)
+        },
         "call" => {
             let target = reference(references, cursor.next()?, cursor.line)?;
             cursor.expect("(")?;
@@ -264,7 +279,7 @@ fn instruction(cursor: Cursor, references: Vec[ir::FuncRef]) -> Result[ParsedIns
 
 fn operation_uses(operation: ParsedOperation) -> Vec[isize] {
     match operation {
-        Constant(_) | StackLoad(_) => Vec::new(),
+        FunctionAddr(_) | Constant(_) | StackLoad(_) => Vec::new(),
         FloatUnary(_, value) | Unary(_, value) | Convert(_, value) | StackStore(_, value) => Vec::from_array(
             [value],
         ),
@@ -272,6 +287,11 @@ fn operation_uses(operation: ParsedOperation) -> Vec[isize] {
             [left, right],
         ),
         Select(condition, yes, no) => Vec::from_array([condition, yes, no]),
+        CallIndirect(_, pointer, arguments) => {
+            let ids = Vec::from_array([pointer]);
+            ids.extend(arguments);
+            ids
+        },
         Call(_, arguments) => arguments,
     }
 }
@@ -304,6 +324,13 @@ fn insert(
     instruction: ParsedInstruction,
 ) -> Result[Vec[ir::Value], ir::Error] {
     let line = instruction.line;
+    if let ParsedOperation::CallIndirect(sig, pointer, arguments) = instruction.operation {
+        return builder.call_indirect(
+            sig,
+            resolve(values, pointer, line)?,
+            resolved_values(values, arguments, line)?,
+        )
+    }
     if let ParsedOperation::Call(target, arguments) = instruction.operation {
         return builder.call(target, resolved_values(values, arguments, line)?)
     }
@@ -321,6 +348,7 @@ fn insert(
         return Result::Ok(Vec::from_array([builder.stack_load(slots[slot])?]))
     }
     let operation = match instruction.operation {
+        FunctionAddr(target) => ir::Operation::FunctionAddr(target),
         Constant(value) => ir::Operation::Constant(value),
         Binary(op, left, right) => ir::Operation::Binary(
             op,
@@ -353,7 +381,7 @@ fn insert(
             conversion,
             resolve(values, value, line)?,
         ),
-        Call(_, _) | StackLoad(_) | StackStore(_, _) => return Result::Err(
+        CallIndirect(_, _, _) | Call(_, _) | StackLoad(_) | StackStore(_, _) => return Result::Err(
             syntax(line, "unexpected effectful operation"),
         ),
     };

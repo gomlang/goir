@@ -241,6 +241,17 @@ replace declarations; on a completed module, `Module::with_function(target,
 replacement)` returns a verified replacement module and preserves its reference
 identities.
 
+A function builder created with `Builder::for_function` can materialize a declared or imported code address using
+`function_addr(target)`. Its SSA type `FuncPtr(signature)` can pass through
+block parameters, selects, stack slots and function signatures. Use
+`call_indirect(signature, pointer, arguments)` for an ABI0 indirect call. The
+verifier checks the pointer signature and every argument. Go declarations
+represent code addresses as `uintptr` containing the entry address of an ABI0
+symbol. Interpreter arguments and results use `Datum::FuncPtr(signature, token)`
+where zero is null and positive tokens identify one-based declarations within
+the interpreted module. Non-null IR constants use the symbolic `function_addr`
+operation so native emission can relocate the symbol.
+
 ## SSA optimization
 
 `opt::simplify(function)` returns a separately owned, verified function with the

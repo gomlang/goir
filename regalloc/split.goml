@@ -316,7 +316,7 @@ fn instruction_plan(
 ) -> Result[AllocatedInstruction, ir::Error] {
     expire(state, position, false);
     match instruction {
-        Call { .. } => return call_plan(planner, state, instruction, position),
+        CallIndirect { .. } | Call { .. } => return call_plan(planner, state, instruction, position),
         _ => (),
     }
     let before = Vec::new();

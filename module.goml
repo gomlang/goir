@@ -1,10 +1,23 @@
 package goir;
 
-#[derive(PartialEq, Eq)]
 pub struct Signature {
     inputs: Vec[Type],
     outputs: Vec[Type],
 }
+
+impl Debug for Signature {
+    fn debug(self: Signature) -> string {
+        self.text()
+    }
+}
+
+impl PartialEq for Signature {
+    fn eq(self: Signature, other: Signature) -> bool {
+        self.inputs == other.inputs && self.outputs == other.outputs
+    }
+}
+
+impl Eq for Signature {}
 
 impl Signature {
     pub fn new(inputs: Vec[Type], outputs: Vec[Type]) -> Result[Signature, Error] {
@@ -13,6 +26,7 @@ impl Signature {
                 error(ErrorKind::LimitExceeded, "module signature exceeds 256 values"),
             )
         }
+        check_signature_shape(inputs, outputs)?;
         Result::Ok(Signature { inputs: copy_vec(inputs), outputs: copy_vec(outputs) })
     }
 
@@ -23,6 +37,27 @@ impl Signature {
     pub fn result_types(self: Signature) -> Vec[Type] {
         copy_vec(self.outputs)
     }
+}
+
+fn check_signature_shape(inputs: Vec[Type], outputs: Vec[Type]) -> Result[(), Error] {
+    let pending = Vec::from_array([(inputs, 0), (outputs, 0)]);
+    let mut remaining = 8192;
+    while !pending.is_empty() {
+        let (types, depth) = pending.remove(pending.len() - 1);
+        if depth > 32 || types.len() > remaining {
+            return Err(
+                error(ErrorKind::LimitExceeded, "nested function signature exceeds IR limits"),
+            )
+        }
+        remaining -= types.len();
+        for ty in types {
+            if let FuncPtr(sig) = ty {
+                pending.push((sig.inputs, depth + 1));
+                pending.push((sig.outputs, depth + 1));
+            }
+        }
+    }
+    Ok(())
 }
 
 impl Function {
@@ -56,7 +91,7 @@ impl FuncRef {
     }
 
     pub fn signature(self: FuncRef) -> Signature {
-        Signature { inputs: copy_vec(self.sig.inputs), outputs: copy_vec(self.sig.outputs) }
+        self.sig
     }
 
     pub fn is_imported(self: FuncRef) -> bool {
@@ -125,10 +160,7 @@ impl ModuleBuilder {
             owner: self.module.identity,
             slot: self.module.targets.len(),
             symbol: name,
-            sig: Signature {
-                inputs: copy_vec(signature.inputs),
-                outputs: copy_vec(signature.outputs),
-            },
+            sig: signature,
             imported,
         };
         self.module.targets.push(target);
@@ -220,8 +252,12 @@ pub fn verify_module(module: Module) -> Result[(), Error] {
                 verify(function)?;
                 for block in function.body {
                     for instruction in block.instructions {
-                        if let Operation::Call(callee, _) = instruction.operation {
-                            check_reference(module, callee)?;
+                        match instruction.operation {
+                            FunctionAddr(callee) | Call(callee, _) => check_reference(
+                                module,
+                                callee,
+                            )?,
+                            _ => (),
                         }
                     }
                 }

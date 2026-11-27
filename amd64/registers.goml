@@ -195,9 +195,25 @@ fn allocated_instruction(
             let offset = locals + slot.index() * 8;
             lines.push("    MOVQ " + register + f", {offset}(SP)");
         },
-        Call { target, arguments, results } => {
+        FunctionAddr { target, .. } => {
             abi::validate_identifier(target.name())?;
-            let plan = abi::amd64_abi0_signature(target.signature())?;
+            lines.push(
+                "    LEAQ ·" + target.name() + "(SB), " + place_at(operands[0].location, base),
+            );
+        },
+        Call { arguments, results, .. } | CallIndirect { arguments, results, .. } => {
+            let (signature, destination, result_start) = match instruction.instruction {
+                Call { target, .. } => {
+                    abi::validate_identifier(target.name())?;
+                    (target.signature(), "·" + target.name() + "(SB)", arguments.len())
+                },
+                CallIndirect { signature, .. } => {
+                    move_operand(lines, place_at(operands[arguments.len()].location, base), "CX");
+                    (signature, "CX", arguments.len() + 1)
+                },
+                _ => return Err(ir::error(ir::ErrorKind::InvalidState, "invalid machine call")),
+            };
+            let plan = abi::amd64_abi0_signature(signature)?;
             for index in 0..arguments.len() {
                 let location = operands[index].location;
                 let register = if register_location(location) {
@@ -210,9 +226,9 @@ fn allocated_instruction(
                 let offset = slot.offset;
                 lines.push("    " + abi_store_opcode(slot.ty) + " " + register + f", {offset}(SP)");
             }
-            lines.push("    CALL ·" + target.name() + "(SB)");
+            lines.push("    CALL " + destination);
             for index in 0..results.len() {
-                let location = operands[arguments.len() + index].location;
+                let location = operands[result_start + index].location;
                 let register = if register_location(location) {
                     place_at(location, base)
                 } else {
@@ -487,7 +503,18 @@ pub fn emit_module_with_algorithm(
     for target in module.references() {
         abi::validate_identifier(target.name())?;
         if Vec::from_array(
-            ["init", "main", "int64", "int32", "int16", "int8", "float32", "float64", "bool"],
+            [
+                "init",
+                "main",
+                "int64",
+                "int32",
+                "int16",
+                "int8",
+                "float32",
+                "float64",
+                "bool",
+                "uintptr",
+            ],
         ).contains(target.name()) {
             return Result::Err(
                 ir::error(
