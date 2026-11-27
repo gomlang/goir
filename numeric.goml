@@ -15,6 +15,7 @@ impl Datum {
     pub fn bits(self: Datum) -> i64 {
         match self {
             FuncPtr(_, token) => token,
+            Ptr(value) => value.to_i64(),
             I64(value) => value,
             I8(value) => value.to_i64(),
             I16(value) => value.to_i64(),
@@ -33,6 +34,7 @@ impl Datum {
 pub fn datum_from_bits(ty: Type, value: i64) -> Datum {
     match ty {
         FuncPtr(sig) => Datum::FuncPtr(sig, value),
+        Ptr => Datum::Ptr(value.to_u64()),
         I64 => Datum::I64(value),
         I8 => Datum::I8(value.to_i8()),
         I16 => Datum::I16(value.to_i16()),

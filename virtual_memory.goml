@@ -1,0 +1,41 @@
+package goir;
+
+struct MemoryPage {
+    bytes: Vec[u8],
+    readonly: bool,
+}
+
+struct VirtualMemory {
+    pages: HashMap[i64, MemoryPage],
+    size: Ref[isize],
+    next: Ref[i64],
+}
+
+impl VirtualMemory {
+    fn new(module: Option[Module]) -> Result[VirtualMemory, Error] {
+        let memory = VirtualMemory { pages: HashMap::new(), size: Ref::new(0), next: Ref::new(1) };
+        if let Some(module) = module {
+            for object in module.data_objects {
+                memory.add(object.initial_bytes(), object.readonly)?;
+            }
+        }
+        Ok(memory)
+    }
+
+    fn add(self: VirtualMemory, bytes: Vec[u8], readonly: bool) -> Result[i64, Error] {
+        if bytes.len() > 8388608 - self.size.get() || self.next.get() >= 2147483648 {
+            return Err(error(ErrorKind::LimitExceeded, "interpreter virtual memory exhausted"))
+        }
+        let id = self.next.get();
+        self.next.set(id + 1);
+        self.size.set(self.size.get() + bytes.len());
+        self.pages.set(id, MemoryPage { bytes, readonly });
+        Ok(id << 32)
+    }
+
+    fn release(self: VirtualMemory, address: i64) -> () {
+        if let Some(page) = self.pages.remove_value(address >> 32) {
+            self.size.set(self.size.get() - page.bytes.len());
+        }
+    }
+}

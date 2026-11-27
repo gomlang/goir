@@ -63,6 +63,13 @@ pub fn parse_datum(text: string) -> Result[ir::Datum, ir::Error] {
         )?;
         return Ok(ir::Datum::FuncPtr(reader::read_signature(parts[1])?, token))
     }
+    if let Some(value) = prefix(text, "ptr:") {
+        return Ok(
+            ir::Datum::Ptr(
+                num::parse_uint_bits(value, 10, 64).map_err(|_| invalid("invalid pointer argument"))?,
+            ),
+        )
+    }
     if let Some(value) = prefix(text, "i64:") {
         return Result::Ok(
             ir::Datum::I64(
@@ -139,6 +146,7 @@ pub fn datum_text(value: ir::Datum) -> string {
         F32(value) => f"f32bits:{float32_to_bits(value)}",
         F64(value) => f"f64bits:{float64_to_bits(value)}",
         FuncPtr(sig, token) => f"funcptr:{token}:" + sig.text(),
+        Ptr(bits) => f"ptr:{bits}",
         Bool(value) => f"bool:{value}",
     }
 }

@@ -69,6 +69,15 @@ fn allocated_instruction(
     emit_edits(lines, instruction.before, base)?;
     let operands = instruction.operands;
     match instruction.instruction {
+        StackAddress { slot, offset, .. } => {
+            let address = locals + function.source().stack_descriptor(slot)?.offset
+                + offset.to_isize();
+            lines.push(f"    LEAQ {address}(SP), " + place_at(operands[0].location, base));
+        },
+        GlobalAddress { id, .. } => {
+            abi::validate_identifier(id.name())?;
+            lines.push(f"    LEAQ ·{id.name()}(SB), " + place_at(operands[0].location, base));
+        },
         Immediate { value, .. } => lines.push(
             "    MOVQ $" + value.to_string() + ", " + place_at(operands[0].location, base),
         ),

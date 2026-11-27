@@ -241,6 +241,18 @@ impl Builder {
         self.allocate_slot(StackKind::PrivateScalar(ty), 8, 8)
     }
 
+    pub fn stack_addr(self: Builder, slot: StackSlot, offset: i32) -> Result[Value, Error] {
+        self.ins(Operation::StackAddr(slot, offset))
+    }
+
+    pub fn global_addr(self: Builder, id: DataId) -> Result[Value, Error] {
+        self.ins(Operation::GlobalAddr(id))
+    }
+
+    pub fn ptr_add(self: Builder, ptr: Value, offset: Value) -> Result[Value, Error] {
+        self.ins(Operation::PtrAdd(ptr, offset))
+    }
+
     pub fn addressable_slot(self: Builder, size: isize, align: isize) -> Result[StackSlot, Error] {
         self.allocate_slot(StackKind::Addressable, size, align)
     }

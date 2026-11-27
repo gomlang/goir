@@ -220,6 +220,14 @@ fn lower_source(source: ir::Function) -> Result[Function, ir::Error] {
                         value: reg(identity, value, source)?,
                     },
                     FunctionAddr(target) => Instruction::FunctionAddr { dst, target },
+                    StackAddr(slot, offset) => Instruction::StackAddress { dst, slot, offset },
+                    GlobalAddr(id) => Instruction::GlobalAddress { dst, id },
+                    PtrAdd(a, b) => Instruction::Binary {
+                        dst,
+                        op: ir::BinaryOp::Add,
+                        left: reg(identity, a, source)?,
+                        right: reg(identity, b, source)?,
+                    },
                     StackLoad(slot) => Instruction::StackLoad { dst, slot },
                     _ => return Result::Err(
                         ir::error(
@@ -306,6 +314,12 @@ fn map_edge(edge: Edge, mapping: Vec[isize]) -> Edge {
 
 fn map_instruction(instruction: Instruction, mapping: Vec[isize]) -> Instruction {
     match instruction {
+        StackAddress { dst, slot, offset } => Instruction::StackAddress {
+            dst: map_reg(dst, mapping),
+            slot,
+            offset,
+        },
+        GlobalAddress { dst, id } => Instruction::GlobalAddress { dst: map_reg(dst, mapping), id },
         Immediate { dst, value } => Instruction::Immediate { dst: map_reg(dst, mapping), value },
         FloatImmediate { dst, bits } => Instruction::FloatImmediate {
             dst: map_reg(dst, mapping),

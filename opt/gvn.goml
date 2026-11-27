@@ -47,6 +47,10 @@ fn expression_key(operation: ir::Operation) -> string {
         _ => operation,
     };
     match normalized {
+        StackAddr(slot, offset) => f"stackaddr:{slot.index()}:{offset}",
+        GlobalAddr(id) => f"global:{id.index()}",
+        PtrAdd(a, b) => f"ptradd:{a.index()}:{b.index()}",
+        Constant(ir::Datum::Ptr(value)) => f"ptr:{value}",
         Constant(ir::Datum::I64(value)) => f"i64:{value}",
         Constant(ir::Datum::I8(value)) => f"i8:{value}",
         Constant(ir::Datum::I16(value)) => f"i16:{value}",

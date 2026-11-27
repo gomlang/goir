@@ -185,6 +185,11 @@ fn checker_binding(
 fn checker_same_instruction(left: mach::Instruction, right: mach::Instruction) -> bool {
     match (left, right) {
         (Immediate { dst: a, value: x }, Immediate { dst: b, value: y }) => a == b && x == y,
+        (StackAddress { dst: a, slot: x, offset: p }, StackAddress { dst: b, slot: y, offset: q }) => a
+            == b
+            && x == y
+            && p == q,
+        (GlobalAddress { dst: a, id: x }, GlobalAddress { dst: b, id: y }) => a == b && x == y,
         (FloatImmediate { dst: a, bits: x }, FloatImmediate { dst: b, bits: y }) => a == b && x == y,
         (
             BinaryImmediate { dst: a, op: x, left: p, value: q },

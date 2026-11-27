@@ -16,6 +16,9 @@ enum ParsedOperation {
     FloatUnary(ir::FloatUnaryOp, isize),
     Unary(ir::UnaryOp, isize),
     Convert(ir::IntConversion, isize),
+    StackAddr(isize, i32),
+    GlobalAddr(ir::DataId),
+    PtrAdd(isize, isize),
     StackLoad(isize),
     StackStore(isize, isize),
 }
@@ -88,8 +91,11 @@ fn comparison_name(name: string, line: isize) -> Result[ir::IntCC, ir::Error] {
     }
 }
 
-fn instruction(cursor: Cursor, references: Vec[ir::FuncRef]) -> Result[ParsedInstruction, ir::Error] {
-    let definitions = if cursor.peek() == "call" || cursor.peek() == "call_indirect"
+fn instruction(cursor: Cursor, references: Vec[ir::FuncRef], data: HashMap[string, ir::DataId]) -> Result[
+    ParsedInstruction,
+    ir::Error,
+] {
+    let definitions = if cursor.peek() == "call_indirect" || cursor.peek() == "call"
         || cursor.peek() == "stack_store" {
         Vec::new()
     } else {
@@ -97,6 +103,31 @@ fn instruction(cursor: Cursor, references: Vec[ir::FuncRef]) -> Result[ParsedIns
     };
     let name = cursor.next()?;
     let operation = match name {
+        "ptrconst" => ParsedOperation::Constant(
+            ir::Datum::Ptr(
+                num::parse_uint_bits(cursor.next()?, 10, 64).map_err(
+                    |_| syntax(cursor.line, "invalid pointer bits"),
+                )?,
+            ),
+        ),
+        "ptr_add" => {
+            let ptr = value_id(cursor)?;
+            cursor.expect(",")?;
+            ParsedOperation::PtrAdd(ptr, value_id(cursor)?)
+        },
+        "stack_addr" => {
+            let slot = index_name(cursor.next()?, "slot", cursor.line, 4096)?;
+            cursor.expect(",")?;
+            ParsedOperation::StackAddr(
+                slot,
+                num::parse_int_bits(cursor.next()?, 10, 32).map_err(
+                    |_| syntax(cursor.line, "invalid stack offset"),
+                )?.to_i32(),
+            )
+        },
+        "global_addr" => ParsedOperation::GlobalAddr(
+            data.get(cursor.next()?).ok_or(syntax(cursor.line, "undefined data symbol"))?,
+        ),
         "iconst" => ParsedOperation::Constant(
             ir::Datum::I64(
                 num::parse_int_bits(cursor.next()?, 10, 64).map_err(
@@ -279,11 +310,11 @@ fn instruction(cursor: Cursor, references: Vec[ir::FuncRef]) -> Result[ParsedIns
 
 fn operation_uses(operation: ParsedOperation) -> Vec[isize] {
     match operation {
-        FunctionAddr(_) | Constant(_) | StackLoad(_) => Vec::new(),
+        GlobalAddr(_) | StackAddr(_, _) | FunctionAddr(_) | Constant(_) | StackLoad(_) => Vec::new(),
         FloatUnary(_, value) | Unary(_, value) | Convert(_, value) | StackStore(_, value) => Vec::from_array(
             [value],
         ),
-        Binary(_, left, right) | Compare(_, left, right) | FloatBinary(_, left, right) | FloatCompare(_, left, right) => Vec::from_array(
+        PtrAdd(left, right) | Binary(_, left, right) | Compare(_, left, right) | FloatBinary(_, left, right) | FloatCompare(_, left, right) => Vec::from_array(
             [left, right],
         ),
         Select(condition, yes, no) => Vec::from_array([condition, yes, no]),
@@ -349,6 +380,14 @@ fn insert(
     }
     let operation = match instruction.operation {
         FunctionAddr(target) => ir::Operation::FunctionAddr(target),
+        PtrAdd(a, b) => ir::Operation::PtrAdd(resolve(values, a, line)?, resolve(values, b, line)?),
+        GlobalAddr(id) => ir::Operation::GlobalAddr(id),
+        StackAddr(slot, offset) => {
+            if slot >= slots.len() {
+                return Err(syntax(line, "undefined stack slot"))
+            }
+            ir::Operation::StackAddr(slots[slot], offset)
+        },
         Constant(value) => ir::Operation::Constant(value),
         Binary(op, left, right) => ir::Operation::Binary(
             op,
@@ -438,6 +477,14 @@ pub fn read_with_references(source: string, references: Vec[ir::FuncRef]) -> Res
     ir::Function,
     ir::Error,
 ] {
+    read_with_symbols(source, references, HashMap::new())
+}
+
+fn read_with_symbols(
+    source: string,
+    references: Vec[ir::FuncRef],
+    data: HashMap[string, ir::DataId],
+) -> Result[ir::Function, ir::Error] {
     if source.len() > 1048576 || references.len() > 1024 {
         return Result::Err(
             ir::error(ir::ErrorKind::LimitExceeded, "IR reader input limit exceeded"),
@@ -530,7 +577,7 @@ pub fn read_with_references(source: string, references: Vec[ir::FuncRef]) -> Res
                     ir::error(ir::ErrorKind::LimitExceeded, "IR instruction limit exceeded"),
                 )
             }
-            body.push(instruction(lines[position], references)?);
+            body.push(instruction(lines[position], references, data)?);
             position += 1;
         }
         if position == lines.len() {

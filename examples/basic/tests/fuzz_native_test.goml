@@ -196,6 +196,7 @@ fn run_seed_batch(start: isize, count: isize, report: Vec[string]) -> () {
                         F32(value) => f"f32bits:{float32_to_bits(value)}",
                         F64(value) => f"f64bits:{float64_to_bits(value)}",
                         FuncPtr(sig, token) => f"funcptr:{token}:" + sig.text(),
+                        Ptr(value) => f"ptr:{value}",
                         Bool(value) => f"bool:{value}",
                     },
                 );

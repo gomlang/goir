@@ -101,6 +101,7 @@ fn type_at_depth(cursor: Cursor, depth: isize) -> Result[ir::Type, ir::Error] {
     }
     match cursor.next()? {
         "fn" => Ok(ir::Type::FuncPtr(signature_at_depth(cursor, depth + 1)?)),
+        "ptr" => Ok(ir::Type::Ptr),
         "i64" => Result::Ok(ir::Type::I64),
         "i8" => Result::Ok(ir::Type::I8),
         "i16" => Result::Ok(ir::Type::I16),

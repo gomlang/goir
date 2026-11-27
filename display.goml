@@ -3,6 +3,7 @@ package goir;
 impl Type {
     pub fn name(self: Type) -> string {
         match self {
+            Ptr => "ptr",
             I64 => "i64",
             I8 => "i8",
             I16 => "i16",
@@ -96,6 +97,10 @@ fn edge_text(edge: Edge) -> string {
 
 fn operation_text(operation: Operation) -> string {
     match operation {
+        StackAddr(slot, offset) => f"stack_addr slot{slot.index()}, {offset}",
+        GlobalAddr(id) => "global_addr " + id.name(),
+        PtrAdd(a, b) => f"ptr_add v{a.slot}, v{b.slot}",
+        Constant(Datum::Ptr(value)) => f"ptrconst {value}",
         Constant(Datum::I64(value)) => f"iconst {value}",
         Constant(Datum::I8(value)) => f"i8const {value}",
         Constant(Datum::I16(value)) => f"i16const {value}",

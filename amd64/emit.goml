@@ -62,6 +62,19 @@ fn instruction(
     serial: Ref[isize],
 ) -> Result[(), ir::Error] {
     match value.operation {
+        StackAddr(slot, offset) => {
+            let address = locals + function.stack_descriptor(slot)?.offset + offset.to_isize();
+            lines.push(f"    LEAQ {address}(SP), AX");
+        },
+        GlobalAddr(id) => {
+            abi::validate_identifier(id.name())?;
+            lines.push(f"    LEAQ ·{id.name()}(SB), AX");
+        },
+        PtrAdd(a, b) => {
+            load(lines, a, "AX", base);
+            load(lines, b, "CX", base);
+            lines.push("    ADDQ CX, AX");
+        },
         Constant(datum) => {
             let integer = datum.bits();
             lines.push("    MOVQ $" + integer.to_string() + ", AX");
@@ -622,7 +635,7 @@ fn emit_float_binary(
 
 fn abi_load_opcode(ty: ir::Type) -> string {
     match ty {
-        FuncPtr(_) | I64 | F64 => "MOVQ",
+        Ptr | FuncPtr(_) | I64 | F64 => "MOVQ",
         I8 => "MOVBQSX",
         I16 => "MOVWQSX",
         I32 | F32 => "MOVL",
@@ -632,7 +645,7 @@ fn abi_load_opcode(ty: ir::Type) -> string {
 
 fn abi_store_opcode(ty: ir::Type) -> string {
     match ty {
-        FuncPtr(_) | I64 | F64 => "MOVQ",
+        Ptr | FuncPtr(_) | I64 | F64 => "MOVQ",
         I8 => "MOVB",
         I16 => "MOVW",
         I32 | F32 => "MOVL",

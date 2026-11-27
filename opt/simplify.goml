@@ -49,7 +49,12 @@ fn resolve_operation(operation: ir::Operation, aliases: Vec[Option[ir::Value]], 
     ir::Error,
 ] {
     match operation {
-        FunctionAddr(_) | Constant(_) | StackLoad(_) => Result::Ok(operation),
+        PtrAdd(a, b) => Ok(
+            ir::Operation::PtrAdd(resolve(a, aliases, budget)?, resolve(b, aliases, budget)?),
+        ),
+        FunctionAddr(_) | Constant(_) | GlobalAddr(_) | StackAddr(_, _) | StackLoad(_) => Result::Ok(
+            operation,
+        ),
         StackStore(slot, value) => Result::Ok(
             ir::Operation::StackStore(slot, resolve(value, aliases, budget)?),
         ),

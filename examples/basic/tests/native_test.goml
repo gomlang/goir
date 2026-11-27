@@ -95,6 +95,7 @@ fn literal(value: ir::Datum) -> string {
         I32(integer) => f"int32({integer})",
         F32(value) => f"math.Float32frombits({float32_to_bits(value)})",
         F64(value) => f"math.Float64frombits({float64_to_bits(value)})",
+        Ptr(bits) => f"uintptr({bits})",
         Bool(boolean) => if boolean {
             "true"
         } else {

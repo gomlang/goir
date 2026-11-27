@@ -69,6 +69,9 @@ fn evaluate(function: Function, operation: Operation, values: Vec[i64], slots: V
             conversion,
             datum_from_bits(function.values[value.slot].ty, values[value.slot]),
         )?.bits(),
+        StackAddr(slot, offset) => slots[slot.slot] + offset.to_i64(),
+        GlobalAddr(id) => (id.index().to_i64() + 1) << 32,
+        PtrAdd(ptr, offset) => values[ptr.slot] + values[offset.slot],
         StackLoad(slot) => slots[slot.slot],
         FunctionAddr(target) => target.index().to_i64() + 1,
         CallIndirect(_, _, _) | StackStore(_, _) | Call(_, _) => return Result::Err(
@@ -111,7 +114,7 @@ fn check_data(types: Vec[Type], arguments: Vec[Datum]) -> Result[(), Error] {
     Result::Ok(())
 }
 
-fn frame(function: Function, arguments: Vec[Datum], destinations: Vec[Value]) -> Result[
+fn frame(function: Function, arguments: Vec[Datum], destinations: Vec[Value], memory: VirtualMemory) -> Result[
     Frame,
     Error,
 ] {
@@ -124,8 +127,16 @@ fn frame(function: Function, arguments: Vec[Datum], destinations: Vec[Value]) ->
         values[function.body[0].parameters[index].slot] = encode(arguments[index]);
     }
     let slots = Vec::new();
-    for _ in function.slots {
-        slots.push(0);
+    for desc in function.slots {
+        if desc.kind == StackKind::Addressable {
+            let bytes = Vec::with_capacity(desc.size);
+            for _ in 0..desc.size {
+                bytes.push(0);
+            }
+            slots.push(memory.add(bytes, false)?);
+        } else {
+            slots.push(0);
+        }
     }
     Result::Ok(Frame { function, values, slots, block: 0, position: 0, destinations })
 }
@@ -147,7 +158,8 @@ fn execute(
             error(ErrorKind::InvalidArgument, "interpreter call depth must be 1..4096"),
         )
     }
-    let frames = Vec::from_array([frame(initial, arguments, Vec::new())?]);
+    let memory = VirtualMemory::new(module)?;
+    let frames = Vec::from_array([frame(initial, arguments, Vec::new(), memory)?]);
     let remaining = Ref::new(fuel);
     let mut cells = initial.value_count() + initial.slots.len();
     loop {
@@ -201,7 +213,7 @@ fn execute(
                                 )
                             }
                             cells = cells + callee.value_count() + callee.slots.len();
-                            frames.push(frame(callee, input, instruction.results)?);
+                            frames.push(frame(callee, input, instruction.results, memory)?);
                         },
                         None => {
                             let output = host(target, input)?;
@@ -237,6 +249,11 @@ fn execute(
                     output.push(
                         datum(function.outputs[position], current.values[results[position].slot]),
                     );
+                }
+                for slot in 0..function.slots.len() {
+                    if function.slots[slot].kind == StackKind::Addressable {
+                        memory.release(current.slots[slot]);
+                    }
                 }
                 let _ = frames.pop();
                 cells = cells - function.value_count() - function.slots.len();

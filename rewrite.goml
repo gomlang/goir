@@ -60,6 +60,17 @@ fn rewritten_operation(
         Convert(conversion, value) => Result::Ok(
             Operation::Convert(conversion, rewritten_value(source, values, value)?),
         ),
+        PtrAdd(a, b) => Ok(
+            Operation::PtrAdd(
+                rewritten_value(source, values, a)?,
+                rewritten_value(source, values, b)?,
+            ),
+        ),
+        GlobalAddr(_) => Ok(operation),
+        StackAddr(slot, offset) => {
+            check_stack_slot(source, slot)?;
+            Ok(Operation::StackAddr(StackSlot { slot: slot.slot, owner: identity }, offset))
+        },
         StackLoad(slot) => {
             check_stack_slot(source, slot)?;
             Result::Ok(Operation::StackLoad(StackSlot { slot: slot.slot, owner: identity }))

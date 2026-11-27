@@ -2,6 +2,7 @@ package goir;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Type {
+    Ptr,
     I64,
     I8,
     I16,
@@ -217,6 +218,7 @@ pub fn error(kind: ErrorKind, message: string) -> Error {
 
 #[derive(Debug)]
 pub enum Datum {
+    Ptr(u64),
     I64(i64),
     I8(i8),
     I16(i16),
@@ -230,6 +232,7 @@ pub enum Datum {
 impl Datum {
     pub fn value_type(self: Datum) -> Type {
         match self {
+            Ptr(_) => Type::Ptr,
             I64(_) => Type::I64,
             I8(_) => Type::I8,
             I16(_) => Type::I16,
@@ -243,6 +246,9 @@ impl Datum {
 }
 
 pub enum Operation {
+    StackAddr(StackSlot, i32),
+    GlobalAddr(DataId),
+    PtrAdd(Value, Value),
     Constant(Datum),
     Binary(BinaryOp, Value, Value),
     Compare(IntCC, Value, Value),
@@ -535,11 +541,11 @@ fn check_block(function: Function, block: Block) -> Result[(), Error] {
 
 pub fn operands(operation: Operation) -> Vec[Value] {
     match operation {
-        FunctionAddr(_) | Constant(_) | StackLoad(_) => Vec::new(),
+        FunctionAddr(_) | Constant(_) | StackAddr(_, _) | GlobalAddr(_) | StackLoad(_) => Vec::new(),
         FloatUnary(_, value) | Unary(_, value) | Convert(_, value) | StackStore(_, value) => Vec::from_array(
             [value],
         ),
-        Binary(_, left, right) | Compare(_, left, right) | FloatBinary(_, left, right) | FloatCompare(_, left, right) => Vec::from_array(
+        PtrAdd(left, right) | Binary(_, left, right) | Compare(_, left, right) | FloatBinary(_, left, right) | FloatCompare(_, left, right) => Vec::from_array(
             [left, right],
         ),
         Select(condition, yes, no) => Vec::from_array([condition, yes, no]),
@@ -600,6 +606,27 @@ fn operation_types(function: Function, operation: Operation) -> Result[Vec[Type]
                 )
             }
             Ok(Vec::from_array([Type::FuncPtr(signature)]))
+        },
+        StackAddr(slot, offset) => {
+            let desc = function.stack_descriptor(slot)?;
+            if desc.kind != StackKind::Addressable || offset < 0 || offset.to_isize() > desc.size {
+                return Result::Err(error(ErrorKind::InvalidArgument, "invalid stack address"))
+            }
+            Ok(Vec::from_array([Type::Ptr]))
+        },
+        GlobalAddr(id) => {
+            let owner = function.module_identity.ok_or(
+                error(ErrorKind::WrongFunction, "global address requires module builder"),
+            )?;
+            if !ptr_eq(owner, id.owner) {
+                return Err(error(ErrorKind::WrongFunction, "foreign data object"))
+            }
+            Ok(Vec::from_array([Type::Ptr]))
+        },
+        PtrAdd(ptr, offset) => {
+            require_type(function, ptr, Type::Ptr)?;
+            require_type(function, offset, Type::I64)?;
+            Ok(Vec::from_array([Type::Ptr]))
         },
         Constant(value) => Result::Ok(Vec::from_array([value.value_type()])),
         Binary(_, left, right) => {

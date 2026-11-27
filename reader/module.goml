@@ -14,7 +14,11 @@ pub fn display_module(module: ir::Module) -> Result[string, ir::Error] {
         if token.tokens.len() != 1 || token.tokens[0] != symbol {
             return Result::Err(syntax(1, "data symbol must be one ASCII IR token"))
         }
-        let section = if object.readonly { "rodata" } else { "data" };
+        let section = if object.readonly {
+            "rodata"
+        } else {
+            "data"
+        };
         lines.push(section + " " + symbol + f" {object.align} {{");
         let chunk = Vec::new();
         for value in object.initial_bytes() {
@@ -60,6 +64,7 @@ pub fn read_module(source: string) -> Result[ir::Module, ir::Error] {
     let lines = source.split("\n");
     let declarations = ir::ModuleBuilder::new();
     let functions: Vec[string] = Vec::new();
+    let data: HashMap[string, ir::DataId] = HashMap::new();
     let mut opened = false;
     let mut closed = false;
     let mut body = Vec::new();
@@ -95,23 +100,29 @@ pub fn read_module(source: string) -> Result[ir::Module, ir::Error] {
             "data" | "rodata" => {
                 let readonly = cursor.tokens[0] == "rodata";
                 let symbol = cursor.next()?;
-                let align = num::parse_int_structured(cursor.next()?).map_err(|_| syntax(cursor.line, "invalid data alignment"))?;
+                let align = num::parse_int_structured(cursor.next()?).map_err(
+                    |_| syntax(cursor.line, "invalid data alignment"),
+                )?;
                 cursor.expect("{")?;
                 cursor.end()?;
                 let initial = Vec::new();
                 while position < lines.len() && lines[position].trim() != "}" {
                     let chunk = lines[position].trim();
                     if chunk.len() > 128 || initial.len() + chunk.len() / 2 > 1048576 {
-                        return Result::Err(ir::error(ir::ErrorKind::LimitExceeded, "IR data limit exceeded"))
+                        return Result::Err(
+                            ir::error(ir::ErrorKind::LimitExceeded, "IR data limit exceeded"),
+                        )
                     }
-                    initial.extend(hex::decode(chunk).map_err(|_| syntax(position + 1, "invalid data bytes"))?.to_vec());
+                    initial.extend(
+                        hex::decode(chunk).map_err(|_| syntax(position + 1, "invalid data bytes"))?.to_vec(),
+                    );
                     position += 1;
                 }
                 if position >= lines.len() {
                     return Result::Err(syntax(cursor.line, "unterminated data declaration"))
                 }
                 position += 1;
-                declarations.define_data(symbol, initial, align, readonly)?;
+                data.set(symbol, declarations.define_data(symbol, initial, align, readonly)?);
             },
             "import" | "declare" => {
                 let imported = cursor.tokens[0] == "import";
@@ -141,7 +152,7 @@ pub fn read_module(source: string) -> Result[ir::Module, ir::Error] {
     }
     let references = declarations.references();
     for source in functions {
-        let function = read_with_references(source, references)?;
+        let function = read_with_symbols(source, references, data)?;
         declarations.define(reference(references, function.name(), 1)?, function)?;
     }
     declarations.finish()
