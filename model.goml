@@ -246,6 +246,8 @@ impl Datum {
 }
 
 pub enum Operation {
+    MemoryCopy(Value, Value, Value),
+    MemoryFill(Value, Value, Value),
     Load {
         ty: Type,
         ptr: Value,
@@ -556,6 +558,7 @@ fn check_block(function: Function, block: Block) -> Result[(), Error] {
 
 pub fn operands(operation: Operation) -> Vec[Value] {
     match operation {
+        MemoryCopy(dst, src, n) | MemoryFill(dst, src, n) => Vec::from_array([dst, src, n]),
         Load { ptr, .. } => Vec::from_array([ptr]),
         Store { ptr, value, .. } => Vec::from_array([ptr, value]),
         FunctionAddr(_) | Constant(_) | StackAddr(_, _) | GlobalAddr(_) | StackLoad(_) => Vec::new(),
@@ -638,6 +641,16 @@ fn operation_types(function: Function, operation: Operation) -> Result[Vec[Type]
                 flags,
                 true,
             )?;
+            Ok(Vec::new())
+        },
+        MemoryCopy(dst, src, n) | MemoryFill(dst, src, n) => {
+            require_type(function, dst, Type::Ptr)?;
+            let ty = match operation {
+                MemoryCopy(_, _, _) => Type::Ptr,
+                _ => Type::I8,
+            };
+            require_type(function, src, ty)?;
+            require_type(function, n, Type::I64)?;
             Ok(Vec::new())
         },
         StackAddr(slot, offset) => {
@@ -809,6 +822,18 @@ impl Operation {
                 reads_memory: false,
                 writes_memory: true,
                 may_trap: !flags.notrap,
+                call: false,
+            },
+            MemoryCopy(_, _, _) => Effects {
+                reads_memory: true,
+                writes_memory: true,
+                may_trap: true,
+                call: false,
+            },
+            MemoryFill(_, _, _) => Effects {
+                reads_memory: false,
+                writes_memory: true,
+                may_trap: true,
                 call: false,
             },
             StackLoad(_) => Effects {

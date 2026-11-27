@@ -162,6 +162,22 @@ pub fn lower_for_x86(checked: ir::VerifiedFunction, features: X86Features) -> Re
                     );
                     continue;
                 },
+                MemoryCopy(a, b, n) | MemoryFill(a, b, n) => {
+                    let fill = match instruction.operation {
+                        MemoryFill(_, _, _) => true,
+                        _ => false,
+                    };
+                    instructions.push(
+                        Instruction::Bulk {
+                            fill,
+                            dest: reg(identity, a, source)?,
+                            src: reg(identity, b, source)?,
+                            length: reg(identity, n, source)?,
+                            small: source.small_length(n),
+                        },
+                    );
+                    continue;
+                },
                 StackStore(slot, value) => {
                     instructions.push(
                         Instruction::StackStore { slot, value: reg(identity, value, source)? },
@@ -488,6 +504,13 @@ fn map_instruction(instruction: Instruction, mapping: Vec[isize]) -> Instruction
             value: map_reg(value, mapping),
             offset,
             width,
+        },
+        Bulk { fill, dest, src, length, small } => Instruction::Bulk {
+            fill,
+            dest: map_reg(dest, mapping),
+            src: map_reg(src, mapping),
+            length: map_reg(length, mapping),
+            small,
         },
         StackLoad { dst, slot } => Instruction::StackLoad { dst: map_reg(dst, mapping), slot },
         StackStore { slot, value } => Instruction::StackStore {

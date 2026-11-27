@@ -144,6 +144,7 @@ fn fold_binary(
 
 fn fold(function: ir::Function, operation: ir::Operation, constants: Vec[Option[ir::Datum]]) -> Replacement {
     match operation {
+        MemoryCopy(_, _, _) | MemoryFill(_, _, _) => Replacement::Keep,
         Constant(value) => Replacement::Constant(value),
         Load { .. } | Store { .. } | PtrAdd(_, _) | GlobalAddr(_) | StackAddr(_, _) | FunctionAddr(_) | CallIndirect(_, _, _) | Call(_, _) | StackLoad(_) | StackStore(_, _) => Replacement::Keep,
         FloatBinary(op, left, right) => match (constants[left.index()], constants[right.index()]) {

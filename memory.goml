@@ -131,3 +131,38 @@ impl Builder {
         Ok(())
     }
 }
+
+impl Function {
+    pub fn small_length(self: Function, value: Value) -> Option[isize] {
+        if !ptr_eq(self.identity, value.owner) || value.slot < 0 || value.slot >= self.values.len() {
+            return None
+        }
+        let definition = self.values[value.slot];
+        if definition.position < 0 {
+            return None
+        }
+        if let Operation::Constant(Datum::I64(size)) = self.body[definition.block.slot].instructions[definition.position].operation {
+            if size >= 0 && size <= 16 {
+                return Some(size.to_isize())
+            }
+        }
+        None
+    }
+}
+
+impl Builder {
+    fn memory_effect(self: Builder, op: Operation) -> Result[(), Error] {
+        self.require_insertion()?;
+        let types = operation_types(self.function, op)?;
+        self.insert(op, types)?;
+        Ok(())
+    }
+
+    pub fn memory_copy(self: Builder, dst: Value, src: Value, length: Value) -> Result[(), Error] {
+        self.memory_effect(Operation::MemoryCopy(dst, src, length))
+    }
+
+    pub fn memory_fill(self: Builder, dst: Value, byte: Value, length: Value) -> Result[(), Error] {
+        self.memory_effect(Operation::MemoryFill(dst, byte, length))
+    }
+}

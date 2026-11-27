@@ -79,6 +79,17 @@ fn instruction(
             memory_store(lines, width, offset, "CX");
             return Ok(())
         },
+        MemoryCopy(a, b, n) | MemoryFill(a, b, n) => {
+            let fill = match value.operation {
+                MemoryFill(_, _, _) => true,
+                _ => false,
+            };
+            load(lines, a, "AX", base);
+            load(lines, b, "DX", base);
+            load(lines, n, "CX", base);
+            emit_bulk(lines, fill, function.small_length(n), function.name(), serial);
+            return Ok(())
+        },
         StackAddr(slot, offset) => {
             let address = locals + function.stack_descriptor(slot)?.offset + offset.to_isize();
             lines.push(f"    LEAQ {address}(SP), AX");
@@ -326,6 +337,7 @@ fn emit_stack_function(function: ir::Function, header: bool) -> Result[Compiled,
             },
         }
     }
+    append_fill_routine(lines, function);
     Result::Ok(
         Compiled { assembly: lines.join("\n") + "\n", declaration, frame_bytes, stack_slots },
     )
@@ -364,6 +376,11 @@ fn outgoing_bytes(function: ir::Function) -> Result[isize, ir::Error] {
     let mut size = 0;
     for block in function.blocks() {
         for instruction in block.instructions {
+            if let ir::Operation::MemoryCopy(_, _, n) = instruction.operation {
+                if function.small_length(n).is_none() && size < 24 {
+                    size = 24;
+                }
+            }
             let signature = match instruction.operation {
                 Call(target, _) => Option::Some(target.signature()),
                 CallIndirect(sig, _, _) => Option::Some(sig),

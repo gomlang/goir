@@ -79,6 +79,20 @@ fn rewritten_operation(
                 flags,
             },
         ),
+        MemoryFill(a, b, n) => Ok(
+            Operation::MemoryFill(
+                rewritten_value(source, values, a)?,
+                rewritten_value(source, values, b)?,
+                rewritten_value(source, values, n)?,
+            ),
+        ),
+        MemoryCopy(a, b, n) => Ok(
+            Operation::MemoryCopy(
+                rewritten_value(source, values, a)?,
+                rewritten_value(source, values, b)?,
+                rewritten_value(source, values, n)?,
+            ),
+        ),
         PtrAdd(a, b) => Ok(
             Operation::PtrAdd(
                 rewritten_value(source, values, a)?,

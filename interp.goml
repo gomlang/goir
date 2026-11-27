@@ -80,7 +80,7 @@ fn evaluate(
             ty,
             flags,
         )?,
-        Store { .. } => return Err(
+        MemoryCopy(_, _, _) | MemoryFill(_, _, _) | Store { .. } => return Err(
             error(ErrorKind::InvalidState, "unexpected store in scalar evaluator"),
         ),
         StackAddr(slot, offset) => slots[slot.slot] + offset.to_i64(),
@@ -247,6 +247,19 @@ fn execute(
                     current.values[value.slot],
                     flags,
                 )?,
+                MemoryCopy(dst, src, len) | MemoryFill(dst, src, len) => {
+                    let fill = match instruction.operation {
+                        MemoryFill(_, _, _) => true,
+                        _ => false,
+                    };
+                    memory.bulk(
+                        fill,
+                        current.values[dst.slot],
+                        current.values[src.slot],
+                        current.values[len.slot],
+                        remaining,
+                    )?;
+                },
                 StackStore(slot, value) => {
                     current.slots[slot.slot] = current.values[value.slot];
                 },

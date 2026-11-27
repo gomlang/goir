@@ -47,7 +47,7 @@ fn expression_key(operation: ir::Operation) -> string {
         _ => operation,
     };
     match normalized {
-        Load { .. } | Store { .. } => "effectful",
+        MemoryCopy(_, _, _) | MemoryFill(_, _, _) | Load { .. } | Store { .. } => "effectful",
         StackAddr(slot, offset) => f"stackaddr:{slot.index()}:{offset}",
         GlobalAddr(id) => f"global:{id.index()}",
         PtrAdd(a, b) => f"ptradd:{a.index()}:{b.index()}",

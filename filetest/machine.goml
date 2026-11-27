@@ -10,6 +10,12 @@ fn machine_text(instruction: mach::Instruction) -> string {
         GlobalAddress { dst, id } => f"{dst.debug()} = global_addr {id.name()}",
         Load { dst, ptr, offset, width, ext } => f"{dst.debug()} = load {width} {ext.text()} {ptr.debug()}, {offset}",
         Store { ptr, value, offset, width } => f"store {width} {value.debug()}, {ptr.debug()}, {offset}",
+        Bulk { fill, dest, src, length, .. } => (if fill {
+            "memory_fill "
+        } else {
+            "memory_copy "
+        })
+            + f"{dest.debug()}, {src.debug()}, {length.debug()}",
         Immediate { dst, value } => f"{dst.debug()} = immediate {value}",
         FloatImmediate { dst, bits } => f"{dst.debug()} = float_bits {bits.to_u64()}",
         Binary { dst, op, left, right } => f"{dst.debug()} = {op.name()} {left.debug()}, {right.debug()}",

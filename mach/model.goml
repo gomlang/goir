@@ -77,6 +77,13 @@ pub enum Clobber {
 }
 
 pub enum Instruction {
+    Bulk {
+        fill: bool,
+        dest: Reg,
+        src: Reg,
+        length: Reg,
+        small: Option[isize],
+    },
     Load {
         dst: Reg,
         ptr: Reg,
@@ -269,7 +276,7 @@ impl Instruction {
                 ..,
             } | Convert { dst, .. } | StackLoad { dst, .. } => Vec::from_array([dst]),
             Load { dst, .. } => Vec::from_array([dst]),
-            Store { .. } | StackStore { .. } => Vec::new(),
+            Bulk { .. } | Store { .. } | StackStore { .. } => Vec::new(),
             CallIndirect { results, .. } | Call { results, .. } => copy_vec(results),
         }
     }
@@ -322,7 +329,7 @@ impl Instruction {
             FloatUnary { .. } => Vec::from_array([Constraint::Fixed(FixedReg::X0)]),
             Unary { .. } => Vec::from_array([Constraint::Fixed(FixedReg::AX)]),
             Convert { .. } | StackStore { .. } => Vec::from_array([Constraint::Any]),
-            CallIndirect { .. } | Call { .. } => {
+            Bulk { .. } | CallIndirect { .. } | Call { .. } => {
                 let constraints = Vec::new();
                 for _ in uses {
                     constraints.push(Constraint::Any);
@@ -421,7 +428,7 @@ impl Instruction {
                 [Clobber::Flags, Clobber::Fixed(FixedReg::AX), Clobber::Fixed(FixedReg::DX)],
             ),
             FloatCompare { .. } => Vec::from_array([Clobber::Flags, Clobber::Fixed(FixedReg::DX)]),
-            CallIndirect { .. } | Call { .. } => {
+            Bulk { .. } | CallIndirect { .. } | Call { .. } => {
                 let output = Vec::new();
                 for index in 0..14 {
                     output.push(Clobber::Register(index));
@@ -447,6 +454,7 @@ impl Instruction {
 
     pub fn uses(self: Instruction) -> Vec[Reg] {
         match self {
+            Bulk { dest, src, length, .. } => Vec::from_array([dest, src, length]),
             Load { ptr, .. } => Vec::from_array([ptr]),
             Store { ptr, value, .. } => Vec::from_array([ptr, value]),
             FunctionAddr { .. } | StackAddress { .. } | GlobalAddress { .. } | Immediate { .. } | FloatImmediate {

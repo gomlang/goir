@@ -93,3 +93,40 @@ impl VirtualMemory {
         Ok(())
     }
 }
+
+impl VirtualMemory {
+    fn bulk(self: VirtualMemory, fill: bool, dst: i64, src: i64, length: i64, fuel: Ref[u64]) -> Result[
+        (),
+        Error,
+    ] {
+        if length < 0 || length > 1048576 {
+            return Err(error(ErrorKind::ArithmeticTrap, "invalid memory operation length"))
+        }
+        if length == 0 {
+            return Ok(())
+        }
+        let count = length.to_isize();
+        let (target, start) = self.access(dst, 0, count, true, false)?;
+        let cost = (length.to_u64() + 7) / 8;
+        if cost > fuel.get() {
+            return Err(error(ErrorKind::FuelExhausted, "insufficient fuel for memory operation"))
+        }
+        fuel.set(fuel.get() - cost);
+        if fill {
+            for i in 0..count {
+                target[start + i] = src.to_u8();
+            }
+        } else {
+            let (source, offset) = self.access(src, 0, count, false, false)?;
+            for step in 0..count {
+                let i = if dst > src && dst - src < length {
+                    count - 1 - step
+                } else {
+                    step
+                };
+                target[start + i] = source[offset + i];
+            }
+        }
+        Ok(())
+    }
+}

@@ -198,6 +198,10 @@ fn checker_same_instruction(left: mach::Instruction, right: mach::Instruction) -
             Store { value: a, ptr: p, offset: o, width: w },
             Store { value: b, ptr: q, offset: n, width: z },
         ) => a == b && p == q && o == n && w == z,
+        (
+            Bulk { fill: f, dest: a, src: b, length: c, small: s },
+            Bulk { fill: g, dest: d, src: e, length: h, small: t },
+        ) => f == g && a == d && b == e && c == h && s == t,
         (FloatImmediate { dst: a, bits: x }, FloatImmediate { dst: b, bits: y }) => a == b && x == y,
         (
             BinaryImmediate { dst: a, op: x, left: p, value: q },
@@ -313,7 +317,7 @@ fn checker_shape(
                 return Result::Err(checker_error("allocated operand count differs from machine IR"))
             }
             let call = match expected {
-                CallIndirect { .. } | Call { .. } => true,
+                Bulk { .. } | CallIndirect { .. } | Call { .. } => true,
                 _ => false,
             };
             for operand_index in 0..operands.len() {

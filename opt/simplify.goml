@@ -68,6 +68,20 @@ fn resolve_operation(operation: ir::Operation, aliases: Vec[Option[ir::Value]], 
                 flags,
             },
         ),
+        MemoryFill(a, b, n) => Ok(
+            ir::Operation::MemoryFill(
+                resolve(a, aliases, budget)?,
+                resolve(b, aliases, budget)?,
+                resolve(n, aliases, budget)?,
+            ),
+        ),
+        MemoryCopy(a, b, n) => Ok(
+            ir::Operation::MemoryCopy(
+                resolve(a, aliases, budget)?,
+                resolve(b, aliases, budget)?,
+                resolve(n, aliases, budget)?,
+            ),
+        ),
         PtrAdd(a, b) => Ok(
             ir::Operation::PtrAdd(resolve(a, aliases, budget)?, resolve(b, aliases, budget)?),
         ),

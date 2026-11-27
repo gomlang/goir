@@ -92,6 +92,12 @@ fn allocated_instruction(
             abi::validate_identifier(id.name())?;
             lines.push(f"    LEAQ ·{id.name()}(SB), " + place_at(operands[0].location, base));
         },
+        Bulk { fill, small, .. } => {
+            move_operand(lines, place_at(operands[0].location, base), "AX");
+            move_operand(lines, place_at(operands[1].location, base), "DX");
+            move_operand(lines, place_at(operands[2].location, base), "CX");
+            emit_bulk(lines, fill, small, function.source().name(), serial);
+        },
         Immediate { value, .. } => lines.push(
             "    MOVQ $" + value.to_string() + ", " + place_at(operands[0].location, base),
         ),
@@ -534,6 +540,7 @@ fn emit_allocated_lines(allocation: regalloc::Allocation, header: bool, lines: V
             },
         }
     }
+    append_fill_routine(lines, function);
     Result::Ok(
         Compiled { assembly: lines.join("\n") + "\n", declaration, frame_bytes, stack_slots },
     )

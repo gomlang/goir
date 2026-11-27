@@ -211,6 +211,7 @@ fn typed_edge_corpus() -> Vec[TypedCases] {
             TypedCases { function: integer_to_float(), cases },
             saturating_float_cases(),
             aggregate_cases(),
+            bulk_cases(),
             TypedCases { function: typed_stack_loop(), cases: memory },
         ],
     )

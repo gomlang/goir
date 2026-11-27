@@ -1,0 +1,82 @@
+package amd64;
+
+use ecosystem::goir as ir;
+
+fn small_bulk(lines: Vec[string], fill: bool, count: isize) -> () {
+    if count == 0 {
+        return
+    }
+    let width = if count >= 8 {
+        8
+    } else if count >= 4 {
+        4
+    } else if count >= 2 {
+        2
+    } else {
+        1
+    };
+    let op = match width {
+        1 => "MOVB",
+        2 => "MOVW",
+        4 => "MOVL",
+        _ => "MOVQ",
+    };
+    let tail = count - width;
+    if fill {
+        lines.push("    MOVBQZX DL, DX");
+        lines.push("    MOVQ $72340172838076673, CX");
+        lines.push("    IMULQ CX, DX");
+        lines.push(f"    {op} DX, 0(AX)");
+        if tail != 0 {
+            lines.push(f"    {op} DX, {tail}(AX)");
+        }
+    } else {
+        lines.push(f"    {op} 0(DX), CX");
+        if tail != 0 {
+            lines.push(f"    {op} {tail}(DX), DX");
+        }
+        lines.push(f"    {op} CX, 0(AX)");
+        if tail != 0 {
+            lines.push(f"    {op} DX, {tail}(AX)");
+        }
+    }
+}
+
+fn emit_bulk(lines: Vec[string], fill: bool, small: Option[isize], name: string, serial: Ref[isize]) -> () {
+    if let Some(count) = small {
+        small_bulk(lines, fill, count);
+        return
+    }
+    let tag = serial.get();
+    serial.set(tag + 1);
+    lines.push("    TESTQ CX, CX");
+    lines.push(f"    JNS bulk_ok{tag}");
+    lines.push("    UD2");
+    lines.push(f"bulk_ok{tag}:");
+    if fill {
+        lines.push(f"    CALL goirFill_{name}<>(SB)");
+    } else {
+        lines.push("    MOVQ AX, 0(SP)");
+        lines.push("    MOVQ DX, 8(SP)");
+        lines.push("    MOVQ CX, 16(SP)");
+        lines.push("    CALL runtime·memmove(SB)");
+    }
+}
+
+fn append_fill_routine(lines: Vec[string], function: ir::Function) -> () {
+    for block in function.blocks() {
+        for instruction in block.instructions {
+            if let ir::Operation::MemoryFill(_, _, length) = instruction.operation {
+                if function.small_length(length).is_none() {
+                    lines.push("#include \"textflag.h\"");
+                    lines.push(f"TEXT goirFill_{function.name()}<>(SB), NOSPLIT, $0-0");
+                    lines.push("    MOVQ AX, DI");
+                    lines.push("    MOVQ DX, AX");
+                    lines.push("    REP; STOSB");
+                    lines.push("    RET");
+                    return
+                }
+            }
+        }
+    }
+}

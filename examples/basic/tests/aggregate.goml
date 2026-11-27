@@ -48,3 +48,41 @@ fn aggregate_cases() -> TypedCases {
     }
     TypedCases { function: testing::expect_ok(b.finish(), "finish"), cases }
 }
+
+fn bulk_cases() -> TypedCases {
+    let b = testing::expect_ok(
+        ir::Builder::new(
+            "BulkBytes",
+            Vec::from_array([ir::Type::I64, ir::Type::I64]),
+            Vec::from_array([ir::Type::I64, ir::Type::I64]),
+        ),
+        "builder",
+    );
+    let args = testing::expect_ok(b.parameters(b.entry()), "args");
+    let slot = testing::expect_ok(b.addressable_slot(48, 8), "slot");
+    let ptr = testing::expect_ok(b.stack_addr(slot, 0), "ptr");
+    let next = testing::expect_ok(b.stack_addr(slot, 1), "next");
+    let far = testing::expect_ok(b.stack_addr(slot, 24), "far");
+    let flags = ir::MemFlags::standard();
+    let byte = testing::expect_ok(b.i8const(-32), "fill byte");
+    let three = testing::expect_ok(b.iconst(3), "three");
+    testing::assert_ok(b.memory_fill(ptr, byte, args[1]));
+    testing::assert_ok(b.store(args[0], ptr, 0, 8, flags));
+    testing::assert_ok(b.memory_copy(next, ptr, three));
+    testing::assert_ok(b.memory_copy(far, ptr, args[1]));
+    testing::assert_ok(b.memory_fill(far, byte, three));
+    let result = testing::expect_ok(
+        b.load(ir::Type::I64, ptr, 0, 8, ir::MemExtend::Exact, flags),
+        "local",
+    );
+    let copied = testing::expect_ok(
+        b.load(ir::Type::I64, far, 0, 8, ir::MemExtend::Exact, flags),
+        "copied",
+    );
+    testing::assert_ok(b.ret(Vec::from_array([result, copied])));
+    let cases = Vec::new();
+    for n in Vec::from_array([0, 1, 3, 8, 17, 24]) {
+        cases.push(Vec::from_array([ir::Datum::I64(0x0123456789abcdef), ir::Datum::I64(n)]));
+    }
+    TypedCases { function: testing::expect_ok(b.finish(), "finish"), cases }
+}
