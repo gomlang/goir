@@ -25,7 +25,16 @@ fn place(location: regalloc::Location, base: isize) -> string {
 }
 
 fn move_bits(lines: Vec[string], src: string, dst: string) -> () {
-    if src != dst {
+    if src == dst {
+        return
+    }
+    if (src.ends_with("(RSP)") || src.starts_with("$")) && dst.ends_with("(RSP)")
+        || src.starts_with("$") && dst.starts_with("F") {
+        lines.push(f"    MOVD {src}, R15");
+        move_bits(lines, "R15", dst);
+        return
+    }
+    {
         let opcode = if src.starts_with("F") || dst.starts_with("F") {
             "FMOVD"
         } else {

@@ -343,7 +343,25 @@ fn emit_stack_function(function: ir::Function, header: bool) -> Result[Compiled,
     )
 }
 
-pub type Package = abi::Package;
+pub struct Package {
+    pub assembly: string,
+    pub declarations: string,
+}
+
+fn target_package(output: abi::Package) -> Package {
+    Package { assembly: output.assembly, declarations: output.declarations }
+}
+
+fn emit_data(module: ir::Module, output: Package) -> Result[Package, ir::Error] {
+    Ok(
+        target_package(
+            abi::emit_data(
+                module,
+                abi::Package { assembly: output.assembly, declarations: output.declarations },
+            )?,
+        ),
+    )
+}
 
 pub fn emit_stack_package(name: string, functions: Vec[ir::Function]) -> Result[Package, ir::Error] {
     abi::validate_identifier(name)?;
@@ -366,7 +384,7 @@ pub fn emit_stack_package(name: string, functions: Vec[ir::Function]) -> Result[
         assembly.push(compiled.assembly);
         declarations.push(compiled.declaration);
     }
-    Result::Ok(abi::Package { assembly: assembly.join("\n"), declarations: declarations.join("\n") })
+    Result::Ok(Package { assembly: assembly.join("\n"), declarations: declarations.join("\n") })
 }
 
 pub fn emit_stack_module(name: string, module: ir::Module) -> Result[Package, ir::Error] {
@@ -395,7 +413,7 @@ pub fn emit_stack_module(name: string, module: ir::Module) -> Result[Package, ir
             )
         }
     }
-    abi::emit_data(module, emit_stack_package(name, module.functions())?)
+    emit_data(module, emit_stack_package(name, module.functions())?)
 }
 
 fn small_integer(ty: ir::Type) -> bool {

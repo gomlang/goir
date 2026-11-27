@@ -48,3 +48,12 @@ impl Function {
         }
     }
 }
+
+impl Architecture {
+    pub fn name(self: Architecture) -> string {
+        match self {
+            Amd64 => "amd64",
+            Arm64 => "arm64",
+        }
+    }
+}

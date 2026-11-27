@@ -31,7 +31,10 @@ fn branch_table(lines: Vec[string], block: isize, cases: Vec[isize], start: isiz
     }
 }
 
-fn emit_function(lines: Vec[string], allocation: regalloc::Allocation) -> Result[string, ir::Error] {
+pub fn emit_function(lines: Vec[string], allocation: regalloc::Allocation) -> Result[
+    (string, isize),
+    ir::Error,
+] {
     let machine = allocation.function();
     if machine.architecture() != mach::Architecture::Arm64 {
         return Err(ir::error(ir::ErrorKind::InvalidArgument, "expected arm64 allocation"))
@@ -134,7 +137,7 @@ fn emit_function(lines: Vec[string], allocation: regalloc::Allocation) -> Result
         decl = decl + "func goirPanicNegativeShift_div_" + name
             + "() { panic(\"integer division by zero\") }\n";
     }
-    Ok(decl)
+    Ok((decl, frame_bytes))
 }
 
 pub fn emit_module_with_algorithm(
@@ -153,7 +156,8 @@ pub fn emit_module_with_algorithm(
     for f in module.functions() {
         let machine = mach::lower_for_arm64(ir::verified(f)?)?;
         let allocation = regalloc::allocate_with_algorithm(machine, options, algorithm)?;
-        declarations.push(emit_function(lines, allocation)?);
+        let (declaration, _) = emit_function(lines, allocation)?;
+        declarations.push(declaration);
         lines.push("");
     }
     abi::emit_data(

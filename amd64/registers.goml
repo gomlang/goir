@@ -609,7 +609,7 @@ fn emit_target_package(
         assembly.push(compiled.assembly);
         declarations.push(compiled.declaration);
     }
-    Result::Ok(abi::Package { assembly: assembly.join("\n"), declarations: declarations.join("\n") })
+    Result::Ok(Package { assembly: assembly.join("\n"), declarations: declarations.join("\n") })
 }
 
 pub fn emit_module(name: string, module: ir::Module) -> Result[Package, ir::Error] {
@@ -664,8 +664,5 @@ fn emit_target_module(
             )
         }
     }
-    abi::emit_data(
-        module,
-        emit_target_package(name, module.functions(), options, algorithm, target)?,
-    )
+    emit_data(module, emit_target_package(name, module.functions(), options, algorithm, target)?)
 }

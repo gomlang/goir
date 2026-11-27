@@ -2,6 +2,7 @@ package amd64;
 
 use ecosystem::goir as ir;
 use module::mach;
+use module::arm64;
 use module::regalloc;
 pub use module::abi::{OperatingSystem};
 pub use module::mach::{Architecture};
@@ -81,9 +82,6 @@ impl Target {
     }
 
     pub fn validate(self: Target) -> Result[(), ir::Error] {
-        if self.architecture != Architecture::Amd64 {
-            return Result::Err(ir::error(ir::ErrorKind::Unsupported, "target requires amd64"))
-        }
         if self.calling_convention != CallingConvention::ABI0 {
             return Result::Err(ir::error(ir::ErrorKind::Unsupported, "target requires Go ABI0"))
         }
@@ -98,6 +96,14 @@ impl Target {
                     "target register pools require 0..7 registers",
                 ),
             )
+        }
+        if self.architecture == Architecture::Arm64 {
+            if !self.cpu_features.is_empty() {
+                return Err(
+                    ir::error(ir::ErrorKind::Unsupported, "arm64 requires the armv8-a profile"),
+                )
+            }
+            return Ok(())
         }
         if !self.cpu_features.contains(CpuFeature::SSE2) {
             return Result::Err(
@@ -145,6 +151,9 @@ impl Target {
         ir::Error,
     ] {
         self.validate()?;
+        if self.architecture == Architecture::Arm64 {
+            return mach::lower_for_arm64(function)
+        }
         let features = self.cpu_features;
         mach::lower_for_x86(
             function,
@@ -167,7 +176,17 @@ impl Target {
         };
         let output = Vec::new();
         for index in 0..count {
-            output.push(physical(base + index));
+            output.push(
+                if self.architecture == Architecture::Arm64 {
+                    if base == 0 {
+                        f"R{index+3}"
+                    } else {
+                        f"F{index+3}"
+                    }
+                } else {
+                    physical(base + index)
+                },
+            );
         }
         Result::Ok(output)
     }
@@ -178,14 +197,12 @@ pub fn emit_for_target(function: ir::Function, target: Target, options: regalloc
     ir::Error,
 ] {
     target.validate_options(options)?;
-    emit_allocated_function(
-        regalloc::allocate_with_algorithm(
-            target.lower_verified(ir::verified(function)?)?,
-            options,
-            regalloc::Algorithm::Global,
-        )?,
-        true,
-    )
+    let allocation = regalloc::allocate_with_algorithm(
+        target.lower_verified(ir::verified(function)?)?,
+        options,
+        regalloc::Algorithm::Global,
+    )?;
+    emit_selected(allocation, Vec::new())
 }
 
 pub fn emit_module_for_target_with_algorithm(
@@ -196,5 +213,30 @@ pub fn emit_module_for_target_with_algorithm(
     algorithm: regalloc::Algorithm,
 ) -> Result[Package, ir::Error] {
     target.validate_options(options)?;
+    if target.architecture == Architecture::Arm64 {
+        return Ok(
+            target_package(arm64::emit_module_with_algorithm(name, module, options, algorithm)?),
+        )
+    }
     emit_target_module(name, module, options, algorithm, target)
+}
+
+fn emit_selected(allocation: regalloc::Allocation, lines: Vec[string]) -> Result[
+    Compiled,
+    ir::Error,
+] {
+    if allocation.function().architecture() == Architecture::Arm64 {
+        lines.clear();
+        lines.push("#include \"funcdata.h\"");
+        let (declaration, frame_bytes) = arm64::emit_function(lines, allocation)?;
+        return Ok(
+            Compiled {
+                assembly: lines.join("\n") + "\n",
+                declaration,
+                frame_bytes,
+                stack_slots: frame_bytes / 8,
+            },
+        )
+    }
+    emit_allocated_lines(allocation, true, lines)
 }

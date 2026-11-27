@@ -91,7 +91,7 @@ fn cli_rejects_bad_targets_duplicate_options_and_lossy_arguments() -> () {
             Vec::from_array(["dump", "input", "--stage", "allocate", "--stage", "verify"]),
             Vec::from_array(["bench", "input", "--samples", "0"]),
             Vec::from_array(
-                ["compile", "input", "--out", "output", "--target", "linux-arm64-go1.26-abi0"],
+                ["compile", "input", "--out", "output", "--target", "linux-riscv64-go1.26-abi0"],
             ),
         ],
     ) {

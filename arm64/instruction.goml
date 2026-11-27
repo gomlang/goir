@@ -179,6 +179,37 @@ fn emit_instruction(
             move_bits(lines, value, "R13");
             lines.push("    " + memory_opcode(width, false) + f" R13, {offset}({ptr})");
         },
+        Bulk { fill, .. } => {
+            for i in 0..3 {
+                move_bits(lines, place(list[i].location, frame.spills), f"R{10+i}");
+            }
+            lines.push(f"    CBZ R12, bulk_done{label}");
+            lines.push(f"    TBZ $63, R12, bulk_start{label}");
+            lines.push("    UNDEF");
+            lines.push(f"bulk_start{label}:");
+            if !fill {
+                lines.push("    CMP R11, R10");
+                lines.push(f"    BLS bulk_forward{label}");
+                lines.push("    ADD R12, R10, R10");
+                lines.push("    ADD R12, R11, R11");
+                lines.push(f"bulk_reverse{label}:");
+                lines.push("    MOVBU.W -1(R11), R13");
+                lines.push("    MOVB.W R13, -1(R10)");
+                lines.push("    SUBS $1, R12, R12");
+                lines.push(f"    BNE bulk_reverse{label}");
+                lines.push(f"    B bulk_done{label}");
+            }
+            lines.push(f"bulk_forward{label}:");
+            if fill {
+                lines.push("    MOVB.P R11, 1(R10)");
+            } else {
+                lines.push("    MOVBU.P 1(R11), R13");
+                lines.push("    MOVB.P R13, 1(R10)");
+            }
+            lines.push("    SUBS $1, R12, R12");
+            lines.push(f"    BNE bulk_forward{label}");
+            lines.push(f"bulk_done{label}:");
+        },
         Call { arguments, .. } | CallIndirect { arguments, .. } => emit_call(
             lines,
             inst,
