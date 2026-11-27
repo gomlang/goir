@@ -2,6 +2,7 @@ package amd64;
 
 use ecosystem::goir as ir;
 use module::abi;
+use module::regalloc;
 
 struct ManagedMaps {
     args: abi::StackMap,
@@ -177,6 +178,42 @@ fn managed_maps(function: ir::Function, base: isize, locals: isize, words: isize
             Option::Some(maps),
             budget,
         )?;
+    }
+    Ok(maps)
+}
+
+fn allocated_maps(allocation: regalloc::Allocation, plan: abi::Plan, base: isize, words: isize) -> Result[
+    ManagedMaps,
+    ir::Error,
+] {
+    let maps = ManagedMaps {
+        args: abi::StackMap::new((plan.argument_bytes + 7) / 8)?,
+        locals: abi::StackMap::new(words)?,
+        points: Vec::new(),
+    };
+    let entry = Vec::new();
+    for parameter in plan.parameters {
+        if parameter.ty == ir::Type::GcRef {
+            entry.push(parameter.offset / 8);
+        }
+    }
+    let _ = maps.args.add(entry)?;
+    let _ = maps.locals.add(Vec::new())?;
+    for block in allocation.function().blocks() {
+        let row = Vec::new();
+        for _ in block.instructions {
+            row.push(-1);
+        }
+        maps.points.push(row);
+    }
+    for point in regalloc::safepoint_roots(allocation)? {
+        let offsets = Vec::new();
+        for word in point.words {
+            offsets.push(base / 8 + word);
+        }
+        let index = maps.locals.add(offsets)?;
+        let _ = maps.args.add(Vec::new())?;
+        maps.points[point.block][point.instruction] = index;
     }
     Ok(maps)
 }

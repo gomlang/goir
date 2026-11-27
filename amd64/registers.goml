@@ -438,9 +438,6 @@ fn emit_allocated_lines(allocation: regalloc::Allocation, header: bool, lines: V
         )
     }
     let function = allocation.function().source();
-    if function.has_managed_references() {
-        return emit_stack_function(function, header)
-    }
     let declaration = scalar_declaration(function)?;
     let plan = abi::amd64_abi0(function)?;
     let base = abi::outgoing_bytes(function)?;
@@ -458,8 +455,25 @@ fn emit_allocated_lines(allocation: regalloc::Allocation, header: bool, lines: V
         lines.push("#include \"funcdata.h\"");
         lines.push("");
     }
+    let maps = if function.has_managed_references() {
+        Option::Some(allocated_maps(allocation, plan, base, stack_slots)?)
+    } else {
+        Option::None
+    };
+    let args_symbol = f"goirArgs_{name}";
+    let locals_symbol = f"goirLocals_{name}";
+    if let Some(out) = maps {
+        lines.push("#include \"textflag.h\"");
+        lines.push(out.args.assembly(args_symbol)?);
+        lines.push(out.locals.assembly(locals_symbol)?);
+    }
     lines.push(f"TEXT ·{name}(SB), $" + frame_bytes.to_string() + f"-{argument_bytes}");
-    lines.push("    NO_LOCAL_POINTERS");
+    if maps.is_some() {
+        lines.push(f"    FUNCDATA $FUNCDATA_ArgsPointerMaps, {args_symbol}<>(SB)");
+        lines.push(f"    FUNCDATA $FUNCDATA_LocalsPointerMaps, {locals_symbol}<>(SB)");
+    } else {
+        lines.push("    NO_LOCAL_POINTERS");
+    }
     initialize_slots(lines, function, locals);
     let serial = Ref::new(0);
     let blocks = allocation.function().blocks();
@@ -481,6 +495,12 @@ fn emit_allocated_lines(allocation: regalloc::Allocation, header: bool, lines: V
         let index = block.index;
         lines.push(f"block{index}:");
         for pos in 0..block.instructions.len() {
+            if let Some(out) = maps {
+                let row = out.points[index][pos];
+                if row >= 0 {
+                    lines.push(f"    PCDATA $PCDATA_StackMapIndex, ${row}");
+                }
+            }
             let instruction = block.instructions[pos];
             let start = lines.len();
             allocated_instruction(lines, instruction, base, locals, allocation.function(), serial)?;

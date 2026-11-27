@@ -1,0 +1,166 @@
+package regalloc;
+
+use ecosystem::goir as ir;
+use module::mach;
+
+pub struct SafepointRoots {
+    pub block: isize,
+    pub instruction: isize,
+    pub words: Vec[isize],
+}
+
+fn managed_call(instruction: mach::Instruction) -> bool {
+    match instruction {
+        Call { .. } | CallIndirect { .. } | Bulk { .. } | CheckedShift { .. } => true,
+        _ => false,
+    }
+}
+
+fn slot_liveness(
+    allocation: Allocation,
+    block: mach::Block,
+    incoming: Vec[Vec[bool]],
+    budget: Ref[isize],
+    points: Option[Vec[Vec[isize]]],
+) -> Result[Vec[bool], ir::Error] {
+    let function = allocation.function().source();
+    let count = incoming[block.index].len();
+    let live = Vec::new();
+    for _ in 0..count {
+        live.push(false);
+    }
+    for edge in block.terminator.successors() {
+        for i in 0..count {
+            spend(budget)?;
+            if incoming[edge.target][i] {
+                live[i] = true;
+            }
+        }
+    }
+    let mut i = block.instructions.len();
+    while i > 0 {
+        i -= 1;
+        spend(budget)?;
+        let instruction = block.instructions[i];
+        if managed_call(instruction) {
+            if let Some(out) = points {
+                for j in 0..count {
+                    spend(budget)?;
+                    if live[j] {
+                        out[i].push(allocation.stack_slots() + j);
+                    }
+                }
+            }
+        }
+        match instruction {
+            StackLoad { slot, .. } | StackStore { slot, .. } => {
+                let desc = function.stack_descriptor(slot)?;
+                if desc.kind == ir::StackKind::PrivateScalar(ir::Type::GcRef) {
+                    live[desc.offset / 8] = match instruction {
+                        StackLoad { .. } => true,
+                        _ => false,
+                    };
+                }
+            },
+            _ => (),
+        }
+    }
+    Ok(live)
+}
+
+fn collect_roots(
+    allocation: Allocation,
+    incoming: Vec[Option[SymbolState]],
+    constants: Vec[Option[i64]],
+    budget: Ref[isize],
+    output: Vec[SafepointRoots],
+) -> Result[(), ir::Error] {
+    let blocks = allocation.function().blocks();
+    let words = (allocation.function().source().local_bytes() + 7) / 8;
+    if words * blocks.len() > 1048576 {
+        return Err(checker_error("managed local liveness matrix too large"))
+    }
+    let slot_incoming = Vec::new();
+    for _ in blocks {
+        let row = Vec::new();
+        for _ in 0..words {
+            row.push(false);
+        }
+        slot_incoming.push(row);
+    }
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for rev in 0..blocks.len() {
+            let i = blocks.len() - rev - 1;
+            let next = slot_liveness(allocation, blocks[i], slot_incoming, budget, Option::None)?;
+            if next != slot_incoming[i] {
+                slot_incoming[i] = next;
+                changed = true;
+            }
+        }
+    }
+    let mut position = 0;
+    for block in blocks {
+        let rows = Vec::new();
+        for _ in block.instructions {
+            rows.push(Vec::new());
+        }
+        let _ = slot_liveness(allocation, block, slot_incoming, budget, Option::Some(rows))?;
+        let state = checker_copy_state(
+            incoming[block.index].ok_or(checker_error("missing entry state"))?,
+            budget,
+        )?;
+        position += 1;
+        for i in 0..block.instructions.len() {
+            let plan = allocation.plan[block.index].instructions[i];
+            if managed_call(plan.instruction) {
+                let snapshot = checker_copy_state(state, budget)?;
+                checker_edits(allocation, snapshot, plan.before, constants, budget)?;
+                let roots = rows[i];
+                let unwind_only = match plan.instruction {
+                    CheckedShift { .. } => true,
+                    _ => false,
+                };
+                if !unwind_only {
+                    for interval in allocation.live.local_ranges[block.index] {
+                        spend(budget)?;
+                        if interval.start > position || interval.end <= position
+                            || allocation.function().register_type(interval.reg)? != ir::Type::GcRef
+                            || constants[interval.reg.index()] == Option::Some(0) {
+                            continue
+                        }
+                        let mut found = false;
+                        for slot in 0..allocation.stack_slots() {
+                            let lane = allocation.register_count() + slot;
+                            if checker_contains(snapshot.cells[lane], interval.reg.index(), budget)? {
+                                found = true;
+                                if !roots.contains(slot) {
+                                    roots.push(slot);
+                                }
+                            }
+                        }
+                        if !found {
+                            return Err(
+                                checker_error(
+                                    "live managed reference has no proven stack home at call",
+                                ),
+                            )
+                        }
+                    }
+                }
+                output.push(SafepointRoots { block: block.index, instruction: i, words: roots });
+            }
+            checker_instruction(allocation, state, plan, constants, budget)?;
+            position += 2;
+        }
+        position += 1;
+    }
+    Ok(())
+}
+
+pub fn safepoint_roots(allocation: Allocation) -> Result[Vec[SafepointRoots], ir::Error] {
+    let output = Vec::new();
+    check_plan(allocation, Ref::new(10000000), Option::Some(output))?;
+    Ok(output)
+}
