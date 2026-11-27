@@ -1,0 +1,53 @@
+package abi;
+
+use ecosystem::goir as ir;
+use module::regalloc;
+
+pub struct ManagedMaps {
+    pub args: StackMap,
+    pub locals: StackMap,
+    pub points: Vec[Vec[isize]],
+}
+
+pub fn allocated_maps(
+    allocation: regalloc::Allocation,
+    plan: Plan,
+    spills: isize,
+    locals: isize,
+    words: isize,
+) -> Result[ManagedMaps, ir::Error] {
+    let maps = ManagedMaps {
+        args: StackMap::new((plan.argument_bytes + 7) / 8)?,
+        locals: StackMap::new(words)?,
+        points: Vec::new(),
+    };
+    let entry = Vec::new();
+    for parameter in plan.parameters {
+        if parameter.ty == ir::Type::GcRef {
+            entry.push(parameter.offset / 8);
+        }
+    }
+    let _ = maps.args.add(entry)?;
+    let _ = maps.locals.add(Vec::new())?;
+    for block in allocation.function().blocks() {
+        let row = Vec::new();
+        for _ in block.instructions {
+            row.push(-1);
+        }
+        maps.points.push(row);
+    }
+    for point in regalloc::safepoint_roots(allocation)? {
+        let offsets = Vec::new();
+        for word in point.words {
+            if word < allocation.stack_slots() {
+                offsets.push(spills / 8 + word);
+            } else {
+                offsets.push(locals / 8 + word - allocation.stack_slots());
+            }
+        }
+        let index = maps.locals.add(offsets)?;
+        let _ = maps.args.add(Vec::new())?;
+        maps.points[point.block][point.instruction] = index;
+    }
+    Ok(maps)
+}

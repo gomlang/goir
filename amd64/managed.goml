@@ -2,13 +2,6 @@ package amd64;
 
 use ecosystem::goir as ir;
 use module::abi;
-use module::regalloc;
-
-struct ManagedMaps {
-    args: abi::StackMap,
-    locals: abi::StackMap,
-    points: Vec[Vec[isize]],
-}
 
 fn gc_row(size: isize) -> Vec[bool] {
     let row = Vec::new();
@@ -53,7 +46,7 @@ fn scan_managed_block(
     base: isize,
     locals: isize,
     words: isize,
-    maps: Option[ManagedMaps],
+    maps: Option[abi::ManagedMaps],
     budget: Ref[isize],
 ) -> Result[Vec[bool], ir::Error] {
     let live = gc_row(words);
@@ -116,7 +109,7 @@ fn scan_managed_block(
 }
 
 fn managed_maps(function: ir::Function, base: isize, locals: isize, words: isize, plan: abi::Plan) -> Result[
-    ManagedMaps,
+    abi::ManagedMaps,
     ir::Error,
 ] {
     let blocks = function.blocks();
@@ -166,7 +159,7 @@ fn managed_maps(function: ir::Function, base: isize, locals: isize, words: isize
     let _ = args.add(entry)?;
     let local_maps = abi::StackMap::new(words)?;
     let _ = local_maps.add(Vec::new())?;
-    let maps = ManagedMaps { args, locals: local_maps, points };
+    let maps = abi::ManagedMaps { args, locals: local_maps, points };
     for block in blocks {
         let _ = scan_managed_block(
             function,
@@ -178,42 +171,6 @@ fn managed_maps(function: ir::Function, base: isize, locals: isize, words: isize
             Option::Some(maps),
             budget,
         )?;
-    }
-    Ok(maps)
-}
-
-fn allocated_maps(allocation: regalloc::Allocation, plan: abi::Plan, base: isize, words: isize) -> Result[
-    ManagedMaps,
-    ir::Error,
-] {
-    let maps = ManagedMaps {
-        args: abi::StackMap::new((plan.argument_bytes + 7) / 8)?,
-        locals: abi::StackMap::new(words)?,
-        points: Vec::new(),
-    };
-    let entry = Vec::new();
-    for parameter in plan.parameters {
-        if parameter.ty == ir::Type::GcRef {
-            entry.push(parameter.offset / 8);
-        }
-    }
-    let _ = maps.args.add(entry)?;
-    let _ = maps.locals.add(Vec::new())?;
-    for block in allocation.function().blocks() {
-        let row = Vec::new();
-        for _ in block.instructions {
-            row.push(-1);
-        }
-        maps.points.push(row);
-    }
-    for point in regalloc::safepoint_roots(allocation)? {
-        let offsets = Vec::new();
-        for word in point.words {
-            offsets.push(base / 8 + word);
-        }
-        let index = maps.locals.add(offsets)?;
-        let _ = maps.args.add(Vec::new())?;
-        maps.points[point.block][point.instruction] = index;
     }
     Ok(maps)
 }

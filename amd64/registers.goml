@@ -456,7 +456,7 @@ fn emit_allocated_lines(allocation: regalloc::Allocation, header: bool, lines: V
         lines.push("");
     }
     let maps = if function.has_managed_references() {
-        Option::Some(allocated_maps(allocation, plan, base, stack_slots)?)
+        Option::Some(abi::allocated_maps(allocation, plan, base, locals, stack_slots)?)
     } else {
         Option::None
     };

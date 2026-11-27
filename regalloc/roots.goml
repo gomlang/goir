@@ -12,6 +12,7 @@ pub struct SafepointRoots {
 fn managed_call(instruction: mach::Instruction) -> bool {
     match instruction {
         Call { .. } | CallIndirect { .. } | Bulk { .. } | CheckedShift { .. } => true,
+        Binary { op, .. } => op.is_checked_shift() || op.is_division(),
         _ => false,
     }
 }
@@ -119,7 +120,7 @@ fn collect_roots(
                 checker_edits(allocation, snapshot, plan.before, constants, budget)?;
                 let roots = rows[i];
                 let unwind_only = match plan.instruction {
-                    CheckedShift { .. } => true,
+                    CheckedShift { .. } | Binary { .. } => true,
                     _ => false,
                 };
                 if !unwind_only {
