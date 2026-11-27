@@ -15,9 +15,34 @@ fn standard_support(runtime: Runtime) -> string {
     if !runtime.foreign_imports.is_empty() {
         items.push(backend::Item::ImportGroup(runtime.foreign_imports));
     }
-    backend::emit_runtime_hook_items(items, runtime.hooks, Vec::new());
+    let emitted = Vec::new();
+    backend::emit_runtime_hook_items(emitted, runtime.hooks, Vec::new());
+    let bodies = Vec::new();
+    let imports = Vec::new();
+    for item in emitted {
+        match item {
+            ImportGroup(group) => {
+                for entry in group {
+                    imports.push(entry);
+                }
+            },
+            _ => bodies.push(item),
+        }
+    }
+    // Upstream collects imports by hook family, even for a single retained hook.
+    let body = backend::encode_package(backend::File { items: bodies }, "main");
+    let used = Vec::new();
+    for (alias, path) in imports {
+        if body.contains(alias + ".") {
+            used.push((alias, path));
+        }
+    }
+    if !used.is_empty() {
+        items.push(backend::Item::ImportGroup(used));
+    }
     let code = backend::encode_package(backend::File { items }, "main");
-    code.byte_slice("package main".byte_len(), code.byte_len())
+    let start = "package main".byte_len();
+    code.byte_slice(start, code.byte_len()) + body.byte_slice(start, body.byte_len())
 }
 
 fn host_type(runtime: Runtime, t: repr::Type) -> Result[string, ir::Error] {
