@@ -155,10 +155,16 @@ def run_package(project, compiler, stage, package, link, inputs, expected, args)
             raise ValueError(f"{package}: native test manifest differs from reference")
         source, symbols = runner_source(tests)
         (directory / "runner.go").write_text(source)
-        assembly = (directory / "native_amd64.s").read_text()
-        for symbol in symbols:
-            if f"TEXT ·{symbol}(SB)," not in assembly:
-                raise ValueError(f"{package}: missing native assembly body for {symbol}")
+        with (directory / "native_amd64.s").open() as assembly:
+            for line in assembly:
+                if line.startswith("TEXT ·"):
+                    entry, marker, _ = line[len("TEXT ·"):].partition("(SB),")
+                    if marker:
+                        symbols.discard(entry)
+                        if not symbols:
+                            break
+        if symbols:
+            raise ValueError(f"{package}: missing native assembly body for {min(symbols)}")
         bindir = directory / "bin"
         bindir.mkdir()
         exe = bindir / "runner"
