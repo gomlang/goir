@@ -27,12 +27,14 @@ enum ParsedOperation {
 }
 
 struct ParsedInstruction {
+    location: Option[ir::SourceLoc],
     definitions: Vec[(isize, ir::Type)],
     operation: ParsedOperation,
     line: isize,
 }
 
 struct ParsedBlock {
+    location: Option[ir::SourceLoc],
     parameters: Vec[(isize, ir::Type)],
     instructions: Vec[ParsedInstruction],
     terminator: Cursor,
@@ -353,7 +355,7 @@ fn instruction(cursor: Cursor, references: Vec[ir::FuncRef], data: HashMap[strin
         },
     };
     cursor.end()?;
-    Result::Ok(ParsedInstruction { definitions, operation, line: cursor.line })
+    Result::Ok(ParsedInstruction { location: None, definitions, operation, line: cursor.line })
 }
 
 fn operation_uses(operation: ParsedOperation) -> Vec[isize] {
@@ -406,6 +408,7 @@ fn insert(
     instruction: ParsedInstruction,
 ) -> Result[Vec[ir::Value], ir::Error] {
     let line = instruction.line;
+    builder.set_source(instruction.location)?;
     if let ParsedOperation::CallIndirect(sig, pointer, arguments) = instruction.operation {
         return builder.call_indirect(
             sig,
@@ -602,7 +605,9 @@ fn read_with_symbols(
         builder
     };
     let parsed: Vec[ParsedBlock] = Vec::new();
-    let mut position = 1;
+    let start = Ref::new(1);
+    let sites = source_sites(lines, builder, start)?;
+    let mut position = start.get();
     let mut instructions = 0;
     let slots = Vec::new();
     while position < lines.len() && lines[position].peek().starts_with("slot") {
@@ -645,7 +650,9 @@ fn read_with_symbols(
         cursor.end()?;
         position += 1;
         let body = Vec::new();
+        let mut location = Option::None;
         while position < lines.len() {
+            location = location_prefix(lines[position], sites)?;
             let word = lines[position].peek();
             if word == "trap" || word == "jump" || word == "brif" || word == "br_table"
                 || word == "return" {
@@ -657,13 +664,16 @@ fn read_with_symbols(
                     ir::error(ir::ErrorKind::LimitExceeded, "IR instruction limit exceeded"),
                 )
             }
-            body.push(instruction(lines[position], references, data)?);
+            let item = instruction(lines[position], references, data)?;
+            body.push(ParsedInstruction { location, ..item });
             position += 1;
         }
         if position == lines.len() {
             return Result::Err(syntax(cursor.line, "missing terminator"))
         }
-        parsed.push(ParsedBlock { parameters, instructions: body, terminator: lines[position] });
+        parsed.push(
+            ParsedBlock { location, parameters, instructions: body, terminator: lines[position] },
+        );
         position += 1;
     }
     if parsed.is_empty() || position + 1 != lines.len() {
@@ -751,6 +761,7 @@ fn read_with_symbols(
     for index in 0..parsed.len() {
         builder.switch_to(blocks[index])?;
         let cursor = parsed[index].terminator;
+        builder.set_source(parsed[index].location)?;
         match cursor.next()? {
             "return" => builder.ret(resolved_values(values, value_ids(cursor, "")?, cursor.line)?)?,
             "trap" => builder.trap(

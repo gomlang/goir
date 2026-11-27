@@ -128,12 +128,14 @@ fn lower_for_arch(checked: ir::VerifiedFunction, arch: Architecture, features: X
             }
         }
         let instructions = Vec::new();
+        let locations = Vec::new();
         for instruction in block.instructions {
             if let Option::Some((condition, _, _, _)) = fused {
                 if instruction.results.len() == 1 && instruction.results[0] == condition {
                     continue;
                 }
             }
+            locations.push(instruction.location);
             let results = Vec::new();
             for result in instruction.results {
                 results.push(reg(identity, result, source)?);
@@ -336,7 +338,16 @@ fn lower_for_arch(checked: ir::VerifiedFunction, arch: Architecture, features: X
                 Terminator::Return(output)
             },
         };
-        body.push(Block { index: block.id.index(), parameters, instructions, terminator });
+        body.push(
+            Block {
+                locations,
+                terminator_location: block.terminator_location,
+                index: block.id.index(),
+                parameters,
+                instructions,
+                terminator,
+            },
+        );
     }
     let selected = Vec::new();
     let specialized = features != X86Features::baseline();
@@ -580,12 +591,15 @@ fn compact(function: Function) -> Result[Function, ir::Error] {
             kept[reg.slot] = true;
         }
         let instructions = Vec::new();
-        for instruction in block.instructions {
+        let locations = Vec::new();
+        for pos in 0..block.instructions.len() {
+            let instruction = block.instructions[pos];
             let remove = match instruction {
                 Immediate { dst, .. } | FloatImmediate { dst, .. } => !used[dst.slot],
                 _ => false,
             };
             if !remove {
+                locations.push(block.locations[pos]);
                 for reg in instruction.definitions() {
                     kept[reg.slot] = true;
                 }
@@ -594,6 +608,8 @@ fn compact(function: Function) -> Result[Function, ir::Error] {
         }
         body.push(
             Block {
+                locations,
+                terminator_location: block.terminator_location,
                 index: block.index,
                 parameters: block.parameters,
                 instructions,
@@ -650,6 +666,8 @@ fn compact(function: Function) -> Result[Function, ir::Error] {
         };
         output.push(
             Block {
+                locations: block.locations,
+                terminator_location: block.terminator_location,
                 index: block.index,
                 parameters: map_regs(block.parameters, mapping),
                 instructions,

@@ -19,6 +19,7 @@ fn verifier_checks_instruction_order_and_rejects_forged_operands() -> () {
     let first = function.body[0].instructions[0].results[0];
     let second = function.body[0].instructions[1].results[0];
     function.body[0].instructions[0] = Instruction {
+        location: None,
         results: Vec::from_array([first]),
         operation: Operation::Binary(BinaryOp::Add, second, second),
     };
@@ -27,6 +28,7 @@ fn verifier_checks_instruction_order_and_rejects_forged_operands() -> () {
         ErrorKind::Dominance,
     );
     function.body[0].instructions[0] = Instruction {
+        location: None,
         results: Vec::from_array([first]),
         operation: Operation::Binary(
             BinaryOp::Add,
@@ -76,6 +78,7 @@ fn verifier_rejects_forged_stack_slot_operands() -> () {
     testing::assert_ok(builder.ret(Vec::from_array([value])));
     let function = testing::expect_ok(builder.finish(), "finish");
     function.body[0].instructions[0] = Instruction {
+        location: None,
         results: Vec::from_array([value]),
         operation: Operation::StackLoad(StackSlot { slot: 1000000, owner: function.identity }),
     };
@@ -84,6 +87,7 @@ fn verifier_rejects_forged_stack_slot_operands() -> () {
         ErrorKind::InvalidHandle,
     );
     function.body[0].instructions[0] = Instruction {
+        location: None,
         results: Vec::from_array([value]),
         operation: Operation::StackLoad(StackSlot { slot: 0, owner: Ref::new(()) }),
     };

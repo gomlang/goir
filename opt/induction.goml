@@ -159,7 +159,7 @@ fn recurrence_instruction(
     out: Vec[ir::Instruction],
 ) -> Result[ir::Value, ir::Error] {
     let result = r.reserve_value(b, ty)?;
-    out.push(ir::Instruction { results: Vec::from_array([result]), operation: op });
+    out.push(ir::Instruction { location: None, results: Vec::from_array([result]), operation: op });
     Ok(result)
 }
 
@@ -215,6 +215,7 @@ fn rewrite_address(checked: ir::VerifiedFunction, recurrence: AddressRecurrence,
             }
             instructions.push(
                 ir::Instruction {
+                    location: ins.location,
                     results: mapped_values(values, ins.results, budget)?,
                     operation: rebuilt_operation(r, ins.operation, values, budget)?,
                 },
@@ -264,6 +265,7 @@ fn rewrite_address(checked: ir::VerifiedFunction, recurrence: AddressRecurrence,
         }
         out.push(
             ir::BlockData {
+                terminator_location: b.terminator_location,
                 id: blocks[n],
                 parameters: r.parameters(blocks[n])?,
                 instructions,

@@ -233,6 +233,7 @@ fn materialize_parameters(
             match constants[parameter.index()] {
                 Option::Some(value) => instructions.push(
                     ir::Instruction {
+                        location: None,
                         results: Vec::from_array([parameter]),
                         operation: ir::Operation::Constant(value),
                     },
@@ -263,7 +264,13 @@ fn materialize_parameters(
             Return(values) => ir::Terminator::Return(values),
         };
         output.push(
-            ir::BlockData { id: block.id, parameters, instructions, terminator: Option::Some(term) },
+            ir::BlockData {
+                terminator_location: block.terminator_location,
+                id: block.id,
+                parameters,
+                instructions,
+                terminator: Option::Some(term),
+            },
         );
     }
     Result::Ok(output)

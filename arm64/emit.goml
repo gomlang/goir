@@ -67,14 +67,18 @@ pub fn emit_function(lines: Vec[string], allocation: regalloc::Allocation) -> Re
     for block in allocation.blocks() {
         let n = block.index;
         lines.push(f"block{n}:");
-        for inst in block.instructions {
+        for pos in 0..block.instructions.len() {
+            let start = lines.len();
+            let inst = block.instructions[pos];
             if let mach::Instruction::Binary { op, .. } = inst.instruction {
                 checked = checked || op.is_checked_shift();
                 division = division || op.is_division();
             }
             emit_instruction(lines, inst, frame, machine, label)?;
+            abi::annotate(lines, start, source, original[n].locations[pos])?;
             label += 1;
         }
+        let start = lines.len();
         edits(lines, block.terminal_edits, spills);
         let term = original[n].terminator;
         match term {
@@ -127,6 +131,7 @@ pub fn emit_function(lines: Vec[string], allocation: regalloc::Allocation) -> Re
                 transfer(lines, block.edges[0], frame, n + 1);
             },
         }
+        abi::annotate(lines, start, source, original[n].terminator_location)?;
     }
     let mut decl = abi::declaration(source)?;
     if checked {

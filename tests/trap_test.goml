@@ -41,3 +41,31 @@ fn explicit_trap_codes_survive_roundtrip_and_optimization() -> () {
         );
     }
 }
+
+#[test]
+fn source_coordinates_follow_explicit_faults() -> () {
+    let builder = testing::expect_ok(ir::Builder::new("Stop", Vec::new(), Vec::new()), "builder");
+    let loc = testing::expect_ok(
+        builder.intern_source(
+            ir::SourcePoint { file: "lib/index.goml", line: 47, column: 3, inlined_at: None },
+        ),
+        "loc",
+    );
+    testing::assert_ok(builder.set_source(Some(loc)));
+    testing::assert_ok(builder.trap(ir::TrapCode::BoundsOutOfRange));
+    let text = testing::expect_ok(
+        ir::display(testing::expect_ok(builder.finish(), "finish")),
+        "print",
+    );
+    let source = testing::expect_ok(reader::read(text), "read");
+    testing::assert_eq(testing::expect_ok(ir::display(source), "print again"), text);
+    let optimized = testing::expect_ok(opt::simplify(source), "optimize");
+    for asm in Vec::from_array(
+        [
+            testing::expect_ok(amd64::emit(optimized), "registers"),
+            testing::expect_ok(amd64::emit_stack(optimized), "stack"),
+        ],
+    ) {
+        testing::assert(asm.assembly.contains("#line 47 \"lib/index.goml\"\n    UD2"));
+    }
+}

@@ -134,9 +134,16 @@ fn number_values_with_calls(
                     }
                 }
             }
-            instructions.push(ir::Instruction { results: instruction.results, operation });
+            instructions.push(
+                ir::Instruction {
+                    location: instruction.location,
+                    results: instruction.results,
+                    operation,
+                },
+            );
         }
         blocks[index] = ir::BlockData {
+            terminator_location: block.terminator_location,
             id: block.id,
             parameters: block.parameters,
             instructions,
@@ -150,12 +157,14 @@ fn number_values_with_calls(
             spend(budget)?;
             instructions.push(
                 ir::Instruction {
+                    location: instruction.location,
                     results: instruction.results,
                     operation: resolve_operation(instruction.operation, aliases, budget)?,
                 },
             );
         }
         blocks[index] = ir::BlockData {
+            terminator_location: block.terminator_location,
             id: block.id,
             parameters: block.parameters,
             instructions,

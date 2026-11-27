@@ -5,7 +5,15 @@ fn ipo_block(f: Function, parameters: Vec[Value]) -> Result[Block, Error] {
         return Err(error(ErrorKind::LimitExceeded, "inlining exceeds block limit"))
     }
     let id = Block { owner: f.identity, slot: f.body.len() };
-    f.body.push(BlockData { id, parameters, instructions: Vec::new(), terminator: None });
+    f.body.push(
+        BlockData {
+            terminator_location: None,
+            id,
+            parameters,
+            instructions: Vec::new(),
+            terminator: None,
+        },
+    );
     Ok(id)
 }
 
@@ -39,15 +47,26 @@ fn clone_region(
     source: Function,
     dest: Function,
     continuation: Option[Block],
+    inlined_at: Option[SourceLoc],
     tail: Option[FuncRef],
     budget: Ref[isize],
 ) -> Result[Block, Error] {
     // Clone all block and value handles before mapping operands. Physical ordering
     // of definitions may differ from dominance ordering in both input functions.
+    let source_locs: Vec[SourceLoc] = Vec::new();
+    for point in source.sites.get().points {
+        charge(budget)?;
+        let parent = match point.inlined_at {
+            Some(loc) => Option::Some(source_locs[loc.index().to_isize()]),
+            None => inlined_at,
+        };
+        source_locs.push(dest.sites.get().add(SourcePoint { inlined_at: parent, ..point })?);
+    }
     let values: Vec[Option[Value]] = Vec::new();
     let blocks: Vec[Option[Block]] = Vec::new();
     let base = dest.slots.len();
     let frame = Builder {
+        location: Ref::new(None),
         function: dest,
         current: Ref::new(dest.body[0].id),
         finished: Ref::new(false),
@@ -106,12 +125,14 @@ fn clone_region(
                 let zero = ipo_value(dest, id, ty)?;
                 instructions.push(
                     Instruction {
+                        location: None,
                         results: Vec::from_array([zero]),
                         operation: Operation::Constant(datum_from_bits(ty, 0)),
                     },
                 );
                 instructions.push(
                     Instruction {
+                        location: None,
                         results: Vec::new(),
                         operation: Operation::StackStore(
                             StackSlot { owner: dest.identity, slot: base + i },
@@ -142,7 +163,13 @@ fn clone_region(
                 ),
                 _ => rewritten_operation(source, dest.identity, values, original.operation)?,
             };
-            instructions.push(Instruction { results, operation });
+            instructions.push(
+                Instruction {
+                    location: original.location.map(|loc| source_locs[loc.index().to_isize()]),
+                    results,
+                    operation,
+                },
+            );
         }
         let term = if let Some(args) = tail_args {
             let arguments = Vec::new();
@@ -161,6 +188,9 @@ fn clone_region(
             }
         };
         dest.body[id.slot] = BlockData {
+            terminator_location: block.terminator_location.map(
+                |loc| source_locs[loc.index().to_isize()],
+            ),
             id,
             parameters: dest.body[id.slot].parameters,
             instructions,
@@ -210,7 +240,8 @@ pub fn inline_direct_call(
         || position >= original.body[block_index].instructions.len() {
         return Err(error(ErrorKind::InvalidHandle, "invalid inline site"))
     }
-    let f = rewrite_verified(caller, original.blocks())?.function();
+    let mut f = rewrite_verified(caller, original.blocks())?.function();
+    f.sites = Ref::new(f.sites.get().clone_map()?);
     let source = f.body[block_index];
     let site = source.instructions[position];
     let args = match site.operation {
@@ -230,12 +261,13 @@ pub fn inline_direct_call(
         suffix.push(source.instructions[i]);
     }
     f.body[rest.slot] = BlockData {
+        terminator_location: source.terminator_location,
         id: rest,
         parameters: site.results,
         instructions: suffix,
         terminator: source.terminator,
     };
-    let entry = clone_region(input, f, Some(rest), None, budget)?;
+    let entry = clone_region(input, f, Some(rest), site.location, None, budget)?;
     let prefix = Vec::new();
     for i in 0..position {
         charge(budget)?;
@@ -270,7 +302,7 @@ pub fn eliminate_self_tail_calls(source: VerifiedFunction, target: FuncRef, budg
     }
     let f = Reconstruction::new(source)?.engine.function;
     f.slots.clear();
-    let entry = clone_region(input, f, None, Some(target), budget)?;
+    let entry = clone_region(input, f, None, None, Some(target), budget)?;
     let wrapper = f.body[0];
     f.body[0] = BlockData {
         terminator: Some(

@@ -293,11 +293,14 @@ fn emit_stack_function(function: ir::Function, header: bool) -> Result[Compiled,
         let index = block.id.index();
         lines.push(f"block{index}:");
         for value in block.instructions {
+            let start = lines.len();
             instruction(lines, value, base, function, locals, serial)?;
+            abi::annotate(lines, start, function, value.location)?;
         }
         let term = block.terminator.ok_or(
             ir::error(ir::ErrorKind::ControlFlow, "missing terminator"),
         )?;
+        let start = lines.len();
         match term {
             Trap(_) => lines.push("    UD2"),
             Return(values) => {
@@ -336,6 +339,7 @@ fn emit_stack_function(function: ir::Function, header: bool) -> Result[Compiled,
                 transfer(lines, yes, blocks, base + function.value_count() * 8, base);
             },
         }
+        abi::annotate(lines, start, function, block.terminator_location)?;
     }
     append_fill_routine(lines, function);
     Result::Ok(

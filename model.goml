@@ -285,6 +285,7 @@ pub enum Operation {
 }
 
 pub struct Instruction {
+    pub location: Option[SourceLoc],
     pub results: Vec[Value],
     pub operation: Operation,
 }
@@ -317,6 +318,7 @@ pub enum Terminator {
 }
 
 pub struct BlockData {
+    pub terminator_location: Option[SourceLoc],
     pub id: Block,
     pub parameters: Vec[Value],
     pub instructions: Vec[Instruction],
@@ -363,6 +365,7 @@ impl Limits {
 }
 
 pub struct Function {
+    sites: Ref[SourceMap],
     identity: Ref[()],
     module_identity: Option[Ref[()]],
     name_value: string,
@@ -422,6 +425,7 @@ fn copy_operation(operation: Operation) -> Operation {
 
 fn copy_instruction(instruction: Instruction) -> Instruction {
     Instruction {
+        location: instruction.location,
         results: copy_vec(instruction.results),
         operation: copy_operation(instruction.operation),
     }
@@ -433,6 +437,7 @@ fn copy_block(block: BlockData) -> BlockData {
         instructions.push(copy_instruction(instruction));
     }
     BlockData {
+        terminator_location: block.terminator_location,
         id: block.id,
         parameters: copy_vec(block.parameters),
         instructions,

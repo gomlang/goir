@@ -575,6 +575,8 @@ impl Terminator {
 }
 
 pub struct Block {
+    pub locations: Vec[Option[ir::SourceLoc]],
+    pub terminator_location: Option[ir::SourceLoc],
     pub index: isize,
     pub parameters: Vec[Reg],
     pub instructions: Vec[Instruction],
@@ -695,6 +697,8 @@ impl Function {
             }
             blocks.push(
                 Block {
+                    locations: copy_vec(block.locations),
+                    terminator_location: block.terminator_location,
                     index: block.index,
                     parameters: copy_vec(block.parameters),
                     instructions,

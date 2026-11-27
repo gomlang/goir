@@ -207,6 +207,7 @@ impl Frontend {
             self.predecessors[edge.target.slot].push(source);
         }
         let mut block = self.engine.function.body[source.slot];
+        block.terminator_location = self.engine.location.get();
         block.terminator = Option::Some(copy_terminator(term));
         self.engine.function.body[source.slot] = block;
         Result::Ok(())

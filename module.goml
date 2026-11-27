@@ -68,6 +68,7 @@ impl Function {
 
 #[derive(PartialEq, Eq)]
 pub struct FuncRef {
+    sites: Ref[SourceMap],
     owner: Ref[()],
     slot: isize,
     symbol: string,
@@ -105,6 +106,7 @@ impl FuncRef {
 }
 
 pub struct Module {
+    sites: Ref[SourceMap],
     identity: Ref[()],
     targets: Vec[FuncRef],
     definitions: Vec[Option[Function]],
@@ -136,6 +138,7 @@ impl ModuleBuilder {
     pub fn new() -> ModuleBuilder {
         ModuleBuilder {
             module: Module {
+                sites: Ref::new(SourceMap::new()),
                 identity: Ref::new(()),
                 targets: Vec::new(),
                 definitions: Vec::new(),
@@ -178,6 +181,7 @@ impl ModuleBuilder {
             }
         }
         let target = FuncRef {
+            sites: self.module.sites,
             owner: self.module.identity,
             slot: self.module.targets.len(),
             symbol: name,
@@ -233,7 +237,9 @@ impl ModuleBuilder {
             }
         }
         verify(function)?;
-        self.module.definitions[target.slot] = Option::Some(function);
+        self.module.definitions[target.slot] = Option::Some(
+            attach_sources(function, self.module.sites)?,
+        );
         Result::Ok(())
     }
 
@@ -325,6 +331,7 @@ impl Module {
         // and function-address tokens keep their original indices.
         let retired = copy_vec(self.retired);
         let definitions = copy_vec(self.definitions);
+        let sites = Ref::new(self.sites.get().clone_map()?);
         for (target, replacement) in changes {
             check_reference(self, target)?;
             if target.imported || (!target.internal && replacement.is_none()) {
@@ -339,10 +346,13 @@ impl Module {
                     }
                 }
             }
-            definitions[target.slot] = replacement;
+            definitions[target.slot] = match replacement {
+                Some(f) => Some(attach_sources(f, sites)?),
+                None => None,
+            };
             retired[target.slot] = replacement.is_none();
         }
-        let result = Module { definitions, retired, ..self };
+        let result = Module { sites, definitions, retired, ..self };
         verify_module(result)?;
         Ok(result)
     }

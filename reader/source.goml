@@ -1,0 +1,62 @@
+package reader;
+
+use ecosystem::goir as ir;
+use std::encoding::hex;
+use std::num;
+
+fn source_sites(lines: Vec[Cursor], builder: ir::Builder, at: Ref[isize]) -> Result[
+    Vec[ir::SourceLoc],
+    ir::Error,
+] {
+    let sites = Vec::new();
+    while at.get() < lines.len() && lines[at.get()].peek() == "source" {
+        let c = lines[at.get()];
+        c.expect("source")?;
+        let line = num::parse_uint_bits(c.next()?, 10, 32).map_err(
+            |_| syntax(c.line, "invalid source line"),
+        )?;
+        let column = num::parse_uint_bits(c.next()?, 10, 32).map_err(
+            |_| syntax(c.line, "invalid source column"),
+        )?;
+        let token = c.next()?;
+        let parent = if token == "-" {
+            Option::None
+        } else {
+            let i = index_name(token, "s", c.line, sites.len())?;
+            Option::Some(sites[i])
+        };
+        let bytes = Vec::new();
+        while c.peek() != "" {
+            bytes.extend(
+                hex::decode(c.next()?).map_err(|_| syntax(c.line, "invalid source filename"))?.to_vec(),
+            );
+            if bytes.len() > 4096 {
+                return Err(syntax(c.line, "source filename too long"))
+            }
+        }
+        let (ok, file) = string_from_utf8(bytes);
+        if !ok {
+            return Err(syntax(c.line, "invalid UTF-8 source filename"))
+        }
+        sites.push(
+            builder.intern_source(
+                ir::SourcePoint {
+                    file,
+                    line: line.to_u32(),
+                    column: column.to_u32(),
+                    inlined_at: parent,
+                },
+            )?,
+        );
+        at.set(at.get() + 1);
+    }
+    Ok(sites)
+}
+
+fn location_prefix(c: Cursor, sites: Vec[ir::SourceLoc]) -> Result[Option[ir::SourceLoc], ir::Error] {
+    if c.peek() != "at" {
+        return Ok(None)
+    }
+    c.expect("at")?;
+    Ok(Some(sites[index_name(c.next()?, "s", c.line, sites.len())?]))
+}
