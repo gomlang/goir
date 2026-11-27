@@ -87,3 +87,19 @@ fn analysis_caches_immutable_functions_tracks_edges_and_invalidates_replacements
     testing::assert_ok(context.analyze(first, Ref::new(10000)));
     testing::assert_eq(context.statistics().builds, 3);
 }
+
+#[test]
+fn analysis_handles_sixteen_thousand_blocks_on_a_linear_budget() -> () {
+    let count = 16384;
+    let edges: Vec[Vec[isize]] = Vec::new();
+    for source in 0..count {
+        edges.push(Vec::new());
+        if source + 1 < count {
+            edges[source].push(source + 1);
+        }
+    }
+    let graph = testing::expect_ok(analysis::Graph::new(edges, Ref::new(32 * count)), "long chain");
+    testing::assert(testing::expect_ok(graph.dominates(10000, count - 1), "deep ancestor"));
+    testing::assert(!testing::expect_ok(graph.dominates(count - 1, 10000), "deep descendant"));
+    testing::assert_eq(graph.reverse_postorder().len(), count);
+}

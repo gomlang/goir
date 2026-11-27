@@ -43,7 +43,7 @@ fn check_terminator(function: Function, term: Terminator) -> Result[(), Error] {
 }
 
 fn charge(remaining: Ref[isize]) -> Result[(), Error] {
-    if remaining.get() == 0 {
+    if remaining.get() <= 0 {
         return Result::Err(error(ErrorKind::LimitExceeded, "verification work limit exceeded"))
     }
     remaining.set(remaining.get() - 1);
@@ -55,7 +55,7 @@ fn check_use(
     value: Value,
     block: Block,
     position: isize,
-    dominators: Vec[Vec[bool]],
+    dominators: DominatorTree,
 ) -> Result[(), Error] {
     check_value(function, value)?;
     let definition = function.values[value.slot];
@@ -68,7 +68,7 @@ fn check_use(
                 ),
             )
         }
-    } else if !dominators[block.slot][definition.block.slot] {
+    } else if !dominators.dominates(definition.block.slot, block.slot) {
         return Result::Err(
             error(
                 ErrorKind::Dominance,
@@ -88,15 +88,13 @@ pub fn verify(function: Function) -> Result[(), Error] {
         return Result::Err(error(ErrorKind::LimitExceeded, "invalid function size"))
     }
     let remaining = Ref::new(function.limits.max_verify_steps);
-    let predecessors: Vec[Vec[isize]] = Vec::new();
-    let reachable: Vec[bool] = Vec::new();
+    let outgoing: Vec[Vec[isize]] = Vec::new();
     let definitions: Vec[bool] = Vec::new();
     for _ in function.values {
         definitions.push(false);
     }
     for _ in 0..count {
-        predecessors.push(Vec::new());
-        reachable.push(false);
+        outgoing.push(Vec::new());
     }
     for index in 0..count {
         charge(remaining)?;
@@ -154,7 +152,7 @@ pub fn verify(function: Function) -> Result[(), Error] {
         )?;
         check_terminator(function, term)?;
         for edge in successors(term) {
-            predecessors[edge.target.slot].push(index);
+            outgoing[index].push(edge.target.slot);
         }
     }
     for defined in definitions {
@@ -162,58 +160,10 @@ pub fn verify(function: Function) -> Result[(), Error] {
             return Result::Err(error(ErrorKind::InvalidHandle, "value has no definition"))
         }
     }
-    let pending = Vec::from_array([0]);
-    reachable[0] = true;
-    let mut cursor = 0;
-    while cursor < pending.len() {
-        let index = pending[cursor];
-        cursor = cursor + 1;
-        let term = function.body[index].terminator.ok_or(
-            error(ErrorKind::ControlFlow, "missing terminator"),
-        )?;
-        for edge in successors(term) {
-            let target = edge.target.slot;
-            if !reachable[target] {
-                reachable[target] = true;
-                pending.push(target);
-            }
-        }
-    }
+    let dominators = dominator_tree(outgoing, remaining)?;
     for index in 0..count {
-        if !reachable[index] {
+        if !dominators.reachable(index) {
             return Result::Err(error(ErrorKind::ControlFlow, f"block{index} is unreachable"))
-        }
-    }
-    let dominators: Vec[Vec[bool]] = Vec::new();
-    for index in 0..count {
-        let row = Vec::new();
-        for other in 0..count {
-            charge(remaining)?;
-            row.push(index != 0 || other == 0);
-        }
-        dominators.push(row);
-    }
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for index in 1..count {
-            for other in 0..count {
-                let mut present = true;
-                for predecessor in predecessors[index] {
-                    charge(remaining)?;
-                    if !dominators[predecessor][other] {
-                        present = false;
-                        break;
-                    }
-                }
-                if index == other {
-                    present = true;
-                }
-                if dominators[index][other] != present {
-                    dominators[index][other] = present;
-                    changed = true;
-                }
-            }
         }
     }
     for block in function.body {

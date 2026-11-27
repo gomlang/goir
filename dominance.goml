@@ -1,0 +1,180 @@
+package goir;
+
+/// A DFS interval in the immediate-dominator tree answers ancestry in O(1).
+pub struct DominatorTree {
+    start: Vec[isize],
+    end: Vec[isize],
+    order: Vec[isize],
+}
+
+impl DominatorTree {
+    pub fn dominates(self: DominatorTree, definition: isize, use_block: isize) -> bool {
+        self.reachable(definition) && self.reachable(use_block)
+            && self.start[definition] <= self.start[use_block]
+            && self.start[use_block] < self.end[definition]
+    }
+
+    pub fn reachable(self: DominatorTree, block: isize) -> bool {
+        block >= 0 && block < self.start.len() && self.start[block] >= 0
+    }
+
+    pub fn reverse_postorder(self: DominatorTree) -> Vec[isize] {
+        copy_vec(self.order)
+    }
+}
+
+fn index_array(count: isize, initial: isize) -> Vec[isize] {
+    let result = Vec::new();
+    for _ in 0..count {
+        result.push(initial);
+    }
+    result
+}
+
+/// Lengauer-Tarjan eval with iterative path compression. Every stored label
+/// names the vertex with smallest semidominator along the compressed path.
+fn dom_eval(
+    node: isize,
+    ancestor: Vec[isize],
+    label: Vec[isize],
+    semi: Vec[isize],
+    path: Vec[isize],
+    budget: Ref[isize],
+) -> Result[isize, Error] {
+    path.clear();
+    let mut current = node;
+    while ancestor[current] >= 0 && ancestor[ancestor[current]] >= 0 {
+        charge(budget)?;
+        path.push(current);
+        current = ancestor[current];
+    }
+    for index in 0..path.len() {
+        let child = path[path.len() - 1 - index];
+        let parent = ancestor[child];
+        if semi[label[parent]] < semi[label[child]] {
+            label[child] = label[parent];
+        }
+        ancestor[child] = ancestor[parent];
+    }
+    Result::Ok(label[node])
+}
+
+/// Block zero is the entry. Unreachable vertices have no dominance interval.
+pub fn dominator_tree(outgoing: Vec[Vec[isize]], budget: Ref[isize]) -> Result[DominatorTree, Error] {
+    let count = outgoing.len();
+    if count == 0 || budget.get() < count {
+        return Result::Err(error(ErrorKind::LimitExceeded, "dominator graph exceeds work budget"))
+    }
+    budget.set(budget.get() - count);
+    let incoming: Vec[Vec[isize]] = Vec::new();
+    for _ in 0..count {
+        incoming.push(Vec::new());
+    }
+    for source in 0..count {
+        for target in outgoing[source] {
+            charge(budget)?;
+            if target < 0 || target >= count {
+                return Result::Err(error(ErrorKind::InvalidHandle, "invalid dominator graph edge"))
+            }
+            incoming[target].push(source);
+        }
+    }
+    let number = index_array(count, -1);
+    number[0] = 0;
+    let vertex = Vec::from_array([0]);
+    let parent = Vec::from_array([-1]);
+    let stack = Vec::from_array([0]);
+    let cursor = index_array(count, 0);
+    let post = Vec::new();
+    while !stack.is_empty() {
+        charge(budget)?;
+        let top = stack.len() - 1;
+        let source = stack[top];
+        if cursor[source] == outgoing[source].len() {
+            post.push(source);
+            let _ = stack.remove(top);
+        } else {
+            let target = outgoing[source][cursor[source]];
+            cursor[source] += 1;
+            if number[target] < 0 {
+                number[target] = vertex.len();
+                parent.push(number[source]);
+                vertex.push(target);
+                stack.push(target);
+            }
+        }
+    }
+    let n = vertex.len();
+    let semi = Vec::new();
+    let label = Vec::new();
+    let bucket: Vec[Vec[isize]] = Vec::new();
+    for i in 0..n {
+        semi.push(i);
+        label.push(i);
+        bucket.push(Vec::new());
+    }
+    let idom = index_array(n, 0);
+    let ancestor = index_array(n, -1);
+    for offset in 1..n {
+        charge(budget)?;
+        let w = n - offset;
+        for predecessor in incoming[vertex[w]] {
+            charge(budget)?;
+            let v = number[predecessor];
+            if v >= 0 {
+                let u = dom_eval(v, ancestor, label, semi, stack, budget)?;
+                if semi[u] < semi[w] {
+                    semi[w] = semi[u];
+                }
+            }
+        }
+        bucket[semi[w]].push(w);
+        let p = parent[w];
+        ancestor[w] = p;
+        for v in bucket[p] {
+            let u = dom_eval(v, ancestor, label, semi, stack, budget)?;
+            idom[v] = if semi[u] < semi[v] {
+                u
+            } else {
+                p
+            };
+        }
+        bucket[p].clear();
+    }
+    let children: Vec[Vec[isize]] = Vec::new();
+    for _ in 0..n {
+        children.push(Vec::new());
+    }
+    for v in 1..n {
+        if idom[v] != semi[v] {
+            idom[v] = idom[idom[v]];
+        }
+        children[idom[v]].push(v);
+    }
+    let start = index_array(count, -1);
+    let end = index_array(count, -1);
+    stack.clear();
+    stack.push(0);
+    let mut clock = 0;
+    while !stack.is_empty() {
+        charge(budget)?;
+        let top = stack.len() - 1;
+        let v = stack[top];
+        let _ = stack.remove(top);
+        if v < 0 {
+            end[vertex[-1 - v]] = clock;
+        } else {
+            start[vertex[v]] = clock;
+            clock += 1;
+            stack.push(-1 - v);
+            for child in children[v] {
+                stack.push(child);
+            }
+        }
+    }
+    let order = Vec::new();
+    for i in 0..n {
+        order.push(post[n - 1 - i]);
+    }
+    Result::Ok(DominatorTree { start, end, order })
+}

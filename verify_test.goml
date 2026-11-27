@@ -92,3 +92,48 @@ fn verifier_rejects_forged_stack_slot_operands() -> () {
         ErrorKind::WrongFunction,
     );
 }
+
+#[test]
+fn dominator_intervals_agree_with_vertex_removal() -> () {
+    for mask in 0..4096 {
+        let outgoing: Vec[Vec[isize]] = Vec::new();
+        let mut bit = 1;
+        for source in 0..4 {
+            outgoing.push(Vec::new());
+            for target in 0..4 {
+                if source != target {
+                    if mask & bit != 0 {
+                        outgoing[source].push(target);
+                    }
+                    bit *= 2;
+                }
+            }
+        }
+        let tree = testing::expect_ok(dominator_tree(outgoing, Ref::new(1000)), "tree");
+        let reachable = reach_without(outgoing, -1);
+        for definition in 0..4 {
+            let without = reach_without(outgoing, definition);
+            for block in 0..4 {
+                testing::assert_eq(
+                    tree.dominates(definition, block),
+                    reachable[block] && !without[block],
+                );
+            }
+        }
+    }
+}
+
+fn reach_without(outgoing: Vec[Vec[isize]], removed: isize) -> Vec[bool] {
+    let seen = Vec::from_array([false, false, false, false]);
+    let pending = Vec::from_array([0]);
+    let mut cursor = 0;
+    while cursor < pending.len() {
+        let block = pending[cursor];
+        cursor += 1;
+        if block != removed && !seen[block] {
+            seen[block] = true;
+            pending.extend(outgoing[block]);
+        }
+    }
+    seen
+}
