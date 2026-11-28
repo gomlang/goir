@@ -233,6 +233,20 @@ impl Lowerer {
             };
             return self.runtime_call(sig, values, setup + ";return (*byte)(unsafe.Pointer(r))")
         }
+        if key == "array.rest" {
+            let Array { len: source_len, elem } = params[0] else {
+                return Err(unsupported("array.rest expects an array input"))
+            };
+            let Array { len, .. } = ret else {
+                return Err(unsupported("array.rest expects an array result"))
+            };
+            let element = native_type(elem)?;
+            let source = native_array_storage(source_len, element);
+            let result = native_array_storage(len, element);
+            let code = "src:=(*" + source + ")(unsafe.Pointer(a0));r:=new(" + result
+                + ");for i:=range r {r[i]=src[a1+int64(i)]};return (*byte)(unsafe.Pointer(r))";
+            return self.runtime_call(sig, values, code)
+        }
         if key == "array.get" {
             let (len, t) = match params[0] {
                 Array { len, elem } => (len, abi::go_type(native_type(elem)?)),

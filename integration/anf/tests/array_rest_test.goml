@@ -1,0 +1,32 @@
+package tests;
+
+use ecosystem::goir_anf as adapter;
+use gomlc::compiler;
+use std::testing;
+
+#[test]
+fn symbolic_array_rest_copies_only_the_middle_elements() -> () {
+    let source =
+        \\fn middle[const N: usize](xs: [i32; N]) -> i32 {
+        \\    match xs {
+        \\        [_, items @ .., _] => {
+        \\            let mut n = 0;
+        \\            for item in items { n = 10*n + item; }
+        \\            n
+        \\        },
+        \\        _ => -1,
+        \\    }
+        \\}
+        \\fn probe(x:i32)->i32 { middle([1,x,3,4])+middle([5,6])+middle([7]) }
+        \\fn main()->(){ let _=probe(2); }
+    ;
+    let file = compiler::compile_source("array_rest.goml", source);
+    let n = testing::expect_ok(adapter::lower_with_runtime(file.anf_value), "lower array rest");
+    native_oracle(
+        n.module,
+        n.runtime,
+        "package generated\nimport \"testing\"\nfunc TestRest(t *testing.T){if got:="
+            + adapter::symbol_name("probe")
+            + "(2); got!=22 {t.Fatal(got)}}",
+    );
+}
