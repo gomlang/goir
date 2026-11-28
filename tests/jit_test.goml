@@ -76,16 +76,28 @@ fn jit_links_recursive_calls_and_bounds_workspace_frames() -> () {
     let module = testing::expect_ok(reader::read_module(source), "recursive input");
     let entry = module.references()[0];
     let image = testing::expect_ok(jit::compile_module(module, entry, host_isa(), 32), "link");
+    let work = image.new_workspace();
+    work.push(12345);
+    let last = work.len() - 1;
+    testing::assert_eq(
+        testing::expect_err(image.run_in_place(Vec::new()), "short workspace").kind,
+        ir::ErrorKind::InvalidArgument,
+    );
+    work[0] = 32;
+    testing::assert_eq(
+        testing::expect_err(image.run_in_place(work), "depth").kind,
+        ir::ErrorKind::LimitExceeded,
+    );
     for n in 0..32 {
         let args = Vec::from_array([ir::Datum::I64(n.to_i64())]);
         let reference = testing::expect_ok(
             ir::interpret_module(module, entry, args, 1000),
             "interpret",
         )[0].bits();
-        testing::assert_eq(
-            testing::expect_ok(image.run(Vec::from_array([n.to_u64()])), "execute")[0],
-            reference.to_u64(),
-        );
+        work[0] = n.to_u64();
+        testing::assert_ok(image.run_in_place(work));
+        testing::assert_eq(work[0], reference.to_u64());
+        testing::assert_eq(work[last], 12345);
     }
     testing::assert_eq(
         testing::expect_err(image.run(Vec::from_array([32])), "depth").kind,
