@@ -71,6 +71,30 @@ fn explicit_jit_traps_return_to_caller() -> () {
 }
 
 #[test]
+fn jit_reused_workspace_initializes_private_stack_slots() -> () {
+    let builder = testing::expect_ok(
+        ir::Builder::new("FreshLocal", Vec::new(), Vec::from_array([ir::Type::I64])),
+        "builder",
+    );
+    let slot = testing::expect_ok(builder.stack_slot(ir::Type::I64), "slot");
+    let initial = testing::expect_ok(builder.stack_load(slot), "load");
+    let value = testing::expect_ok(builder.iconst(37), "value");
+    testing::assert_ok(builder.stack_store(slot, value));
+    testing::assert_ok(builder.ret(Vec::from_array([initial])));
+    let f = testing::expect_ok(builder.finish(), "finish");
+    let image = testing::expect_ok(jit::compile(f, host_isa()), "compile");
+    let work = image.new_workspace();
+    for i in 0..work.len() {
+        work[i] = 99;
+    }
+    for _ in 0..2 {
+        testing::assert_ok(image.run_in_place(work));
+        testing::assert_eq(work[0], 0);
+    }
+    testing::assert_ok(image.close());
+}
+
+#[test]
 fn jit_links_recursive_calls_and_bounds_workspace_frames() -> () {
     let source = "module {\ndeclare Sum(i64) -> (i64)\nfunction Sum(i64) -> (i64) {\nblock0(v0: i64):\nv1: i64 = iconst 0\nv2: bool = icmp eq v0, v1\nbrif v2, block1(), block2()\nblock1():\nreturn v0\nblock2():\nv3: i64 = iconst 1\nv4: i64 = isub v0, v3\nv5: i64 = call Sum(v4)\nv6: i64 = iadd v0, v5\nreturn v6\n}\n}";
     let module = testing::expect_ok(reader::read_module(source), "recursive input");
@@ -88,6 +112,11 @@ fn jit_links_recursive_calls_and_bounds_workspace_frames() -> () {
         testing::expect_err(image.run_in_place(work), "depth").kind,
         ir::ErrorKind::LimitExceeded,
     );
+    // A shallow call must not visit the unused recursion frames.
+    work[last - 1] = 6789;
+    work[0] = 0;
+    testing::assert_ok(image.run_in_place(work));
+    testing::assert_eq(work[last - 1], 6789);
     for n in 0..32 {
         let args = Vec::from_array([ir::Datum::I64(n.to_i64())]);
         let reference = testing::expect_ok(

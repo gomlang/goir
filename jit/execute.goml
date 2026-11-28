@@ -76,12 +76,10 @@ impl Image {
     }
 
     /// Put arguments in the leading words. On success, results occupy the leading words.
+    /// Native code initializes local slots on frame entry and may leave unused scratch words untouched.
     pub fn run_in_place(self: Image, work: Vec[u64]) -> Result[(), ir::Error] {
         if work.len() < self.words {
             return Err(ir::error(ir::ErrorKind::InvalidArgument, "insufficient JIT workspace"))
-        }
-        for i in self.inputs..self.words {
-            work[i] = 0;
         }
         self.execute_words(work)
     }

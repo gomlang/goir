@@ -730,7 +730,7 @@ Library callers can obtain the same bytes with `isa::emit_object_at`. Emitters t
 
 `jit::compile(function, target)` returns a host image. Call `image.run(words)` with one word per input and close the image after use. `jit::compile_module(module, entry, target, frames)` links direct calls, including recursion, with an explicit frame limit. This entry point uses a separate word-array calling convention for unmanaged code. Unsupported IR returns a compilation error. The runtime applies relocations to writable pages, flushes the instruction cache and switches the mapping to read/execute before publication.
 
-For repeated calls, allocate `work = image.new_workspace()` once. Before each call, write the input words starting at index zero, then call `image.run_in_place(work)`. Read the result words from index zero after success. A workspace can be reused after a trap. Give each concurrent invocation its own workspace.
+For repeated calls, allocate `work = image.new_workspace()` once. Before each call, write the input words starting at index zero, then call `image.run_in_place(work)`. Read the result words from index zero after success. Only the result words are defined after success. Other words are scratch space and may retain values from earlier calls. Each native call initializes its own local slots, so a workspace can be reused after a trap. Give each concurrent invocation its own workspace.
 
 ## Persistent IR
 
