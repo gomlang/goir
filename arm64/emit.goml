@@ -20,7 +20,7 @@ fn branch_table(lines: Vec[string], block: isize, cases: Vec[isize], start: isiz
     }
     let mid = start + (end - start) / 2;
     let key = cases[mid];
-    plan9::op2(lines, "CMP", f"${key}", "R10");
+    plan9::op2(lines, "CMP", plan9::immediate(key), "R10");
     plan9::op1(lines, "BEQ", f"table_{block}_{key}");
     if mid > start {
         plan9::op1(lines, "BLO", f"table_left_{block}_{key}");
@@ -132,7 +132,7 @@ pub fn emit_runtime_function(
             if let Some(out) = maps {
                 let row = out.points[n][pos];
                 if row >= 0 {
-                    plan9::op2(lines, "PCDATA", "$PCDATA_StackMapIndex", f"${row}");
+                    plan9::op2(lines, "PCDATA", "$PCDATA_StackMapIndex", plan9::immediate(row));
                 }
             }
             let start = lines.len();

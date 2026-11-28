@@ -12,7 +12,7 @@ fn canonical_nan(lines: Vec[string], ty: ir::Type, dst: string, label: isize) ->
     } else {
         0x7ff8000000000000
     };
-    plan9::op2(lines, "MOVD", f"${bits}", "R14");
+    plan9::op2(lines, "MOVD", plan9::immediate(bits), "R14");
     plan9::op2(lines, "FMOVD", "R14", dst);
     plan9::label(lines, f"nan_done{label}");
 }
@@ -121,7 +121,7 @@ fn float_integer(
         ],
     );
     for (value, cc, side) in limits {
-        plan9::op2(lines, "MOVD", f"${float64_to_bits(value).to_i64()}", "R14");
+        plan9::op2(lines, "MOVD", plan9::immediate(float64_to_bits(value).to_i64()), "R14");
         plan9::op2(lines, "FMOVD", "R14", "F13");
         plan9::op2(lines, "FCMPD", "F13", "F12");
         if side == "high" {
@@ -150,12 +150,12 @@ fn float_integer(
     };
     plan9::label(lines, f"cvt_high{label}");
     if !trapping {
-        plan9::op2(lines, "MOVD", f"${maximum}", dst);
+        plan9::op2(lines, "MOVD", plan9::immediate(maximum), dst);
         plan9::op1(lines, "B", f"cvt_done{label}");
     }
     plan9::label(lines, f"cvt_low{label}");
     if !trapping {
-        plan9::op2(lines, "MOVD", f"${minimum}", dst);
+        plan9::op2(lines, "MOVD", plan9::immediate(minimum), dst);
         plan9::op1(lines, "B", f"cvt_done{label}");
     }
     plan9::label(lines, f"cvt_nan{label}");

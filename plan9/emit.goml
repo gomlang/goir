@@ -25,8 +25,22 @@ pub fn label(lines: Vec[string], name: string) -> () {
     lines.push(f"{name}:");
 }
 
+/// A Go assembler immediate can be a numeric literal or a symbol address.
+pub fn immediate[T: ToString](value: T) -> string {
+    "$" + value.to_string()
+}
+
+pub fn indirect(register: string) -> string {
+    f"({register})"
+}
+
 pub fn memory(offset: isize, base: string) -> string {
     f"{offset}({base})"
+}
+
+/// Append an x86 scaled index to a base memory operand, preserving its displacement.
+pub fn indexed(base_memory: string, index: string, scale: isize) -> string {
+    f"{base_memory}({index}*{scale})"
 }
 
 pub enum Symbol {

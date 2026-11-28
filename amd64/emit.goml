@@ -116,7 +116,7 @@ fn instruction(
         },
         Constant(datum) => {
             let integer = datum.bits();
-            plan9::op2(lines, "MOVQ", f"${integer}", "AX");
+            plan9::op2(lines, "MOVQ", plan9::immediate(integer), "AX");
         },
         Binary(op, left, right) => {
             load(lines, left, "AX", base);
@@ -347,7 +347,7 @@ fn emit_stack_function(function: ir::Function, header: bool) -> Result[Compiled,
             if let Some(out) = maps {
                 let row = out.points[index][pos];
                 if row >= 0 {
-                    plan9::op2(lines, "PCDATA", "$PCDATA_StackMapIndex", f"${row}");
+                    plan9::op2(lines, "PCDATA", "$PCDATA_StackMapIndex", plan9::immediate(row));
                 }
             }
             let value = block.instructions[pos];
@@ -854,10 +854,10 @@ fn emit_checked_shift(
     };
     plan9::op2(lines, "CMP" + suffix, "CX", "$0");
     plan9::op1(lines, "JLT", f"shift_panic{label}");
-    plan9::op2(lines, "CMP" + suffix, "CX", f"${width}");
+    plan9::op2(lines, "CMP" + suffix, "CX", plan9::immediate(width));
     plan9::op1(lines, "JLT", f"shift_normal{label}");
     if op == ir::BinaryOp::ShrSChecked {
-        plan9::op2(lines, "SAR" + suffix, f"${width - 1}", destination);
+        plan9::op2(lines, "SAR" + suffix, plan9::immediate(width - 1), destination);
     } else {
         plan9::op2(lines, "MOV" + suffix, "$0", destination);
     }
@@ -878,7 +878,7 @@ fn emit_unary(lines: Vec[string], op: ir::UnaryOp, ty: ir::Type, serial: Ref[isi
     match op {
         DivideBy(kind, divisor) => return emit_constant_division(lines, kind, divisor, ty),
         ScalePow2(shift) => {
-            plan9::op2(lines, "SHLQ", f"${shift}", "AX");
+            plan9::op2(lines, "SHLQ", plan9::immediate(shift), "AX");
             normalize_small(lines, ty, "AX");
             return
         },
@@ -928,12 +928,12 @@ fn emit_unary(lines: Vec[string], op: ir::UnaryOp, ty: ir::Type, serial: Ref[isi
         serial.set(label + 1);
         let width = ty.integer_width();
         plan9::op2(lines, "MOVQ", "AX", "CX");
-        plan9::op2(lines, "MOVQ", f"${width}", "AX");
+        plan9::op2(lines, "MOVQ", plan9::immediate(width), "AX");
         plan9::op2(lines, "TESTQ", "CX", "CX");
         plan9::op1(lines, "JE", f"bitcount_done{label}");
         if op == ir::UnaryOp::Clz {
             plan9::op2(lines, "BSRQ", "CX", "AX");
-            plan9::op2(lines, "XORQ", f"${width - 1}", "AX");
+            plan9::op2(lines, "XORQ", plan9::immediate(width - 1), "AX");
         } else {
             plan9::op2(lines, "BSFQ", "CX", "AX");
         }
@@ -966,7 +966,7 @@ fn emit_binary(
                 return
             },
             Shl | ShrS | ShrU => {
-                plan9::op2(lines, "ANDQ", f"${ty.integer_width() - 1}", "CX");
+                plan9::op2(lines, "ANDQ", plan9::immediate(ty.integer_width() - 1), "CX");
                 if op == ir::BinaryOp::ShrU {
                     plan9::op2(lines, integer_move(ty, false), destination, destination);
                 }

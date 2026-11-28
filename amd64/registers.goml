@@ -15,7 +15,7 @@ fn place_at(location: regalloc::Location, base: isize) -> string {
         Register(index) => physical(index),
         Fixed(register) => mach::Architecture::Amd64.register_name(register),
         Stack(index) => plan9::memory(base + index * 8, "SP"),
-        Rematerialized { bits, .. } => f"${bits}",
+        Rematerialized { bits, .. } => plan9::immediate(bits),
     }
 }
 
@@ -116,11 +116,11 @@ fn allocated_instruction(
         Immediate { value, .. } => plan9::op2(
             lines,
             "MOVQ",
-            f"${value}",
+            plan9::immediate(value),
             place_at(operands[0].location, base),
         ),
         FloatImmediate { bits, .. } => {
-            plan9::op2(lines, "MOVQ", f"${bits}", "AX");
+            plan9::op2(lines, "MOVQ", plan9::immediate(bits), "AX");
             move_operand(lines, "AX", place_at(operands[0].location, base));
         },
         Binary { op, dst, .. } => emit_binary(
@@ -181,7 +181,7 @@ fn allocated_instruction(
         BinaryImmediate { op, dst, value, .. } => plan9::op2(
             lines,
             typed_binary_opcode(op, function.register_type(dst)?),
-            f"${value}",
+            plan9::immediate(value),
             place_at(operands[1].location, base),
         ),
         Lea { dst, scale, .. } => {
@@ -194,7 +194,7 @@ fn allocated_instruction(
             plan9::op2(
                 lines,
                 opcode,
-                f"({register})({register}*{scale})",
+                plan9::indexed(plan9::indirect(register), register, scale),
                 place_at(operands[1].location, base),
             );
         },
@@ -259,7 +259,7 @@ fn allocated_instruction(
             // ROUND quiets signaling NaNs. IR integral rounding preserves their original bits.
             plan9::op2(lines, f"UCOMI{suffix}", reg, reg);
             plan9::op1(lines, "JPS", f"round_done{label}");
-            plan9::op3(lines, f"ROUND{suffix}", f"${mode}", reg, reg);
+            plan9::op3(lines, f"ROUND{suffix}", plan9::immediate(mode), reg, reg);
             plan9::label(lines, f"round_done{label}");
         },
         FloatBlend { dst, .. } => {
@@ -626,7 +626,7 @@ fn emit_runtime_lines(
             if let Some(out) = maps {
                 let row = out.points[index][pos];
                 if row >= 0 {
-                    plan9::op2(lines, "PCDATA", "$PCDATA_StackMapIndex", f"${row}");
+                    plan9::op2(lines, "PCDATA", "$PCDATA_StackMapIndex", plan9::immediate(row));
                 }
             }
             let instruction = block.instructions[pos];
@@ -943,7 +943,7 @@ fn compare_rhs(
 ) -> Result[string, ir::Error] {
     Ok(
         match input {
-            Immediate(k) => f"${k}",
+            Immediate(k) => plan9::immediate(k),
             Local(slot) => plan9::memory(locals + f.stack_descriptor(slot)?.offset, "SP"),
             Value(_) => place_at(operands[1].location, base),
         },

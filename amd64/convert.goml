@@ -5,7 +5,7 @@ use ecosystem::goir as ir;
 
 fn float_limit(lines: Vec[string], value: f64) -> () {
     let bits = float64_to_bits(value).to_i64();
-    plan9::op2(lines, "MOVQ", f"${bits}", "CX");
+    plan9::op2(lines, "MOVQ", plan9::immediate(bits), "CX");
     plan9::op2(lines, "MOVQ", "CX", "X1");
 }
 
@@ -79,7 +79,7 @@ fn float_to_integer(
         } else {
             mask.to_i64()
         };
-        plan9::op2(lines, "MOVQ", f"${max}", dst);
+        plan9::op2(lines, "MOVQ", plan9::immediate(max), dst);
         plan9::op1(lines, "JMP", f"cvt_done{label}");
     }
     plan9::label(lines, f"cvt_low{label}");
@@ -89,7 +89,7 @@ fn float_to_integer(
         } else {
             0
         };
-        plan9::op2(lines, "MOVQ", f"${min}", dst);
+        plan9::op2(lines, "MOVQ", plan9::immediate(min), dst);
         plan9::op1(lines, "JMP", f"cvt_done{label}");
     }
     plan9::label(lines, f"cvt_nan{label}");

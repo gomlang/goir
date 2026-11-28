@@ -47,7 +47,7 @@ fn emit_constant_division(lines: Vec[string], op: ir::BinaryOp, divisor: i64, ty
         if add {
             plan9::op2(lines, "MOVQ", "AX", "X1");
         }
-        plan9::op2(lines, "MOVQ", f"${m.to_i64()}", "CX");
+        plan9::op2(lines, "MOVQ", plan9::immediate(m.to_i64()), "CX");
         plan9::op1(lines, "MULQ", "CX");
         if add {
             plan9::op2(lines, "MOVQ", "X1", "AX");
@@ -58,7 +58,7 @@ fn emit_constant_division(lines: Vec[string], op: ir::BinaryOp, divisor: i64, ty
         plan9::op2(lines, "MOVQ", "DX", "AX");
     }
     if k > 0 {
-        plan9::op2(lines, "SHRQ", f"${k}", "AX");
+        plan9::op2(lines, "SHRQ", plan9::immediate(k), "AX");
     }
     if signed {
         plan9::op2(lines, "MOVQ", "X0", "CX");
@@ -70,7 +70,7 @@ fn emit_constant_division(lines: Vec[string], op: ir::BinaryOp, divisor: i64, ty
         plan9::op2(lines, "SUBQ", "CX", "AX");
     }
     if remainder {
-        plan9::op2(lines, "MOVQ", f"${divisor}", "CX");
+        plan9::op2(lines, "MOVQ", plan9::immediate(divisor), "CX");
         plan9::op2(lines, "IMULQ", "CX", "AX");
         plan9::op2(lines, "MOVQ", "X0", "CX");
         plan9::op2(lines, "SUBQ", "AX", "CX");

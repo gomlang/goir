@@ -10,7 +10,7 @@ fn place(location: regalloc::Location, base: isize) -> string {
         Register(index) => mach::Architecture::Arm64.register_name(mach::PReg::allocatable(index)),
         Fixed(reg) => mach::Architecture::Arm64.register_name(reg),
         Stack(slot) => plan9::memory(base + slot * 8, "RSP"),
-        Rematerialized { bits, .. } => f"${bits}",
+        Rematerialized { bits, .. } => plan9::immediate(bits),
     }
 }
 

@@ -21,7 +21,7 @@ fn emit_float_unary(lines: Vec[string], op: ir::FloatUnaryOp, ty: ir::Type, seri
             } else {
                 "BTRQ"
             };
-            plan9::op2(lines, opcode, f"${sign_bit}", "AX");
+            plan9::op2(lines, opcode, plan9::immediate(sign_bit), "AX");
             plan9::op2(lines, "MOVQ", "AX", "X0");
         },
         Sqrt => {
@@ -73,8 +73,8 @@ fn emit_float_unary(lines: Vec[string], op: ir::FloatUnaryOp, ty: ir::Type, seri
             }
             plan9::op2(lines, f"CVTSQ2{suffix}", "AX", "X0");
             // Conversion through an integer loses the sign of a zero result.
-            plan9::op2(lines, "SHRQ", f"${sign_bit}", "DX");
-            plan9::op2(lines, "SHLQ", f"${sign_bit}", "DX");
+            plan9::op2(lines, "SHRQ", plan9::immediate(sign_bit), "DX");
+            plan9::op2(lines, "SHLQ", plan9::immediate(sign_bit), "DX");
             plan9::op2(lines, "MOVQ", "X0", "AX");
             plan9::op2(lines, "ORQ", "DX", "AX");
             plan9::op2(lines, "MOVQ", "AX", "X0");

@@ -11,7 +11,7 @@ fn table_dispatch(lines: Vec[string], block: isize, size: isize, cases: Vec[isiz
         compare_cases(lines, block, cases, 0, cases.len(), fallback);
         return
     }
-    plan9::op2(lines, "CMPQ", "AX", f"${size}");
+    plan9::op2(lines, "CMPQ", "AX", plan9::immediate(size));
     plan9::op1(lines, "JCC", fallback);
     // Go asm cannot express label differences as DATA relocations. Align the
     // local dispatch to 16 bytes and use relative offsets to equally spaced
@@ -30,7 +30,7 @@ fn table_dispatch(lines: Vec[string], block: isize, size: isize, cases: Vec[isiz
         } else {
             cases.len()
         };
-        plan9::op1(lines, "LONG", f"${first + stub * 16}");
+        plan9::op1(lines, "LONG", plan9::immediate(first + stub * 16));
     }
     for index in cases {
         plan9::op1(lines, "PCALIGN", "$16");
@@ -54,7 +54,7 @@ fn compare_cases(
     }
     let middle = start + (end - start) / 2;
     let key = cases[middle];
-    plan9::op2(lines, "CMPQ", "AX", f"${key}");
+    plan9::op2(lines, "CMPQ", "AX", plan9::immediate(key));
     plan9::op1(lines, "JEQ", f"table_case_{block}_{key}");
     if middle == start {
         compare_cases(lines, block, cases, middle + 1, end, fallback);

@@ -61,7 +61,11 @@ fn memory_store(lines: Vec[string], width: isize, address: string, src: string) 
 
 fn indexed_operand(addr: mach::Address) -> string {
     if addr.index.is_some() {
-        return f"{addr.displacement}(AX)(DX*{1<<addr.shift})"
+        return plan9::indexed(
+            plan9::memory(addr.displacement.to_isize(), "AX"),
+            "DX",
+            1 << addr.shift,
+        )
     }
     plan9::memory(addr.displacement.to_isize(), "AX")
 }

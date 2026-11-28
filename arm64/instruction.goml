@@ -71,7 +71,7 @@ fn emit_call(
         ),
         CallIndirect { signature, .. } => {
             let ptr = operand(lines, inst.operands[args.len()].location, frame.spills, "R14");
-            (signature, "(" + ptr + ")", args.len() + 1)
+            (signature, plan9::indirect(ptr), args.len() + 1)
         },
         _ => return Err(ir::error(ir::ErrorKind::InvalidState, "expected call")),
     };
@@ -109,7 +109,7 @@ fn emit_instruction(
     let source = function.source();
     match inst.instruction {
         Immediate { value, .. } | FloatImmediate { bits: value, .. } => {
-            plan9::op2(lines, "MOVD", f"${value}", "R10");
+            plan9::op2(lines, "MOVD", plan9::immediate(value), "R10");
             move_bits(lines, "R10", dst);
         },
         Binary { dst: reg, op, .. } => arithmetic(
@@ -200,19 +200,27 @@ fn emit_instruction(
         StackAddress { slot, offset, .. } => plan9::op3(
             lines,
             "ADD",
-            f"${frame.locals + source.stack_descriptor(slot)?.offset + offset.to_isize()}",
+            plan9::immediate(
+                frame.locals + source.stack_descriptor(slot)?.offset + offset.to_isize(),
+            ),
             "RSP",
             dst,
         ),
-        GlobalAddress { id, .. } => plan9::op2(lines, "MOVD", "$" + plan9::symbol(id.name()), dst),
+        GlobalAddress { id, .. } => plan9::op2(
+            lines,
+            "MOVD",
+            plan9::immediate(plan9::symbol(id.name())),
+            dst,
+        ),
         FunctionAddr { target, .. } => plan9::op2(
             lines,
             "MOVD",
-            "$"
-                + (match internal {
+            plan9::immediate(
+                match internal {
                     Some(ctx) => ctx.symbol(target.name()),
                     None => plan9::symbol(target.name()),
-                }),
+                },
+            ),
             dst,
         ),
         EffectiveAddress { address, .. } => {
@@ -220,7 +228,7 @@ fn emit_instruction(
             if address.displacement == 0 {
                 move_bits(lines, ptr, dst);
             } else {
-                plan9::op3(lines, "ADD", f"${address.displacement}", ptr, dst);
+                plan9::op3(lines, "ADD", plan9::immediate(address.displacement), ptr, dst);
             }
         },
         Load { dst: reg, address, width, ext } => {
@@ -252,7 +260,7 @@ fn emit_instruction(
         StoreGcRef { offset, .. } => {
             move_bits(lines, place(list[0].location, frame.spills), "R10");
             move_bits(lines, place(list[1].location, frame.spills), "R11");
-            plan9::op3(lines, "ADD", f"${offset}", "R10", "R10");
+            plan9::op3(lines, "ADD", plan9::immediate(offset), "R10", "R10");
             plan9::op2(lines, "PCDATA", "$PCDATA_UnsafePoint", "$-2");
             plan9::op2(lines, "MOVWU", "runtime·writeBarrier(SB)", "R12");
             plan9::op2(lines, "CBNZ", "R12", f"gc_slow{label}");

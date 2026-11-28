@@ -57,7 +57,7 @@ fn arithmetic(
         plan9::op3(lines, "TBZ", "$63", b, f"shift_valid{label}");
         plan9::op1(lines, "CALL", plan9::symbol("goirPanicNegativeShift_" + name));
         plan9::label(lines, f"shift_valid{label}");
-        plan9::op2(lines, "CMP", f"${width}", b);
+        plan9::op2(lines, "CMP", plan9::immediate(width), b);
         plan9::op1(lines, "BLO", f"shift_inrange{label}");
         if op == ir::BinaryOp::ShrSChecked {
             let a = extend(lines, ty, left, "R12", true);
@@ -79,7 +79,7 @@ fn arithmetic(
         match op {
             Shl | ShrS | ShrU | Rotl | Rotr => {
                 let a = extend(lines, ty, left, "R12", op == ir::BinaryOp::ShrS);
-                plan9::op3(lines, "AND", f"${width - 1}", right, "R13");
+                plan9::op3(lines, "AND", plan9::immediate(width - 1), right, "R13");
                 if op == ir::BinaryOp::Rotl || op == ir::BinaryOp::Rotr {
                     if op == ir::BinaryOp::Rotl {
                         plan9::op2(lines, "NEG", "R13", "R13");
@@ -92,10 +92,10 @@ fn arithmetic(
                         };
                         plan9::op3(lines, opcode, "R13", a, dst);
                     } else {
-                        plan9::op3(lines, "AND", f"${width - 1}", "R13", "R13");
+                        plan9::op3(lines, "AND", plan9::immediate(width - 1), "R13", "R13");
                         plan9::op3(lines, "LSR", "R13", a, "R14");
                         plan9::op2(lines, "NEG", "R13", "R13");
-                        plan9::op3(lines, "AND", f"${width - 1}", "R13", "R13");
+                        plan9::op3(lines, "AND", plan9::immediate(width - 1), "R13", "R13");
                         plan9::op3(lines, "LSL", "R13", a, "R13");
                         plan9::op3(lines, "ORR", "R14", "R13", dst);
                     }
@@ -129,13 +129,13 @@ fn int_unary(lines: Vec[string], op: ir::UnaryOp, ty: ir::Type, input: string, d
     let a = extend(lines, ty, input, "R12", false);
     match op {
         ScalePow2(shift) => {
-            plan9::op3(lines, "LSL", f"${shift}", a, dst);
+            plan9::op3(lines, "LSL", plan9::immediate(shift), a, dst);
             normalize(lines, ty, dst);
         },
         DivideBy(kind, divisor) => {
             let signed = kind == ir::BinaryOp::DivS || kind == ir::BinaryOp::RemS;
             let value = extend(lines, ty, input, "R12", signed);
-            plan9::op2(lines, "MOVD", f"${divisor}", "R13");
+            plan9::op2(lines, "MOVD", plan9::immediate(divisor), "R13");
             let _ = extend(lines, ty, "R13", "R13", signed);
             let opcode = if signed {
                 "SDIV"
@@ -154,12 +154,12 @@ fn int_unary(lines: Vec[string], op: ir::UnaryOp, ty: ir::Type, input: string, d
         Clz => {
             plan9::op2(lines, "CLZ", a, dst);
             if width < 64 {
-                plan9::op3(lines, "SUB", f"${64 - width}", dst, dst);
+                plan9::op3(lines, "SUB", plan9::immediate(64 - width), dst, dst);
             }
         },
         Ctz => {
             if width < 64 {
-                plan9::op3(lines, "ORR", f"${1.to_u64() << width.to_isize()}", a, "R12");
+                plan9::op3(lines, "ORR", plan9::immediate(1.to_u64() << width.to_isize()), a, "R12");
                 plan9::op2(lines, "RBIT", "R12", "R12");
             } else {
                 plan9::op2(lines, "RBIT", a, "R12");
@@ -175,7 +175,7 @@ fn int_unary(lines: Vec[string], op: ir::UnaryOp, ty: ir::Type, input: string, d
         Bswap => {
             plan9::op2(lines, "REV", a, dst);
             if width < 64 {
-                plan9::op3(lines, "LSR", f"${64 - width}", dst, dst);
+                plan9::op3(lines, "LSR", plan9::immediate(64 - width), dst, dst);
             }
             normalize(lines, ty, dst);
         },

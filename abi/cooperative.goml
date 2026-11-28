@@ -345,15 +345,15 @@ impl InternalContext {
                 let environment = self.arch.closure_register();
                 self.move_value(lines, self.stack(layout.frame_bytes), environment, ir::Type::GcRef);
                 match self.arch {
-                    Amd64 => plan9::op2(lines, "MOVQ", f"({environment})", temp),
-                    Arm64 => plan9::op2(lines, "MOVD", f"({environment})", temp),
+                    Amd64 => plan9::op2(lines, "MOVQ", plan9::indirect(environment), temp),
+                    Arm64 => plan9::op2(lines, "MOVD", plan9::indirect(environment), temp),
                 };
             } else {
                 self.move_value(lines, self.stack(layout.frame_bytes), temp, ir::Type::Ptr);
             }
             match self.arch {
                 Amd64 => temp,
-                Arm64 => "(" + temp + ")",
+                Arm64 => plan9::indirect(temp),
             }
         } else {
             self.symbol(callee)
