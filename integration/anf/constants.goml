@@ -54,7 +54,7 @@ impl Lowerer {
     }
 
     fn constant(self: Lowerer, e: repr::ConstExpr) -> Result[ir::Value, ir::Error] {
-        let scope = Scope { locals: Vec::new(), joins: Vec::new() };
+        let scope = Scope { known_strings: Vec::new(), locals: Vec::new(), joins: Vec::new() };
         self.immediate(scope, self.const_imm(scope, e)?)
     }
 }

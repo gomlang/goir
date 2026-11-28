@@ -1,0 +1,36 @@
+package tests;
+
+use ecosystem::goir_anf as adapter;
+use gomlc::compiler;
+use std::testing;
+
+#[test]
+fn ordered_string_guards_share_known_discriminants() -> () {
+    let source =
+        \\fn probe(k:i32, n:i32)->i32 {
+        \\ let tag = if k==0 {"a"} else {"c"};
+        \\ match tag {
+        \\   "a" if n==1 => 1, "b" if n==1 => 2,
+        \\   "c" if n==1 => 3, "d" if n==1 => 4,
+        \\   "e" if n==1 => 5, "f" if n==1 => 6,
+        \\   "g" if n==1 => 7, "h" if n==1 => 8,
+        \\   "a" => 9, _ => 0,
+        \\ }
+        \\}
+        \\fn main()->(){ let _=probe(1,1); }
+    ;
+    let file = compiler::compile_source("guards.goml", source);
+    let n = testing::expect_ok(adapter::lower_with_runtime(file.anf_value), "lower guards");
+    let symbol = adapter::symbol_name("probe");
+    for f in n.module.functions() {
+        if f.name() == symbol {
+            testing::assert(f.block_count() < 200);
+        }
+    }
+    native_oracle(
+        n.module,
+        n.runtime,
+        "package generated\nimport \"testing\"\nfunc TestGuards(t *testing.T){f:=" + symbol
+            + ";if f(0,1)!=1 || f(1,1)!=3 || f(0,0)!=9 || f(1,0)!=0 {t.Fatal(\"guard result\")}}",
+    );
+}

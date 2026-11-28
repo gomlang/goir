@@ -8,12 +8,14 @@ use std::bytes;
 use ecosystem::goir as ir;
 use ecosystem::goir::abi;
 
+#[derive(PartialEq, Eq)]
 enum Local {
     Value(ir::Value),
     Variable(ir::Variable),
 }
 
 struct Scope {
+    known_strings: Vec[(Local, string)],
     locals: Vec[(string, Local)],
     joins: Vec[(string, isize)],
 }
@@ -44,7 +46,11 @@ fn clone_items[T](values: Vec[T]) -> Vec[T] {
 }
 
 fn copy_scope(scope: Scope) -> Scope {
-    Scope { locals: clone_items(scope.locals), joins: clone_items(scope.joins) }
+    Scope {
+        known_strings: clone_items(scope.known_strings),
+        locals: clone_items(scope.locals),
+        joins: clone_items(scope.joins),
+    }
 }
 
 fn lookup[T](entries: Vec[(string, T)], name: string) -> Result[T, ir::Error] {
@@ -71,6 +77,7 @@ struct Join {
 }
 
 struct Lowerer {
+    string_tests: HashMap[isize, (Local, string)],
     assigned: HashMap[string, bool],
     cleanup: Option[ir::Value],
     statics: HashMap[string, repr::Type],
@@ -305,6 +312,20 @@ impl Lowerer {
             match bind {
                 Let(binding) => {
                     let value = self.value(scope, binding.value)?;
+                    // A guarded match can repeat its remaining alternatives on both failure edges.
+                    // Track equality of immutable SSA values across each dominated branch.
+                    if let Binary {
+                        op: ast::BinaryOp::Eq,
+                        lhs: Var { name, .. },
+                        rhs: Prim { value: repr::Primitive::String { value: literal }, .. },
+                        ..,
+                    } = binding.value {
+                        if self.assigned.get(name).is_none() {
+                            if let Ok(subject) = lookup(scope.locals, name) {
+                                self.string_tests.insert(value.index(), (subject, literal));
+                            }
+                        }
+                    }
                     bind_local(
                         self.front,
                         self.assigned,
@@ -325,11 +346,32 @@ impl Lowerer {
                 _ => self.front.ret(Vec::from_array([self.immediate(scope, value)?])),
             },
             Unreachable { .. } => self.front.builder().trap(ir::TrapCode::Unreachable),
-            If { cond, then_, else_, .. } => self.front.branch(
-                self.immediate(scope, cond)?,
-                self.queue(scope, then_)?,
-                self.queue(scope, else_)?,
-            ),
+            If { cond, then_, else_, .. } => {
+                let condition = self.immediate(scope, cond)?;
+                let yes_scope = copy_scope(scope);
+                if let Some((subject, literal)) = self.string_tests.get(condition.index()) {
+                    for (value, known) in scope.known_strings {
+                        if subject == value {
+                            return self.front.jump(
+                                self.queue(
+                                    scope,
+                                    if literal == known {
+                                        then_
+                                    } else {
+                                        else_
+                                    },
+                                )?,
+                            )
+                        }
+                    }
+                    yes_scope.known_strings.push((subject, literal));
+                }
+                self.front.branch(
+                    condition,
+                    self.queue(yes_scope, then_)?,
+                    self.queue(scope, else_)?,
+                )
+            },
             Jump { target, args, .. } => {
                 let j = self.joins[lookup(scope.joins, target)?];
                 let values = self.arguments(scope, args)?;
@@ -425,13 +467,14 @@ pub fn lower_with_runtime(file: anf::File) -> Result[NativeModule, ir::Error] {
             0
         };
         let front = ir::Frontend::for_function(target)?;
-        let scope = Scope { locals: Vec::new(), joins: Vec::new() };
+        let scope = Scope { known_strings: Vec::new(), locals: Vec::new(), joins: Vec::new() };
         let params = front.builder().parameters(front.entry())?;
         for i in 0..f.params.len() {
             let (name, ty) = f.params[i];
             bind_local(front, assigned, scope, name, native_type(ty)?, params[i + first])?;
         }
         let l = Lowerer {
+            string_tests: HashMap::new(),
             assigned,
             cleanup: if has_cleanup {
                 Some(params[0])
