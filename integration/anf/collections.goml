@@ -3,7 +3,7 @@ package goir_anf;
 use ecosystem::goir as ir;
 use ecosystem::goir::abi;
 use gomlc::repr;
-use gomlc::go_backend as backend;
+use gomlc::go_types;
 use gomlc::tast;
 
 fn intrinsic_map_key(key: repr::Type) -> bool {
@@ -68,7 +68,7 @@ impl Lowerer {
         string,
         ir::Error,
     ] {
-        let key = "trait_impl#" + item.name + "#" + backend::compact_type(ty) + "#" + item.method;
+        let key = "trait_impl#" + item.name + "#" + go_types::compact_type(ty) + "#" + item.method;
         let target = self.symbols.get(key).ok_or(unsupported("map key method " + key))?;
         let name = "GomlMap" + target.name();
         if self.runtime.thunks.get(name).is_none() {
@@ -162,12 +162,7 @@ impl Lowerer {
                     } else {
                         "v=" + f.name() + "(a2)"
                     };
-                    Ok(
-                        m + k + get + "if !ok{" + apply
-                            + ";m.put(k,v)};"
-                            + result
-                            + "v",
-                    )
+                    Ok(m + k + get + "if !ok{" + apply + ";m.put(k,v)};" + result + "v")
                 }
             },
             "hashmap.get" => Ok(m + k + get + some),

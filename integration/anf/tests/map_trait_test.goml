@@ -1,7 +1,7 @@
 package tests;
 
 use ecosystem::goir_anf as adapter;
-use gomlc::cmd::gomlc as compiler;
+use gomlc::compiler;
 use std::testing;
 
 #[test]

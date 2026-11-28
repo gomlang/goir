@@ -1,7 +1,7 @@
 package goir_anf;
 
 use ecosystem::goir as ir;
-use gomlc::go_backend as backend;
+use gomlc::go_types;
 use gomlc::repr;
 
 fn host_signature(runtime: Runtime, t: repr::Type, named: bool) -> Result[string, ir::Error] {
@@ -88,11 +88,11 @@ impl Lowerer {
         Vec[ir::Value],
         ir::Error,
     ] {
-        let key = Vec::from_array([backend::encode_type(bridge.target)]);
+        let key = Vec::from_array([go_types::encode_type(bridge.target)]);
         for method in bridge.methods {
-            key.push(method.name + ":" + backend::encode_type(method.signature));
+            key.push(method.name + ":" + go_types::encode_type(method.signature));
         }
-        let owner = backend::go_hashed_ident("native_bridge", key.join("/"));
+        let owner = go_types::go_hashed_ident("native_bridge", key.join("/"));
         let params = Vec::new();
         let fields = Vec::new();
         let literals = Vec::new();

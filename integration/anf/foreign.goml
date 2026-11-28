@@ -3,20 +3,24 @@ package goir_anf;
 use ecosystem::goir as ir;
 use ecosystem::goir::abi;
 use gomlc::anf;
-use gomlc::go_backend as backend;
+use gomlc::go_backend;
+use gomlc::go_ir;
+use gomlc::go_runtime;
+use gomlc::go_types;
 use gomlc::repr;
 use gomlc::resources;
 
+/// Selects the imports used by the retained hooks from upstream hook families.
 fn standard_support(runtime: Runtime) -> string {
     if runtime.hooks.is_empty() && runtime.foreign_imports.is_empty() {
         return ""
     }
     let items = Vec::new();
     if !runtime.foreign_imports.is_empty() {
-        items.push(backend::Item::ImportGroup(runtime.foreign_imports));
+        items.push(go_ir::Item::ImportGroup(runtime.foreign_imports));
     }
     let emitted = Vec::new();
-    backend::emit_runtime_hook_items(emitted, runtime.hooks, Vec::new());
+    go_backend::emit_runtime_hook_items(emitted, runtime.hooks, Vec::new());
     let bodies = Vec::new();
     let imports = Vec::new();
     for item in emitted {
@@ -29,8 +33,7 @@ fn standard_support(runtime: Runtime) -> string {
             _ => bodies.push(item),
         }
     }
-    // Upstream collects imports by hook family, even for a single retained hook.
-    let body = backend::encode_package(backend::File { items: bodies }, "main");
+    let body = go_backend::encode_package(go_ir::File { items: bodies }, "main");
     let used = Vec::new();
     for (alias, path) in imports {
         if body.contains(alias + ".") {
@@ -38,9 +41,9 @@ fn standard_support(runtime: Runtime) -> string {
         }
     }
     if !used.is_empty() {
-        items.push(backend::Item::ImportGroup(used));
+        items.push(go_ir::Item::ImportGroup(used));
     }
-    let code = backend::encode_package(backend::File { items }, "main");
+    let code = go_backend::encode_package(go_ir::File { items }, "main");
     let start = "package main".byte_len();
     code.byte_slice(start, code.byte_len()) + body.byte_slice(start, body.byte_len())
 }
@@ -97,18 +100,18 @@ fn host_type(runtime: Runtime, t: repr::Type) -> Result[string, ir::Error] {
                 };
                 qualifier + name + suffix
             },
-            Tuple { .. } => backend::type_name(t),
+            Tuple { .. } => go_types::type_name(t),
             VecType { elem } => "*"
-                + backend::go_generated_ident(
-                    "_goml_vec_" + backend::go_ident(backend::encode_type(elem)),
+                + go_types::go_generated_ident(
+                    "_goml_vec_" + go_types::go_ident(go_types::encode_type(elem)),
                 ),
-            _ => return Err(unsupported("standard runtime type " + backend::encode_type(t))),
+            _ => return Err(unsupported("standard runtime type " + go_types::encode_type(t))),
         },
     )
 }
 
 fn foreign_package(runtime: Runtime, path: string) -> string {
-    let alias = backend::go_hashed_ident("ffi_import", path);
+    let alias = go_types::go_hashed_ident("ffi_import", path);
     if !runtime.foreign_imports.contains((alias, path)) {
         runtime.foreign_imports.push((alias, path));
     }
@@ -121,7 +124,7 @@ fn codec_name(t: repr::Type, encode: bool) -> string {
     } else {
         "gomlUnbox"
     };
-    prefix + backend::go_ident(backend::encode_type(t))
+    prefix + go_types::go_ident(go_types::encode_type(t))
 }
 
 impl Lowerer {
@@ -383,7 +386,7 @@ impl Lowerer {
         values.push(self.front.builder().function_addr(target)?);
         let caught = self.callback(params[1])?;
         let body = self.task_callback(params[0], 0)?;
-        let code = backend::runtime_hook_name("std.panic.catch") + "(" + body
+        let code = go_runtime::runtime_hook_name("std.panic.catch") + "(" + body
             + ",func(msg,stack string,rethrow func()struct{}) struct{}{c:=struct{code uintptr;env *byte}{a2,(*byte)(unsafe.Pointer(&rethrow))};"
             + caught.name()
             + "(a1,(*byte)(unsafe.Pointer(&msg)),(*byte)(unsafe.Pointer(&stack)),(*byte)(unsafe.Pointer(&c)));return struct{}{}})";
@@ -414,7 +417,7 @@ impl Lowerer {
                 args.push(self.codec(params[i], false)? + f"(a{i})");
             }
         }
-        let expr = backend::runtime_hook_name(key) + "(" + args.join(",") + ")";
+        let expr = go_runtime::runtime_hook_name(key) + "(" + args.join(",") + ")";
         let code = match ret {
             Unit | Never => expr,
             _ => "return " + self.codec(ret, true)? + "(" + expr + ")",

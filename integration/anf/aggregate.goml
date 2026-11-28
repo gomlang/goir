@@ -16,8 +16,8 @@ fn native_array_storage(len: isize, element: ir::Type) -> string {
     f"[{len}]struct" + "{v " + abi::go_type(element) + padding + "}"
 }
 
-// Acyclic call-free functions returning scalars cannot retain an address in
-// another frame. Each allocation site executes at most once per invocation.
+/// Acyclic call-free functions returning scalars cannot retain an address in
+/// another frame. Each allocation site executes at most once per invocation.
 
 fn local_aggregates(f: anf::Function) -> bool {
     for (_, t) in f.params {

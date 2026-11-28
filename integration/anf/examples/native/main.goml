@@ -1,7 +1,7 @@
 package main;
 
 use ecosystem::goir_anf as adapter;
-use gomlc::cmd::gomlc as compiler;
+use gomlc::compiler;
 use std::env;
 use std::bytes;
 use std::fs;

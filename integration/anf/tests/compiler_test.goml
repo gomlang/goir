@@ -2,7 +2,7 @@ package tests;
 
 use ecosystem::goir_anf as adapter;
 use ecosystem::goir as ir;
-use gomlc::cmd::gomlc as compiler;
+use gomlc::compiler;
 use std::testing;
 use std::utf8;
 use utf8::BytesUtf8;
