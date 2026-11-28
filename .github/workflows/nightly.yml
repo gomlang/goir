@@ -78,13 +78,13 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: gomlang/workflows
-          ref: 426feb38c67cf26df9f2039fa6a99d321e8c042f
+          ref: bf6d97bd6e544d5fa7a7c4d5a7aac316637daf59
           path: _artifact/infrastructure
           persist-credentials: false
       - uses: actions/checkout@v7
         with:
           repository: gomlang/goml
-          ref: 719f4d7e1b3a1f067934108bea92e1c70920566f
+          ref: 4c20763ea72e84e89e89c1a66f8a87e92c1ff638
           path: _artifact/goml-source
           persist-credentials: false
       - uses: actions/setup-go@v7

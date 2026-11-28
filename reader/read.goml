@@ -107,10 +107,11 @@ fn comparison_name(name: string, line: isize) -> Result[ir::IntCC, ir::Error] {
     }
 }
 
-fn instruction(cursor: Cursor, references: HashMap[string, Option[ir::FuncRef]], data: HashMap[string, ir::DataId]) -> Result[
-    ParsedInstruction,
-    ir::Error,
-] {
+fn instruction(
+    cursor: Cursor,
+    references: HashMap[string, Option[ir::FuncRef]],
+    data: HashMap[string, ir::DataId],
+) -> Result[ParsedInstruction, ir::Error] {
     let definitions = if cursor.peek().starts_with("v") {
         typed_values(cursor, "=")?
     } else {

@@ -24,8 +24,15 @@ fn run() -> Result[(), string] {
     if request.output != "" {
         fs::create_dir_all(request.output).map_err(|error| error.debug())?;
         if let Some(object) = result.object {
-            let filename = if request.target.operating_system.name() == "windows" {"module.obj"} else {"module.o"};
-            fs::write_bytes_structured(path::join(request.output, filename), bytes::Bytes::from_vec(object)).map_err(|error|error.debug())?;
+            let filename = if request.target.operating_system.name() == "windows" {
+                "module.obj"
+            } else {
+                "module.o"
+            };
+            fs::write_bytes_structured(
+                path::join(request.output, filename),
+                bytes::Bytes::from_vec(object),
+            ).map_err(|error| error.debug())?;
         }
         for artifact in result.artifacts {
             fs::write_file_structured(path::join(request.output, artifact.name), artifact.contents).map_err(

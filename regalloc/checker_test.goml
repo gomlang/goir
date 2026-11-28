@@ -208,6 +208,8 @@ fn sparse_checker_meets_shared_cells_without_mutating_predecessors() -> () {
     testing::assert(checker_cell(joined, lane) == Vec::from_array([7]));
     testing::assert(joined.cells.get(lane + 1).is_none());
     testing::assert(joined.locations.get(4).is_none());
-    testing::assert(state.locations.get(4).unwrap_or(Vec::new()) == Vec::from_array([lane, lane + 1]));
+    testing::assert(
+        state.locations.get(4).unwrap_or(Vec::new()) == Vec::from_array([lane, lane + 1]),
+    );
     testing::assert(checker_cell(state, lane) == Vec::from_array([4, 7]));
 }

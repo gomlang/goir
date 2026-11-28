@@ -63,18 +63,21 @@ fn arm_stack_unwind(ops: Vec[u8], bytes: isize) -> Result[(), ir::Error] {
         ops.push((0xc0 | (units >> 8)).to_u8());
         ops.push(units.to_u8());
     } else if units < 16777216 {
-        ops.extend(Vec::from_array([0xe0, (units >> 16).to_u8(), (units >> 8).to_u8(), units.to_u8()]));
+        ops.extend(
+            Vec::from_array([0xe0, (units >> 16).to_u8(), (units >> 8).to_u8(), units.to_u8()]),
+        );
     } else {
         return Err(invalid("Windows arm64 frame too large"))
     }
     Ok(())
 }
 
+/// END_C introduces a phantom prologue for a range with established state.
 fn win_arm_state(row: FrameRow, length: isize) -> Result[Vec[u8], ir::Error] {
-    if length < 4 || length % 4 != 0 || length / 4 >= 262144 || row.cfa_offset % 16 != 0 || row.cfa_offset < 0 {
+    if length < 4 || length % 4 != 0 || length / 4 >= 262144 || row.cfa_offset % 16 != 0
+        || row.cfa_offset < 0 {
         return Err(invalid("invalid Windows arm64 unwind fragment"))
     }
-    // END_C introduces a phantom prologue for a range with established state.
     let ops: Vec[u8] = Vec::from_array([0xe5]);
     if row.cfa_register == 29 {
         ops.push(0xe1);

@@ -208,11 +208,11 @@ fn new_block_state(count: isize, pool: isize, budget: Ref[isize]) -> Result[Bloc
     Ok(BlockState { current, lanes, uses, cursors, saved })
 }
 
+/// Each block-local interval identifies a value whose scratch state needs resetting.
 fn prepare_block(planner: Planner, block: mach::Block, state: BlockState) -> Result[(), ir::Error] {
     for lane in 0..state.lanes.len() {
         state.lanes[lane] = None;
     }
-    // All block inputs, outputs, definitions and uses have a local live interval.
     for interval in planner.live.local_ranges[block.index] {
         spend(planner.budget)?;
         let i = interval.reg.index();

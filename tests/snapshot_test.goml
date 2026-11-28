@@ -42,7 +42,9 @@ fn snapshots_resolve_calls_across_large_declaration_tables() -> () {
     for i in 0..1025 {
         lines.push(f"import External{i}() -> ()");
     }
-    lines.push("declare Main() -> ()\nfunction Main() -> () {\nblock0():\n    call External1024()\n    return\n}\n}");
+    lines.push(
+        "declare Main() -> ()\nfunction Main() -> () {\nblock0():\n    call External1024()\n    return\n}\n}",
+    );
     let module = testing::expect_ok(reader::read_module(lines.join("\n")), "large symbol table");
     let snapshot = testing::expect_ok(reader::snapshot(module), "large snapshot");
     let restored = testing::expect_ok(reader::restore(snapshot), "large restore");
