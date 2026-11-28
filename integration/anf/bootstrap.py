@@ -31,7 +31,7 @@ def copy_source(src, dest):
 def prepare_driver(source, stage):
     if (source / "VERSION").read_text().strip() != RELEASE:
         raise ValueError(f"expected GoML v{RELEASE} source")
-    module = stage / "gomlc"
+    module = stage / f"source-{RELEASE}" / "gomlc"
     copy_source(source / "gomlc", module)
     package = module / "goir_native"
     package.mkdir(exist_ok=True)
@@ -108,8 +108,14 @@ def install_compiler(executable, prefix, source):
     library.mkdir(exist_ok=True)
     for component in ["builtin", "prelude", "std"]:
         dest_lib = library / component
-        if not dest_lib.exists():
-            dest_lib.symlink_to(source / "lib" / component, target_is_directory=True)
+        target = source / "lib" / component
+        if dest_lib.is_symlink() and dest_lib.resolve() != target.resolve():
+            with tempfile.TemporaryDirectory(dir=library) as temp:
+                pending = Path(temp) / component
+                pending.symlink_to(target, target_is_directory=True)
+                pending.replace(dest_lib)
+        elif not dest_lib.exists():
+            dest_lib.symlink_to(target, target_is_directory=True)
     run(["goml", "__toolchain-finalize", "--prefix", str(prefix)], source / "gomlc")
     return dest
 
