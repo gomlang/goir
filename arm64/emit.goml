@@ -73,39 +73,15 @@ pub fn emit_runtime_function(
     } else {
         Option::None
     };
-    let args_symbol = f"goirArgs_{name}";
-    let locals_symbol = f"goirLocals_{name}";
-    if let Some(out) = maps {
-        lines.push("#ifndef RODATA\n#include \"textflag.h\"\n#endif");
-        lines.push(out.args.assembly(args_symbol)?);
-        lines.push(out.locals.assembly(locals_symbol)?);
-    }
-    let flags: Option[string] = if machine.preserves_call_lanes() {
-        lines.push("#ifndef RODATA\n#include \"textflag.h\"\n#endif");
-        Some("NOSPLIT")
-    } else {
-        None
-    };
-    match internal {
-        Some(ctx) => ctx.entry(lines, source, frame_bytes),
-        None => plan9::text(lines, name, flags, frame_bytes, plan.argument_bytes),
-    }
-    if maps.is_some() {
-        plan9::op2(
-            lines,
-            "FUNCDATA",
-            "$FUNCDATA_ArgsPointerMaps",
-            plan9::Symbol::FileLocal(args_symbol).operand(),
-        );
-        plan9::op2(
-            lines,
-            "FUNCDATA",
-            "$FUNCDATA_LocalsPointerMaps",
-            plan9::Symbol::FileLocal(locals_symbol).operand(),
-        );
-    } else {
-        plan9::op0(lines, "NO_LOCAL_POINTERS");
-    }
+    abi::emit_function_entry(
+        lines,
+        source,
+        internal,
+        frame_bytes,
+        plan.argument_bytes,
+        machine.preserves_call_lanes(),
+        maps,
+    )?;
     for i in 0..saved.len() {
         move_bits(
             lines,
@@ -130,10 +106,7 @@ pub fn emit_runtime_function(
         plan9::label(lines, f"block{n}");
         for pos in 0..block.instructions.len() {
             if let Some(out) = maps {
-                let row = out.points[n][pos];
-                if row >= 0 {
-                    plan9::op2(lines, "PCDATA", "$PCDATA_StackMapIndex", plan9::immediate(row));
-                }
+                out.emit_stack_map_index(lines, n, pos);
             }
             let start = lines.len();
             let inst = block.instructions[pos];

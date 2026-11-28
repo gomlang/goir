@@ -2,11 +2,88 @@ package abi;
 
 use ecosystem::goir as ir;
 use module::regalloc;
+use module::plan9;
 
 pub struct ManagedMaps {
     pub args: StackMap,
     pub locals: StackMap,
     pub points: Vec[Vec[isize]],
+}
+
+/// Emit the bitmap data before TEXT and attach FUNCDATA to the active function body.
+pub fn emit_function_entry(
+    lines: Vec[string],
+    function: ir::Function,
+    internal: Option[InternalContext],
+    frame_bytes: isize,
+    argument_bytes: isize,
+    nosplit: bool,
+    maps: Option[ManagedMaps],
+) -> Result[(), ir::Error] {
+    let name = function.name();
+    let args_symbol = f"goirArgs_{name}";
+    let locals_symbol = f"goirLocals_{name}";
+    if let Some(out) = maps {
+        lines.push("#ifndef RODATA\n#include \"textflag.h\"\n#endif");
+        lines.push(out.args.assembly(args_symbol)?);
+        lines.push(out.locals.assembly(locals_symbol)?);
+    }
+    let flags: Option[string] = if nosplit {
+        lines.push("#ifndef RODATA\n#include \"textflag.h\"\n#endif");
+        Some("NOSPLIT")
+    } else {
+        None
+    };
+    match internal {
+        Some(ctx) => ctx.entry(lines, function, frame_bytes),
+        None => plan9::text(lines, name, flags, frame_bytes, argument_bytes),
+    }
+    if maps.is_some() {
+        plan9::op2(
+            lines,
+            "FUNCDATA",
+            "$FUNCDATA_ArgsPointerMaps",
+            plan9::Symbol::FileLocal(args_symbol).operand(),
+        );
+        plan9::op2(
+            lines,
+            "FUNCDATA",
+            "$FUNCDATA_LocalsPointerMaps",
+            plan9::Symbol::FileLocal(locals_symbol).operand(),
+        );
+    } else {
+        plan9::op0(lines, "NO_LOCAL_POINTERS");
+    }
+    Ok(())
+}
+
+impl ManagedMaps {
+    pub fn emit_stack_map_index(
+        self: ManagedMaps,
+        lines: Vec[string],
+        block: isize,
+        instruction: isize,
+    ) -> () {
+        let row = self.points[block][instruction];
+        if row >= 0 {
+            plan9::op2(lines, "PCDATA", "$PCDATA_StackMapIndex", plan9::immediate(row));
+        }
+    }
+}
+
+pub enum Preemption {
+    Safe,
+    Unsafe,
+}
+
+impl Preemption {
+    pub fn emit(self: Preemption, lines: Vec[string]) -> () {
+        let value = match self {
+            Safe => "$-1",
+            Unsafe => "$-2",
+        };
+        plan9::op2(lines, "PCDATA", "$PCDATA_UnsafePoint", value);
+    }
 }
 
 pub fn allocated_maps(

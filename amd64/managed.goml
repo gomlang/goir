@@ -180,7 +180,7 @@ fn gc_write(lines: Vec[string], offset: i32, name: string, serial: Ref[isize]) -
     let label = serial.get();
     serial.set(label + 1);
     plan9::op2(lines, "LEAQ", plan9::memory(offset.to_isize(), "AX"), "AX");
-    plan9::op2(lines, "PCDATA", "$PCDATA_UnsafePoint", "$-2");
+    abi::Preemption::Unsafe.emit(lines);
     plan9::op2(lines, "CMPL", "runtime·writeBarrier(SB)", "$0");
     plan9::op1(lines, "JNE", f"gc_slow{label}");
     plan9::op2(lines, "MOVQ", "CX", "(AX)");
@@ -188,10 +188,10 @@ fn gc_write(lines: Vec[string], offset: i32, name: string, serial: Ref[isize]) -
     plan9::label(lines, f"gc_slow{label}");
     plan9::op2(lines, "MOVQ", "AX", "0(SP)");
     plan9::op2(lines, "MOVQ", "CX", "8(SP)");
-    plan9::op2(lines, "PCDATA", "$PCDATA_UnsafePoint", "$-1");
+    abi::Preemption::Safe.emit(lines);
     plan9::op1(lines, "CALL", f"·goirStoreGcRef_{name}(SB)");
     plan9::label(lines, f"gc_done{label}");
-    plan9::op2(lines, "PCDATA", "$PCDATA_UnsafePoint", "$-1");
+    abi::Preemption::Safe.emit(lines);
 }
 
 fn poll(lines: Vec[string], name: string, serial: Ref[isize]) -> () {

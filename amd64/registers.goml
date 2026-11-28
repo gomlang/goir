@@ -556,7 +556,6 @@ fn emit_runtime_lines(
         )
     }
     let name = function.name();
-    let argument_bytes = plan.argument_bytes;
     if header {
         lines.push("#include \"funcdata.h\"");
         lines.push("");
@@ -566,39 +565,15 @@ fn emit_runtime_lines(
     } else {
         Option::None
     };
-    let args_symbol = f"goirArgs_{name}";
-    let locals_symbol = f"goirLocals_{name}";
-    if let Some(out) = maps {
-        lines.push("#ifndef RODATA\n#include \"textflag.h\"\n#endif");
-        lines.push(out.args.assembly(args_symbol)?);
-        lines.push(out.locals.assembly(locals_symbol)?);
-    }
-    let flags: Option[string] = if allocation.function().preserves_call_lanes() {
-        lines.push("#ifndef RODATA\n#include \"textflag.h\"\n#endif");
-        Some("NOSPLIT")
-    } else {
-        None
-    };
-    match internal {
-        Some(ctx) => ctx.entry(lines, function, frame_bytes),
-        None => plan9::text(lines, name, flags, frame_bytes, argument_bytes),
-    }
-    if maps.is_some() {
-        plan9::op2(
-            lines,
-            "FUNCDATA",
-            "$FUNCDATA_ArgsPointerMaps",
-            plan9::Symbol::FileLocal(args_symbol).operand(),
-        );
-        plan9::op2(
-            lines,
-            "FUNCDATA",
-            "$FUNCDATA_LocalsPointerMaps",
-            plan9::Symbol::FileLocal(locals_symbol).operand(),
-        );
-    } else {
-        plan9::op0(lines, "NO_LOCAL_POINTERS");
-    }
+    abi::emit_function_entry(
+        lines,
+        function,
+        internal,
+        frame_bytes,
+        plan.argument_bytes,
+        allocation.function().preserves_call_lanes(),
+        maps,
+    )?;
     for i in 0..saved.len() {
         plan9::op2(lines, "MOVQ", physical(saved[i]), plan9::memory(saved_base + i * 8, "SP"));
     }
@@ -624,10 +599,7 @@ fn emit_runtime_lines(
         plan9::label(lines, f"block{index}");
         for pos in 0..block.instructions.len() {
             if let Some(out) = maps {
-                let row = out.points[index][pos];
-                if row >= 0 {
-                    plan9::op2(lines, "PCDATA", "$PCDATA_StackMapIndex", plan9::immediate(row));
-                }
+                out.emit_stack_map_index(lines, index, pos);
             }
             let instruction = block.instructions[pos];
             let start = lines.len();

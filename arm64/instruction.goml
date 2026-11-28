@@ -261,7 +261,7 @@ fn emit_instruction(
             move_bits(lines, place(list[0].location, frame.spills), "R10");
             move_bits(lines, place(list[1].location, frame.spills), "R11");
             plan9::op3(lines, "ADD", plan9::immediate(offset), "R10", "R10");
-            plan9::op2(lines, "PCDATA", "$PCDATA_UnsafePoint", "$-2");
+            abi::Preemption::Unsafe.emit(lines);
             plan9::op2(lines, "MOVWU", "runtime·writeBarrier(SB)", "R12");
             plan9::op2(lines, "CBNZ", "R12", f"gc_slow{label}");
             plan9::op2(lines, "MOVD", "R11", "(R10)");
@@ -269,10 +269,10 @@ fn emit_instruction(
             plan9::label(lines, f"gc_slow{label}");
             plan9::op2(lines, "MOVD", "R10", "8(RSP)");
             plan9::op2(lines, "MOVD", "R11", "16(RSP)");
-            plan9::op2(lines, "PCDATA", "$PCDATA_UnsafePoint", "$-1");
+            abi::Preemption::Safe.emit(lines);
             plan9::op1(lines, "CALL", f"·goirStoreGcRef_{source.name()}(SB)");
             plan9::label(lines, f"gc_done{label}");
-            plan9::op2(lines, "PCDATA", "$PCDATA_UnsafePoint", "$-1");
+            abi::Preemption::Safe.emit(lines);
         },
         Store { address, width, .. } => {
             let ptr = indexed_base(lines, list, frame, address);
