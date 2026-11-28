@@ -1,5 +1,6 @@
 package arm64;
 
+use module::plan9;
 use module::regalloc;
 use module::mach;
 use ecosystem::goir as ir;
@@ -8,7 +9,7 @@ fn place(location: regalloc::Location, base: isize) -> string {
     match location {
         Register(index) => mach::Architecture::Arm64.register_name(mach::PReg::allocatable(index)),
         Fixed(reg) => mach::Architecture::Arm64.register_name(reg),
-        Stack(slot) => f"{base + slot * 8}(RSP)",
+        Stack(slot) => plan9::memory(base + slot * 8, "RSP"),
         Rematerialized { bits, .. } => f"${bits}",
     }
 }
@@ -19,7 +20,7 @@ fn move_bits(lines: Vec[string], src: string, dst: string) -> () {
     }
     if (src.ends_with("(RSP)") || src.starts_with("$")) && dst.ends_with("(RSP)")
         || src.starts_with("$") && dst.starts_with("F") {
-        lines.push(f"    MOVD {src}, R15");
+        plan9::op2(lines, "MOVD", src, "R15");
         move_bits(lines, "R15", dst);
         return
     }
@@ -29,7 +30,7 @@ fn move_bits(lines: Vec[string], src: string, dst: string) -> () {
         } else {
             "MOVD"
         };
-        lines.push(f"    {opcode} {src}, {dst}");
+        plan9::op2(lines, opcode, src, dst);
     }
 }
 
@@ -79,7 +80,7 @@ fn integer_move(ty: ir::Type, signed: bool) -> string {
 fn normalize(lines: Vec[string], ty: ir::Type, reg: string) -> () {
     let width = ty.integer_width();
     if width != 0 && width < 64 {
-        lines.push("    " + integer_move(ty, true) + f" {reg}, {reg}");
+        plan9::op2(lines, integer_move(ty, true), reg, reg);
     }
 }
 
@@ -87,7 +88,7 @@ fn extend(lines: Vec[string], ty: ir::Type, value: string, dest: string, signed:
     if ty.integer_width() == 64 || ty.integer_width() == 0 {
         return value
     }
-    lines.push("    " + integer_move(ty, signed) + f" {value}, {dest}");
+    plan9::op2(lines, integer_move(ty, signed), value, dest);
     dest
 }
 

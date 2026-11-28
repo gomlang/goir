@@ -1,5 +1,7 @@
 package amd64;
 
+use module::plan9;
+
 // AX holds the canonical integer index. Slots identical to the default edge
 // need no handler. Distinct arguments to the same target still need a transfer.
 
@@ -9,12 +11,12 @@ fn table_dispatch(lines: Vec[string], block: isize, size: isize, cases: Vec[isiz
         compare_cases(lines, block, cases, 0, cases.len(), fallback);
         return
     }
-    lines.push(f"    CMPQ AX, ${size}");
-    lines.push("    JCC " + fallback);
+    plan9::op2(lines, "CMPQ", "AX", f"${size}");
+    plan9::op1(lines, "JCC", fallback);
     // Go asm cannot express label differences as DATA relocations. Align the
     // local dispatch to 16 bytes and use relative offsets to equally spaced
     // branch stubs. Raw directives fix its length even with jump padding.
-    lines.push("    PCALIGN $16");
+    plan9::op1(lines, "PCALIGN", "$16");
     // LEAQ 9(IP), CX; MOVLQSX (CX)(AX*4), AX; ADDQ CX, AX; JMP AX.
     lines.push("    BYTE $0x48; BYTE $0x8d; BYTE $0x0d; LONG $9");
     lines.push("    BYTE $0x48; BYTE $0x63; BYTE $0x04; BYTE $0x81");
@@ -28,14 +30,14 @@ fn table_dispatch(lines: Vec[string], block: isize, size: isize, cases: Vec[isiz
         } else {
             cases.len()
         };
-        lines.push("    LONG $" + (first + stub * 16).to_string());
+        plan9::op1(lines, "LONG", f"${first + stub * 16}");
     }
     for index in cases {
-        lines.push("    PCALIGN $16");
-        lines.push(f"    JMP table_case_{block}_{index}");
+        plan9::op1(lines, "PCALIGN", "$16");
+        plan9::op1(lines, "JMP", f"table_case_{block}_{index}");
     }
-    lines.push("    PCALIGN $16");
-    lines.push("    JMP " + fallback);
+    plan9::op1(lines, "PCALIGN", "$16");
+    plan9::op1(lines, "JMP", fallback);
 }
 
 fn compare_cases(
@@ -47,20 +49,20 @@ fn compare_cases(
     fallback: string,
 ) -> () {
     if start == end {
-        lines.push("    JMP " + fallback);
+        plan9::op1(lines, "JMP", fallback);
         return
     }
     let middle = start + (end - start) / 2;
     let key = cases[middle];
-    lines.push(f"    CMPQ AX, ${key}");
-    lines.push(f"    JEQ table_case_{block}_{key}");
+    plan9::op2(lines, "CMPQ", "AX", f"${key}");
+    plan9::op1(lines, "JEQ", f"table_case_{block}_{key}");
     if middle == start {
         compare_cases(lines, block, cases, middle + 1, end, fallback);
     } else {
         let left = f"table_left_{block}_{key}";
-        lines.push("    JCS " + left);
+        plan9::op1(lines, "JCS", left);
         compare_cases(lines, block, cases, middle + 1, end, fallback);
-        lines.push(left + ":");
+        plan9::label(lines, left);
         compare_cases(lines, block, cases, start, middle, fallback);
     }
 }

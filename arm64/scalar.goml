@@ -1,12 +1,13 @@
 package arm64;
 
+use module::plan9;
 use ecosystem::goir as ir;
 
 fn int_compare(lines: Vec[string], cc: ir::IntCC, ty: ir::Type, left: string, right: string) -> () {
     let signed = cc != ir::IntCC::UnsignedLess && cc != ir::IntCC::UnsignedLessEqual;
     let a = extend(lines, ty, left, "R12", signed);
     let b = extend(lines, ty, right, "R13", signed);
-    lines.push(f"    CMP {b}, {a}");
+    plan9::op2(lines, "CMP", b, a);
 }
 
 fn arithmetic(
@@ -24,18 +25,18 @@ fn arithmetic(
         let signed = op == ir::BinaryOp::DivS || op == ir::BinaryOp::RemS;
         let a = extend(lines, ty, left, "R12", signed);
         let b = extend(lines, ty, right, "R13", signed);
-        lines.push(f"    CBNZ {b}, div_ok{label}");
-        lines.push("    CALL ·goirPanicNegativeShift_div_" + name + "(SB)");
-        lines.push(f"div_ok{label}:");
+        plan9::op2(lines, "CBNZ", b, f"div_ok{label}");
+        plan9::op1(lines, "CALL", plan9::symbol("goirPanicNegativeShift_div_" + name));
+        plan9::label(lines, f"div_ok{label}");
         let opcode = if signed {
             "SDIV"
         } else {
             "UDIV"
         };
-        lines.push(f"    {opcode} {b}, {a}, R14");
+        plan9::op3(lines, opcode, b, a, "R14");
         if op == ir::BinaryOp::RemS || op == ir::BinaryOp::RemU {
-            lines.push(f"    MUL {b}, R14, R14");
-            lines.push(f"    SUB R14, {a}, {dst}");
+            plan9::op3(lines, "MUL", b, "R14", "R14");
+            plan9::op3(lines, "SUB", "R14", a, dst);
         } else {
             move_bits(lines, "R14", dst);
         }
@@ -43,45 +44,45 @@ fn arithmetic(
         let signed = op == ir::BinaryOp::Smin || op == ir::BinaryOp::Smax;
         let a = extend(lines, ty, left, "R12", signed);
         let b = extend(lines, ty, right, "R13", signed);
-        lines.push(f"    CMP {b}, {a}");
+        plan9::op2(lines, "CMP", b, a);
         let cc = match op {
             Smin => "LT",
             Smax => "GT",
             Umin => "LO",
             _ => "HI",
         };
-        lines.push(f"    CSEL {cc}, {a}, {b}, {dst}");
+        plan9::op4(lines, "CSEL", cc, a, b, dst);
     } else if op.is_checked_shift() {
         let b = extend(lines, ty, right, "R13", true);
-        lines.push(f"    TBZ $63, {b}, shift_valid{label}");
-        lines.push("    CALL ·goirPanicNegativeShift_" + name + "(SB)");
-        lines.push(f"shift_valid{label}:");
-        lines.push(f"    CMP ${width}, {b}");
-        lines.push(f"    BLO shift_inrange{label}");
+        plan9::op3(lines, "TBZ", "$63", b, f"shift_valid{label}");
+        plan9::op1(lines, "CALL", plan9::symbol("goirPanicNegativeShift_" + name));
+        plan9::label(lines, f"shift_valid{label}");
+        plan9::op2(lines, "CMP", f"${width}", b);
+        plan9::op1(lines, "BLO", f"shift_inrange{label}");
         if op == ir::BinaryOp::ShrSChecked {
             let a = extend(lines, ty, left, "R12", true);
-            lines.push(f"    ASR $63, {a}, {dst}");
+            plan9::op3(lines, "ASR", "$63", a, dst);
         } else {
-            lines.push(f"    MOVD ZR, {dst}");
+            plan9::op2(lines, "MOVD", "ZR", dst);
         }
-        lines.push(f"    B shift_done{label}");
-        lines.push(f"shift_inrange{label}:");
+        plan9::op1(lines, "B", f"shift_done{label}");
+        plan9::label(lines, f"shift_inrange{label}");
         let a = extend(lines, ty, left, "R12", op == ir::BinaryOp::ShrSChecked);
         let opcode = match op {
             ShlChecked => "LSL",
             ShrSChecked => "ASR",
             _ => "LSR",
         };
-        lines.push(f"    {opcode} {b}, {a}, {dst}");
-        lines.push(f"shift_done{label}:");
+        plan9::op3(lines, opcode, b, a, dst);
+        plan9::label(lines, f"shift_done{label}");
     } else {
         match op {
             Shl | ShrS | ShrU | Rotl | Rotr => {
                 let a = extend(lines, ty, left, "R12", op == ir::BinaryOp::ShrS);
-                lines.push(f"    AND ${width - 1}, {right}, R13");
+                plan9::op3(lines, "AND", f"${width - 1}", right, "R13");
                 if op == ir::BinaryOp::Rotl || op == ir::BinaryOp::Rotr {
                     if op == ir::BinaryOp::Rotl {
-                        lines.push("    NEG R13, R13");
+                        plan9::op2(lines, "NEG", "R13", "R13");
                     }
                     if width == 64 || width == 32 {
                         let opcode = if width == 64 {
@@ -89,14 +90,14 @@ fn arithmetic(
                         } else {
                             "RORW"
                         };
-                        lines.push(f"    {opcode} R13, {a}, {dst}");
+                        plan9::op3(lines, opcode, "R13", a, dst);
                     } else {
-                        lines.push(f"    AND ${width - 1}, R13, R13");
-                        lines.push(f"    LSR R13, {a}, R14");
-                        lines.push("    NEG R13, R13");
-                        lines.push(f"    AND ${width - 1}, R13, R13");
-                        lines.push(f"    LSL R13, {a}, R13");
-                        lines.push(f"    ORR R14, R13, {dst}");
+                        plan9::op3(lines, "AND", f"${width - 1}", "R13", "R13");
+                        plan9::op3(lines, "LSR", "R13", a, "R14");
+                        plan9::op2(lines, "NEG", "R13", "R13");
+                        plan9::op3(lines, "AND", f"${width - 1}", "R13", "R13");
+                        plan9::op3(lines, "LSL", "R13", a, "R13");
+                        plan9::op3(lines, "ORR", "R14", "R13", dst);
                     }
                 } else {
                     let opcode = match op {
@@ -104,7 +105,7 @@ fn arithmetic(
                         ShrS => "ASR",
                         _ => "LSR",
                     };
-                    lines.push(f"    {opcode} R13, {a}, {dst}");
+                    plan9::op3(lines, opcode, "R13", a, dst);
                 }
             },
             _ => {
@@ -116,7 +117,7 @@ fn arithmetic(
                     Or => "ORR",
                     _ => "EOR",
                 };
-                lines.push(f"    {opcode} {right}, {left}, {dst}");
+                plan9::op3(lines, opcode, right, left, dst);
             },
         }
     }
@@ -128,53 +129,53 @@ fn int_unary(lines: Vec[string], op: ir::UnaryOp, ty: ir::Type, input: string, d
     let a = extend(lines, ty, input, "R12", false);
     match op {
         ScalePow2(shift) => {
-            lines.push(f"    LSL ${shift}, {a}, {dst}");
+            plan9::op3(lines, "LSL", f"${shift}", a, dst);
             normalize(lines, ty, dst);
         },
         DivideBy(kind, divisor) => {
             let signed = kind == ir::BinaryOp::DivS || kind == ir::BinaryOp::RemS;
             let value = extend(lines, ty, input, "R12", signed);
-            lines.push(f"    MOVD ${divisor}, R13");
+            plan9::op2(lines, "MOVD", f"${divisor}", "R13");
             let _ = extend(lines, ty, "R13", "R13", signed);
             let opcode = if signed {
                 "SDIV"
             } else {
                 "UDIV"
             };
-            lines.push(f"    {opcode} R13, {value}, R14");
+            plan9::op3(lines, opcode, "R13", value, "R14");
             if kind == ir::BinaryOp::RemS || kind == ir::BinaryOp::RemU {
-                lines.push("    MUL R13, R14, R14");
-                lines.push(f"    SUB R14, {value}, {dst}");
+                plan9::op3(lines, "MUL", "R13", "R14", "R14");
+                plan9::op3(lines, "SUB", "R14", value, dst);
             } else {
                 move_bits(lines, "R14", dst);
             }
             normalize(lines, ty, dst);
         },
         Clz => {
-            lines.push(f"    CLZ {a}, {dst}");
+            plan9::op2(lines, "CLZ", a, dst);
             if width < 64 {
-                lines.push(f"    SUB ${64 - width}, {dst}, {dst}");
+                plan9::op3(lines, "SUB", f"${64 - width}", dst, dst);
             }
         },
         Ctz => {
             if width < 64 {
-                lines.push(f"    ORR ${1.to_u64() << width.to_isize()}, {a}, R12");
-                lines.push("    RBIT R12, R12");
+                plan9::op3(lines, "ORR", f"${1.to_u64() << width.to_isize()}", a, "R12");
+                plan9::op2(lines, "RBIT", "R12", "R12");
             } else {
-                lines.push(f"    RBIT {a}, R12");
+                plan9::op2(lines, "RBIT", a, "R12");
             }
-            lines.push(f"    CLZ R12, {dst}");
+            plan9::op2(lines, "CLZ", "R12", dst);
         },
         Popcnt => {
-            lines.push(f"    FMOVD {a}, F14");
-            lines.push("    VCNT V14.B8, V14.B8");
-            lines.push("    VUADDLV V14.B8, V14");
-            lines.push(f"    VMOV V14.H[0], {dst}");
+            plan9::op2(lines, "FMOVD", a, "F14");
+            plan9::op2(lines, "VCNT", "V14.B8", "V14.B8");
+            plan9::op2(lines, "VUADDLV", "V14.B8", "V14");
+            plan9::op2(lines, "VMOV", "V14.H[0]", dst);
         },
         Bswap => {
-            lines.push(f"    REV {a}, {dst}");
+            plan9::op2(lines, "REV", a, dst);
             if width < 64 {
-                lines.push(f"    LSR ${64 - width}, {dst}, {dst}");
+                plan9::op3(lines, "LSR", f"${64 - width}", dst, dst);
             }
             normalize(lines, ty, dst);
         },

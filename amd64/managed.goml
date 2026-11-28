@@ -1,5 +1,6 @@
 package amd64;
 
+use module::plan9;
 use ecosystem::goir as ir;
 use module::abi;
 
@@ -178,28 +179,28 @@ fn managed_maps(function: ir::Function, base: isize, locals: isize, words: isize
 fn gc_write(lines: Vec[string], offset: i32, name: string, serial: Ref[isize]) -> () {
     let label = serial.get();
     serial.set(label + 1);
-    lines.push(f"    LEAQ {offset}(AX), AX");
-    lines.push("    PCDATA $PCDATA_UnsafePoint, $-2");
-    lines.push("    CMPL runtime·writeBarrier(SB), $0");
-    lines.push(f"    JNE gc_slow{label}");
-    lines.push("    MOVQ CX, (AX)");
-    lines.push(f"    JMP gc_done{label}");
-    lines.push(f"gc_slow{label}:");
-    lines.push("    MOVQ AX, 0(SP)");
-    lines.push("    MOVQ CX, 8(SP)");
-    lines.push("    PCDATA $PCDATA_UnsafePoint, $-1");
-    lines.push(f"    CALL ·goirStoreGcRef_{name}(SB)");
-    lines.push(f"gc_done{label}:");
-    lines.push("    PCDATA $PCDATA_UnsafePoint, $-1");
+    plan9::op2(lines, "LEAQ", plan9::memory(offset.to_isize(), "AX"), "AX");
+    plan9::op2(lines, "PCDATA", "$PCDATA_UnsafePoint", "$-2");
+    plan9::op2(lines, "CMPL", "runtime·writeBarrier(SB)", "$0");
+    plan9::op1(lines, "JNE", f"gc_slow{label}");
+    plan9::op2(lines, "MOVQ", "CX", "(AX)");
+    plan9::op1(lines, "JMP", f"gc_done{label}");
+    plan9::label(lines, f"gc_slow{label}");
+    plan9::op2(lines, "MOVQ", "AX", "0(SP)");
+    plan9::op2(lines, "MOVQ", "CX", "8(SP)");
+    plan9::op2(lines, "PCDATA", "$PCDATA_UnsafePoint", "$-1");
+    plan9::op1(lines, "CALL", f"·goirStoreGcRef_{name}(SB)");
+    plan9::label(lines, f"gc_done{label}");
+    plan9::op2(lines, "PCDATA", "$PCDATA_UnsafePoint", "$-1");
 }
 
 fn poll(lines: Vec[string], name: string, serial: Ref[isize]) -> () {
     let id = serial.get();
     serial.set(id + 1);
-    lines.push("    MOVQ TLS, AX");
-    lines.push("    MOVQ 0(AX)(TLS*1), AX");
-    lines.push("    CMPQ 16(AX), $-1314");
-    lines.push(f"    JNE goir_poll_done{id}");
-    lines.push(f"    CALL ·goirPoll_{name}(SB)");
-    lines.push(f"goir_poll_done{id}:");
+    plan9::op2(lines, "MOVQ", "TLS", "AX");
+    plan9::op2(lines, "MOVQ", "0(AX)(TLS*1)", "AX");
+    plan9::op2(lines, "CMPQ", "16(AX)", "$-1314");
+    plan9::op1(lines, "JNE", f"goir_poll_done{id}");
+    plan9::op1(lines, "CALL", f"·goirPoll_{name}(SB)");
+    plan9::label(lines, f"goir_poll_done{id}");
 }

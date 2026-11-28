@@ -1,5 +1,6 @@
 package amd64;
 
+use module::plan9;
 use ecosystem::goir as ir;
 use module::abi;
 
@@ -12,12 +13,12 @@ pub struct Compiled {
 
 fn load(lines: Vec[string], value: ir::Value, register: string, base: isize) -> () {
     let offset = base + value.index() * 8;
-    lines.push(f"    MOVQ {offset}(SP), {register}");
+    plan9::op2(lines, "MOVQ", plan9::memory(offset, "SP"), register);
 }
 
 fn save(lines: Vec[string], value: ir::Value, register: string, base: isize) -> () {
     let offset = base + value.index() * 8;
-    lines.push(f"    MOVQ {register}, {offset}(SP)");
+    plan9::op2(lines, "MOVQ", register, plan9::memory(offset, "SP"));
 }
 
 fn binary_opcode(op: ir::BinaryOp) -> string {
@@ -69,7 +70,7 @@ fn instruction(
             } else {
                 "AX"
             };
-            memory_load(lines, ty, width, ext, f"{offset}(AX)", dst);
+            memory_load(lines, ty, width, ext, plan9::memory(offset.to_isize(), "AX"), dst);
             save(lines, value.results[0], dst, base);
             return Ok(())
         },
@@ -86,7 +87,7 @@ fn instruction(
         Store { ptr, value: input, offset, width, .. } => {
             load(lines, ptr, "AX", base);
             load(lines, input, "CX", base);
-            memory_store(lines, width, f"{offset}(AX)", "CX");
+            memory_store(lines, width, plan9::memory(offset.to_isize(), "AX"), "CX");
             return Ok(())
         },
         MemoryCopy(a, b, n) | MemoryFill(a, b, n) => {
@@ -102,20 +103,20 @@ fn instruction(
         },
         StackAddr(slot, offset) => {
             let address = locals + function.stack_descriptor(slot)?.offset + offset.to_isize();
-            lines.push(f"    LEAQ {address}(SP), AX");
+            plan9::op2(lines, "LEAQ", plan9::memory(address, "SP"), "AX");
         },
         GlobalAddr(id) => {
             abi::validate_identifier(id.name())?;
-            lines.push(f"    LEAQ ·{id.name()}(SB), AX");
+            plan9::op2(lines, "LEAQ", plan9::symbol(id.name()), "AX");
         },
         PtrAdd(a, b) => {
             load(lines, a, "AX", base);
             load(lines, b, "CX", base);
-            lines.push("    ADDQ CX, AX");
+            plan9::op2(lines, "ADDQ", "CX", "AX");
         },
         Constant(datum) => {
             let integer = datum.bits();
-            lines.push("    MOVQ $" + integer.to_string() + ", AX");
+            plan9::op2(lines, "MOVQ", f"${integer}", "AX");
         },
         Binary(op, left, right) => {
             load(lines, left, "AX", base);
@@ -124,7 +125,7 @@ fn instruction(
             if op.is_division() {
                 emit_division(lines, op, ty, serial);
                 if op == ir::BinaryOp::RemS || op == ir::BinaryOp::RemU {
-                    lines.push("    MOVQ DX, AX");
+                    plan9::op2(lines, "MOVQ", "DX", "AX");
                 }
             } else {
                 if op.is_checked_shift() {
@@ -137,16 +138,16 @@ fn instruction(
         Compare(cc, left, right) => {
             load(lines, left, "AX", base);
             load(lines, right, "CX", base);
-            lines.push("    " + compare_width(function.value_type(left)?) + " AX, CX");
-            lines.push("    " + comparison_opcode(cc) + " AL");
-            lines.push("    MOVBQZX AL, AX");
+            plan9::op2(lines, compare_width(function.value_type(left)?), "AX", "CX");
+            plan9::op1(lines, comparison_opcode(cc), "AL");
+            plan9::op2(lines, "MOVBQZX", "AL", "AX");
         },
         Select(condition, yes, no) => {
             load(lines, condition, "DX", base);
             load(lines, yes, "AX", base);
             load(lines, no, "CX", base);
-            lines.push("    CMPQ DX, $0");
-            lines.push("    CMOVQEQ CX, AX");
+            plan9::op2(lines, "CMPQ", "DX", "$0");
+            plan9::op2(lines, "CMOVQEQ", "CX", "AX");
         },
         FloatBinary(op, left, right) => {
             load(lines, left, "X0", base);
@@ -187,27 +188,27 @@ fn instruction(
         },
         StackLoad(slot) => {
             let offset = locals + function.stack_descriptor(slot)?.offset;
-            lines.push(f"    MOVQ {offset}(SP), AX");
+            plan9::op2(lines, "MOVQ", plan9::memory(offset, "SP"), "AX");
         },
         StackStore(slot, input) => {
             load(lines, input, "AX", base);
             let offset = locals + function.stack_descriptor(slot)?.offset;
-            lines.push(f"    MOVQ AX, {offset}(SP)");
+            plan9::op2(lines, "MOVQ", "AX", plan9::memory(offset, "SP"));
             return Result::Ok(())
         },
         FunctionAddr(target) => {
             abi::validate_identifier(target.name())?;
-            lines.push("    LEAQ ·" + target.name() + "(SB), AX");
+            plan9::op2(lines, "LEAQ", plan9::symbol(target.name()), "AX");
         },
         CallClosure(_, _, arguments) | Call(_, arguments) | CallIndirect(_, _, arguments) => {
             let (signature, destination) = match value.operation {
                 Call(target, _) => {
                     abi::validate_identifier(target.name())?;
-                    (target.signature(), "·" + target.name() + "(SB)")
+                    (target.signature(), plan9::symbol(target.name()))
                 },
                 CallClosure(sig, _, _) => (
                     abi::closure_bridge_signature(sig)?,
-                    "·" + abi::closure_bridge(function, sig)? + "(SB)",
+                    plan9::symbol(abi::closure_bridge(function, sig)?),
                 ),
                 CallIndirect(sig, pointer, _) => {
                     load(lines, pointer, "CX", base);
@@ -221,18 +222,23 @@ fn instruction(
                 let slot = plan.parameters[position];
                 let opcode = abi_store_opcode(slot.ty);
                 let offset = slot.offset;
-                lines.push(f"    {opcode} AX, {offset}(SP)");
+                plan9::op2(lines, opcode, "AX", plan9::memory(offset, "SP"));
             }
             if let ir::Operation::CallClosure(_, pointer, _) = value.operation {
                 load(lines, pointer, "AX", base);
-                lines.push(f"    MOVQ AX, {plan.parameters[arguments.len()].offset}(SP)");
+                plan9::op2(
+                    lines,
+                    "MOVQ",
+                    "AX",
+                    plan9::memory(plan.parameters[arguments.len()].offset, "SP"),
+                );
             }
-            lines.push("    CALL " + destination);
+            plan9::op1(lines, "CALL", destination);
             for position in 0..value.results.len() {
                 let slot = plan.results[position];
                 let opcode = abi_load_opcode(slot.ty);
                 let offset = slot.offset;
-                lines.push(f"    {opcode} {offset}(SP), AX");
+                plan9::op2(lines, opcode, plan9::memory(offset, "SP"), "AX");
                 save(lines, value.results[position], "AX", base);
             }
             return Result::Ok(())
@@ -252,16 +258,16 @@ fn transfer(
     for index in 0..edge.arguments.len() {
         load(lines, edge.arguments[index], "AX", base);
         let offset = scratch + index * 8;
-        lines.push(f"    MOVQ AX, {offset}(SP)");
+        plan9::op2(lines, "MOVQ", "AX", plan9::memory(offset, "SP"));
     }
     let parameters = blocks[edge.target.index()].parameters;
     for index in 0..parameters.len() {
         let offset = scratch + index * 8;
-        lines.push(f"    MOVQ {offset}(SP), AX");
+        plan9::op2(lines, "MOVQ", plan9::memory(offset, "SP"), "AX");
         save(lines, parameters[index], "AX", base);
     }
     let target = edge.target.index();
-    lines.push(f"    JMP block{target}");
+    plan9::op1(lines, "JMP", f"block{target}");
 }
 
 pub fn emit_stack(function: ir::Function) -> Result[Compiled, ir::Error] {
@@ -308,30 +314,30 @@ fn emit_stack_function(function: ir::Function, header: bool) -> Result[Compiled,
         lines.push(out.args.assembly(args_symbol)?);
         lines.push(out.locals.assembly(locals_symbol)?);
     }
-    lines.push(f"TEXT ·{name}(SB), $" + frame_bytes.to_string() + f"-{argument_bytes}");
+    plan9::text(lines, name, None, frame_bytes, argument_bytes);
     if maps.is_some() {
-        lines.push(f"    FUNCDATA $FUNCDATA_ArgsPointerMaps, {args_symbol}<>(SB)");
-        lines.push(f"    FUNCDATA $FUNCDATA_LocalsPointerMaps, {locals_symbol}<>(SB)");
+        plan9::op2(lines, "FUNCDATA", "$FUNCDATA_ArgsPointerMaps", f"{args_symbol}<>(SB)");
+        plan9::op2(lines, "FUNCDATA", "$FUNCDATA_LocalsPointerMaps", f"{locals_symbol}<>(SB)");
     } else {
-        lines.push("    NO_LOCAL_POINTERS");
+        plan9::op0(lines, "NO_LOCAL_POINTERS");
     }
     initialize_slots(lines, function, locals);
     for index in 0..plan.parameters.len() {
         let slot = plan.parameters[index];
         let offset = slot.offset;
         let opcode = abi_load_opcode(slot.ty);
-        lines.push(f"    {opcode} p{index}+{offset}(FP), AX");
+        plan9::op2(lines, opcode, f"p{index}+{offset}(FP)", "AX");
         save(lines, blocks[0].parameters[index], "AX", base);
     }
     let serial = Ref::new(0);
     for block in blocks {
         let index = block.id.index();
-        lines.push(f"block{index}:");
+        plan9::label(lines, f"block{index}");
         for pos in 0..block.instructions.len() {
             if let Some(out) = maps {
                 let row = out.points[index][pos];
                 if row >= 0 {
-                    lines.push(f"    PCDATA $PCDATA_StackMapIndex, ${row}");
+                    plan9::op2(lines, "PCDATA", "$PCDATA_StackMapIndex", f"${row}");
                 }
             }
             let value = block.instructions[pos];
@@ -344,16 +350,16 @@ fn emit_stack_function(function: ir::Function, header: bool) -> Result[Compiled,
         )?;
         let start = lines.len();
         match term {
-            Trap(_) => lines.push("    UD2"),
+            Trap(_) => plan9::op0(lines, "UD2"),
             Return(values) => {
                 for position in 0..values.len() {
                     load(lines, values[position], "AX", base);
                     let slot = plan.results[position];
                     let offset = slot.offset;
                     let opcode = abi_store_opcode(slot.ty);
-                    lines.push(f"    {opcode} AX, r{position}+{offset}(FP)");
+                    plan9::op2(lines, opcode, "AX", f"r{position}+{offset}(FP)");
                 }
-                lines.push("    RET");
+                plan9::op0(lines, "RET");
             },
             BrTable { index: selector, default, targets } => {
                 load(lines, selector, "AX", base);
@@ -365,19 +371,19 @@ fn emit_stack_function(function: ir::Function, header: bool) -> Result[Compiled,
                 }
                 table_dispatch(lines, index, targets.len(), cases);
                 for key in cases {
-                    lines.push(f"table_case_{index}_{key}:");
+                    plan9::label(lines, f"table_case_{index}_{key}");
                     transfer(lines, targets[key], blocks, base + function.value_count() * 8, base);
                 }
-                lines.push(f"table_default_{index}:");
+                plan9::label(lines, f"table_default_{index}");
                 transfer(lines, default, blocks, base + function.value_count() * 8, base);
             },
             Jump(edge) => transfer(lines, edge, blocks, base + function.value_count() * 8, base),
             Branch(condition, yes, no) => {
                 load(lines, condition, "AX", base);
-                lines.push("    CMPQ AX, $0");
-                lines.push(f"    JNE edge_yes{index}");
+                plan9::op2(lines, "CMPQ", "AX", "$0");
+                plan9::op1(lines, "JNE", f"edge_yes{index}");
                 transfer(lines, no, blocks, base + function.value_count() * 8, base);
-                lines.push(f"edge_yes{index}:");
+                plan9::label(lines, f"edge_yes{index}");
                 transfer(lines, yes, blocks, base + function.value_count() * 8, base);
             },
         }
@@ -508,7 +514,7 @@ fn integer_move(ty: ir::Type, signed: bool) -> string {
 
 fn normalize_small(lines: Vec[string], ty: ir::Type, register: string) -> () {
     if small_integer(ty) {
-        lines.push("    " + integer_move(ty, true) + " " + register + ", " + register);
+        plan9::op2(lines, integer_move(ty, true), register, register);
     }
 }
 
@@ -616,24 +622,24 @@ fn emit_conversion(
                 "SD"
             };
             if ty != ir::Type::I64 {
-                lines.push("    " + integer_move(ty, false) + " " + src + ", AX");
-                lines.push("    CVTSQ2" + suffix + " AX, " + dst);
+                plan9::op2(lines, integer_move(ty, false), src, "AX");
+                plan9::op2(lines, "CVTSQ2" + suffix, "AX", dst);
             } else {
                 let label = serial.get();
                 serial.set(label + 1);
-                lines.push("    MOVQ " + src + ", AX");
-                lines.push("    TESTQ AX, AX");
-                lines.push(f"    JNS uint_small{label}");
-                lines.push("    MOVQ AX, CX");
-                lines.push("    ANDQ $1, CX");
-                lines.push("    SHRQ $1, AX");
-                lines.push("    ORQ CX, AX");
-                lines.push("    CVTSQ2" + suffix + " AX, " + dst);
-                lines.push("    ADD" + suffix + " " + dst + ", " + dst);
-                lines.push(f"    JMP uint_done{label}");
-                lines.push(f"uint_small{label}:");
-                lines.push("    CVTSQ2" + suffix + " AX, " + dst);
-                lines.push(f"uint_done{label}:");
+                plan9::op2(lines, "MOVQ", src, "AX");
+                plan9::op2(lines, "TESTQ", "AX", "AX");
+                plan9::op1(lines, "JNS", f"uint_small{label}");
+                plan9::op2(lines, "MOVQ", "AX", "CX");
+                plan9::op2(lines, "ANDQ", "$1", "CX");
+                plan9::op2(lines, "SHRQ", "$1", "AX");
+                plan9::op2(lines, "ORQ", "CX", "AX");
+                plan9::op2(lines, "CVTSQ2" + suffix, "AX", dst);
+                plan9::op2(lines, "ADD" + suffix, dst, dst);
+                plan9::op1(lines, "JMP", f"uint_done{label}");
+                plan9::label(lines, f"uint_small{label}");
+                plan9::op2(lines, "CVTSQ2" + suffix, "AX", dst);
+                plan9::label(lines, f"uint_done{label}");
             }
             return
         },
@@ -645,7 +651,7 @@ fn emit_conversion(
         SignExtend => "MOVLQSX",
         ZeroExtend | Truncate => "MOVL",
     };
-    lines.push("    " + opcode + " " + src + ", " + dst);
+    plan9::op2(lines, opcode, src, dst);
 }
 
 fn float_suffix(ty: ir::Type) -> string {
@@ -673,8 +679,8 @@ fn emit_float_binary(
             let label = serial.get();
             serial.set(label + 1);
             let minimum = op == ir::FloatOp::Fmin;
-            lines.push("    UCOMI" + float_suffix(ty) + f" {right}, {dst}");
-            lines.push(f"    JPS float_nan{label}");
+            plan9::op2(lines, "UCOMI" + float_suffix(ty), right, dst);
+            plan9::op1(lines, "JPS", f"float_nan{label}");
             let keep = if minimum {
                 "JCS"
             } else {
@@ -685,40 +691,36 @@ fn emit_float_binary(
             } else {
                 "JCS"
             };
-            lines.push(f"    {keep} float_done{label}");
-            lines.push(f"    {take} float_take{label}");
+            plan9::op1(lines, keep, f"float_done{label}");
+            plan9::op1(lines, take, f"float_take{label}");
             // Equal zeroes can differ in sign. Keep the preferred sign when present.
-            lines.push(f"    MOVQ {dst}, AX");
-            lines.push(
-                if ty == ir::Type::F32 {
-                    "    TESTL AX, AX"
-                } else {
-                    "    TESTQ AX, AX"
-                },
-            );
+            plan9::op2(lines, "MOVQ", dst, "AX");
+            if ty == ir::Type::F32 {
+                plan9::op2(lines, "TESTL", "AX", "AX")
+            } else {
+                plan9::op2(lines, "TESTQ", "AX", "AX")
+            }
             let signed = if minimum {
                 "JMI"
             } else {
                 "JPL"
             };
-            lines.push(f"    {signed} float_done{label}");
-            lines.push(f"float_take{label}:");
-            lines.push("    MOV" + float_suffix(ty) + f" {right}, {dst}");
-            lines.push(f"    JMP float_done{label}");
-            lines.push(f"float_nan{label}:");
-            lines.push(
-                if ty == ir::Type::F32 {
-                    "    MOVL $2143289344, AX"
-                } else {
-                    "    MOVQ $9221120237041090560, AX"
-                },
-            );
-            lines.push(f"    MOVQ AX, {dst}");
-            lines.push(f"float_done{label}:");
+            plan9::op1(lines, signed, f"float_done{label}");
+            plan9::label(lines, f"float_take{label}");
+            plan9::op2(lines, "MOV" + float_suffix(ty), right, dst);
+            plan9::op1(lines, "JMP", f"float_done{label}");
+            plan9::label(lines, f"float_nan{label}");
+            if ty == ir::Type::F32 {
+                plan9::op2(lines, "MOVL", "$2143289344", "AX")
+            } else {
+                plan9::op2(lines, "MOVQ", "$9221120237041090560", "AX")
+            }
+            plan9::op2(lines, "MOVQ", "AX", dst);
+            plan9::label(lines, f"float_done{label}");
             return
         },
     };
-    lines.push("    " + opcode + float_suffix(ty) + f" {right}, {dst}");
+    plan9::op2(lines, opcode + float_suffix(ty), right, dst);
 }
 
 fn abi_load_opcode(ty: ir::Type) -> string {
@@ -742,28 +744,28 @@ fn abi_store_opcode(ty: ir::Type) -> string {
 }
 
 fn float_compare(lines: Vec[string], cc: ir::FloatCC, ty: ir::Type) -> () {
-    lines.push("    UCOMI" + float_suffix(ty) + " X1, X0");
+    plan9::op2(lines, "UCOMI" + float_suffix(ty), "X1", "X0");
     let opcode = match cc {
         Equal => "SETEQ",
         NotEqual => "SETNE",
         Less => "SETCS",
         LessEqual => "SETLS",
     };
-    lines.push("    " + opcode + " AL");
+    plan9::op1(lines, opcode, "AL");
     if cc == ir::FloatCC::NotEqual {
-        lines.push("    SETPS DL");
-        lines.push("    ORB DL, AL");
+        plan9::op1(lines, "SETPS", "DL");
+        plan9::op2(lines, "ORB", "DL", "AL");
     } else {
-        lines.push("    SETPC DL");
-        lines.push("    ANDB DL, AL");
+        plan9::op1(lines, "SETPC", "DL");
+        plan9::op2(lines, "ANDB", "DL", "AL");
     }
-    lines.push("    MOVBQZX AL, AX");
+    plan9::op2(lines, "MOVBQZX", "AL", "AX");
 }
 
 fn initialize_slots(lines: Vec[string], function: ir::Function, base: isize) -> () {
     for word in 0..((function.local_bytes() + 7) / 8) {
         let offset = base + word * 8;
-        lines.push(f"    MOVQ $0, {offset}(SP)");
+        plan9::op2(lines, "MOVQ", "$0", plan9::memory(offset, "SP"));
     }
 }
 
@@ -793,28 +795,26 @@ fn emit_division(lines: Vec[string], op: ir::BinaryOp, ty: ir::Type, serial: Ref
         "Q"
     };
     if small_integer(ty) && (op == ir::BinaryOp::DivU || op == ir::BinaryOp::RemU) {
-        lines.push("    " + integer_move(ty, false) + " AX, AX");
-        lines.push("    " + integer_move(ty, false) + " CX, CX");
+        plan9::op2(lines, integer_move(ty, false), "AX", "AX");
+        plan9::op2(lines, integer_move(ty, false), "CX", "CX");
     }
     if op == ir::BinaryOp::DivS || op == ir::BinaryOp::RemS {
-        lines.push("    CMP" + width + " CX, $-1");
-        lines.push(f"    JNE divide_normal{label}");
-        lines.push("    NEG" + width + " AX");
-        lines.push("    XOR" + width + " DX, DX");
-        lines.push(f"    JMP divide_done{label}");
-        lines.push(f"divide_normal{label}:");
-        lines.push(
-            if ty == ir::Type::I32 {
-                "    CDQ"
-            } else {
-                "    CQO"
-            },
-        );
+        plan9::op2(lines, "CMP" + width, "CX", "$-1");
+        plan9::op1(lines, "JNE", f"divide_normal{label}");
+        plan9::op1(lines, "NEG" + width, "AX");
+        plan9::op2(lines, "XOR" + width, "DX", "DX");
+        plan9::op1(lines, "JMP", f"divide_done{label}");
+        plan9::label(lines, f"divide_normal{label}");
+        if ty == ir::Type::I32 {
+            plan9::op0(lines, "CDQ")
+        } else {
+            plan9::op0(lines, "CQO")
+        };
     } else {
-        lines.push("    XOR" + width + " DX, DX");
+        plan9::op2(lines, "XOR" + width, "DX", "DX");
     }
-    lines.push("    " + typed_binary_opcode(op, ty) + " CX");
-    lines.push(f"divide_done{label}:");
+    plan9::op1(lines, typed_binary_opcode(op, ty), "CX");
+    plan9::label(lines, f"divide_done{label}");
     normalize_small(
         lines,
         ty,
@@ -842,25 +842,25 @@ fn emit_checked_shift(
     } else {
         "Q"
     };
-    lines.push("    CMP" + suffix + " CX, $0");
-    lines.push(f"    JLT shift_panic{label}");
-    lines.push("    CMP" + suffix + " CX, $" + width.to_string());
-    lines.push(f"    JLT shift_normal{label}");
+    plan9::op2(lines, "CMP" + suffix, "CX", "$0");
+    plan9::op1(lines, "JLT", f"shift_panic{label}");
+    plan9::op2(lines, "CMP" + suffix, "CX", f"${width}");
+    plan9::op1(lines, "JLT", f"shift_normal{label}");
     if op == ir::BinaryOp::ShrSChecked {
-        lines.push("    SAR" + suffix + " $" + (width - 1).to_string() + ", " + destination);
+        plan9::op2(lines, "SAR" + suffix, f"${width - 1}", destination);
     } else {
-        lines.push("    MOV" + suffix + " $0, " + destination);
+        plan9::op2(lines, "MOV" + suffix, "$0", destination);
     }
-    lines.push(f"    JMP shift_done{label}");
-    lines.push(f"shift_normal{label}:");
+    plan9::op1(lines, "JMP", f"shift_done{label}");
+    plan9::label(lines, f"shift_normal{label}");
     if small_integer(ty) && op == ir::BinaryOp::ShrUChecked {
-        lines.push("    " + integer_move(ty, false) + " " + destination + ", " + destination);
+        plan9::op2(lines, integer_move(ty, false), destination, destination);
     }
-    lines.push("    " + typed_binary_opcode(op, ty) + " CX, " + destination);
-    lines.push(f"    JMP shift_done{label}");
-    lines.push(f"shift_panic{label}:");
-    lines.push("    CALL ·goirPanicNegativeShift_" + name + "(SB)");
-    lines.push(f"shift_done{label}:");
+    plan9::op2(lines, typed_binary_opcode(op, ty), "CX", destination);
+    plan9::op1(lines, "JMP", f"shift_done{label}");
+    plan9::label(lines, f"shift_panic{label}");
+    plan9::op1(lines, "CALL", plan9::symbol("goirPanicNegativeShift_" + name));
+    plan9::label(lines, f"shift_done{label}");
     normalize_small(lines, ty, destination);
 }
 
@@ -868,7 +868,7 @@ fn emit_unary(lines: Vec[string], op: ir::UnaryOp, ty: ir::Type, serial: Ref[isi
     match op {
         DivideBy(kind, divisor) => return emit_constant_division(lines, kind, divisor, ty),
         ScalePow2(shift) => {
-            lines.push(f"    SHLQ ${shift}, AX");
+            plan9::op2(lines, "SHLQ", f"${shift}", "AX");
             normalize_small(lines, ty, "AX");
             return
         },
@@ -877,65 +877,57 @@ fn emit_unary(lines: Vec[string], op: ir::UnaryOp, ty: ir::Type, serial: Ref[isi
     if small_integer(ty) {
         if op == ir::UnaryOp::Bswap {
             if ty == ir::Type::I16 {
-                lines.push("    ROLW $8, AX");
+                plan9::op2(lines, "ROLW", "$8", "AX");
             }
             normalize_small(lines, ty, "AX");
             return
         }
-        lines.push("    " + integer_move(ty, false) + " AX, AX");
+        plan9::op2(lines, integer_move(ty, false), "AX", "AX");
     }
     if ty == ir::Type::I32 {
-        lines.push("    MOVL AX, AX");
+        plan9::op2(lines, "MOVL", "AX", "AX");
     }
     if op == ir::UnaryOp::Bswap {
-        lines.push(
-            if ty == ir::Type::I32 {
-                "    BSWAPL AX"
-            } else {
-                "    BSWAPQ AX"
-            },
-        );
+        if ty == ir::Type::I32 {
+            plan9::op1(lines, "BSWAPL", "AX")
+        } else {
+            plan9::op1(lines, "BSWAPQ", "AX")
+        };
     } else if op == ir::UnaryOp::Popcnt {
-        for line in Vec::from_array(
-            [
-                "MOVQ AX, CX",
-                "SHRQ $1, CX",
-                "MOVQ $6148914691236517205, DX",
-                "ANDQ DX, CX",
-                "SUBQ CX, AX",
-                "MOVQ AX, CX",
-                "MOVQ $3689348814741910323, DX",
-                "ANDQ DX, AX",
-                "SHRQ $2, CX",
-                "ANDQ DX, CX",
-                "ADDQ CX, AX",
-                "MOVQ AX, CX",
-                "SHRQ $4, CX",
-                "ADDQ CX, AX",
-                "MOVQ $1085102592571150095, DX",
-                "ANDQ DX, AX",
-                "MOVQ $72340172838076673, DX",
-                "IMULQ DX, AX",
-                "SHRQ $56, AX",
-            ],
-        ) {
-            lines.push("    " + line);
-        }
+        plan9::op2(lines, "MOVQ", "AX", "CX");
+        plan9::op2(lines, "SHRQ", "$1", "CX");
+        plan9::op2(lines, "MOVQ", "$6148914691236517205", "DX");
+        plan9::op2(lines, "ANDQ", "DX", "CX");
+        plan9::op2(lines, "SUBQ", "CX", "AX");
+        plan9::op2(lines, "MOVQ", "AX", "CX");
+        plan9::op2(lines, "MOVQ", "$3689348814741910323", "DX");
+        plan9::op2(lines, "ANDQ", "DX", "AX");
+        plan9::op2(lines, "SHRQ", "$2", "CX");
+        plan9::op2(lines, "ANDQ", "DX", "CX");
+        plan9::op2(lines, "ADDQ", "CX", "AX");
+        plan9::op2(lines, "MOVQ", "AX", "CX");
+        plan9::op2(lines, "SHRQ", "$4", "CX");
+        plan9::op2(lines, "ADDQ", "CX", "AX");
+        plan9::op2(lines, "MOVQ", "$1085102592571150095", "DX");
+        plan9::op2(lines, "ANDQ", "DX", "AX");
+        plan9::op2(lines, "MOVQ", "$72340172838076673", "DX");
+        plan9::op2(lines, "IMULQ", "DX", "AX");
+        plan9::op2(lines, "SHRQ", "$56", "AX");
     } else {
         let label = serial.get();
         serial.set(label + 1);
         let width = ty.integer_width();
-        lines.push("    MOVQ AX, CX");
-        lines.push(f"    MOVQ ${width}, AX");
-        lines.push("    TESTQ CX, CX");
-        lines.push(f"    JE bitcount_done{label}");
+        plan9::op2(lines, "MOVQ", "AX", "CX");
+        plan9::op2(lines, "MOVQ", f"${width}", "AX");
+        plan9::op2(lines, "TESTQ", "CX", "CX");
+        plan9::op1(lines, "JE", f"bitcount_done{label}");
         if op == ir::UnaryOp::Clz {
-            lines.push("    BSRQ CX, AX");
-            lines.push(f"    XORQ ${width - 1}, AX");
+            plan9::op2(lines, "BSRQ", "CX", "AX");
+            plan9::op2(lines, "XORQ", f"${width - 1}", "AX");
         } else {
-            lines.push("    BSFQ CX, AX");
+            plan9::op2(lines, "BSFQ", "CX", "AX");
         }
-        lines.push(f"bitcount_done{label}:");
+        plan9::label(lines, f"bitcount_done{label}");
     }
 }
 
@@ -959,24 +951,22 @@ fn emit_binary(
                 } else {
                     "W"
                 };
-                lines.push("    " + mnemonic + suffix + " " + source + ", " + destination);
+                plan9::op2(lines, mnemonic + suffix, source, destination);
                 normalize_small(lines, ty, destination);
                 return
             },
             Shl | ShrS | ShrU => {
-                lines.push("    ANDQ $" + (ty.integer_width() - 1).to_string() + ", CX");
+                plan9::op2(lines, "ANDQ", f"${ty.integer_width() - 1}", "CX");
                 if op == ir::BinaryOp::ShrU {
-                    lines.push(
-                        "    " + integer_move(ty, false) + " " + destination + ", " + destination,
-                    );
+                    plan9::op2(lines, integer_move(ty, false), destination, destination);
                 }
             },
             _ => (),
         }
     }
     if op.is_minmax() {
-        lines.push("    " + compare_width(ty) + " " + destination + ", " + source);
+        plan9::op2(lines, compare_width(ty), destination, source);
     }
-    lines.push("    " + typed_binary_opcode(op, ty) + " " + source + ", " + destination);
+    plan9::op2(lines, typed_binary_opcode(op, ty), source, destination);
     normalize_small(lines, ty, destination);
 }

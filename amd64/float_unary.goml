@@ -1,5 +1,6 @@
 package amd64;
 
+use module::plan9;
 use ecosystem::goir as ir;
 
 fn emit_float_unary(lines: Vec[string], op: ir::FloatUnaryOp, ty: ir::Type, serial: Ref[isize]) -> () {
@@ -14,50 +15,48 @@ fn emit_float_unary(lines: Vec[string], op: ir::FloatUnaryOp, ty: ir::Type, seri
     };
     match op {
         Neg | Abs => {
-            lines.push("    MOVQ X0, AX");
+            plan9::op2(lines, "MOVQ", "X0", "AX");
             let opcode = if op == ir::FloatUnaryOp::Neg {
                 "BTCQ"
             } else {
                 "BTRQ"
             };
-            lines.push(f"    {opcode} ${sign_bit}, AX");
-            lines.push("    MOVQ AX, X0");
+            plan9::op2(lines, opcode, f"${sign_bit}", "AX");
+            plan9::op2(lines, "MOVQ", "AX", "X0");
         },
         Sqrt => {
-            lines.push(f"    SQRT{suffix} X0, X0");
-            lines.push(f"    UCOMI{suffix} X0, X0");
-            lines.push(f"    JPC unary_done{label}");
-            lines.push(
-                if single {
-                    "    MOVL $2143289344, AX"
-                } else {
-                    "    MOVQ $9221120237041090560, AX"
-                },
-            );
-            lines.push("    MOVQ AX, X0");
-            lines.push(f"unary_done{label}:");
+            plan9::op2(lines, f"SQRT{suffix}", "X0", "X0");
+            plan9::op2(lines, f"UCOMI{suffix}", "X0", "X0");
+            plan9::op1(lines, "JPC", f"unary_done{label}");
+            if single {
+                plan9::op2(lines, "MOVL", "$2143289344", "AX")
+            } else {
+                plan9::op2(lines, "MOVQ", "$9221120237041090560", "AX")
+            }
+            plan9::op2(lines, "MOVQ", "AX", "X0");
+            plan9::label(lines, f"unary_done{label}");
         },
         Ceil | Floor | Trunc | Nearest => {
-            lines.push("    MOVQ X0, DX");
-            lines.push("    MOVQ DX, AX");
+            plan9::op2(lines, "MOVQ", "X0", "DX");
+            plan9::op2(lines, "MOVQ", "DX", "AX");
             if single {
-                lines.push("    SHLL $1, AX");
-                lines.push("    SHRL $24, AX");
-                lines.push("    CMPL AX, $150");
+                plan9::op2(lines, "SHLL", "$1", "AX");
+                plan9::op2(lines, "SHRL", "$24", "AX");
+                plan9::op2(lines, "CMPL", "AX", "$150");
             } else {
-                lines.push("    SHLQ $1, AX");
-                lines.push("    SHRQ $53, AX");
-                lines.push("    CMPQ AX, $1075");
+                plan9::op2(lines, "SHLQ", "$1", "AX");
+                plan9::op2(lines, "SHRQ", "$53", "AX");
+                plan9::op2(lines, "CMPQ", "AX", "$1075");
             }
-            lines.push(f"    JGE unary_done{label}");
+            plan9::op1(lines, "JGE", f"unary_done{label}");
             if op == ir::FloatUnaryOp::Nearest {
-                lines.push(f"    CVT{suffix}2SQ X0, AX");
+                plan9::op2(lines, f"CVT{suffix}2SQ", "X0", "AX");
             } else {
-                lines.push(f"    CVTT{suffix}2SQ X0, AX");
+                plan9::op2(lines, f"CVTT{suffix}2SQ", "X0", "AX");
             }
             if op == ir::FloatUnaryOp::Floor || op == ir::FloatUnaryOp::Ceil {
-                lines.push(f"    CVTSQ2{suffix} AX, X1");
-                lines.push(f"    UCOMI{suffix} X1, X0");
+                plan9::op2(lines, f"CVTSQ2{suffix}", "AX", "X1");
+                plan9::op2(lines, f"UCOMI{suffix}", "X1", "X0");
                 let skip = if op == ir::FloatUnaryOp::Floor {
                     "JCC"
                 } else {
@@ -68,18 +67,18 @@ fn emit_float_unary(lines: Vec[string], op: ir::FloatUnaryOp, ty: ir::Type, seri
                 } else {
                     "INCQ"
                 };
-                lines.push(f"    {skip} unary_integral{label}");
-                lines.push(f"    {adjust} AX");
-                lines.push(f"unary_integral{label}:");
+                plan9::op1(lines, skip, f"unary_integral{label}");
+                plan9::op1(lines, adjust, "AX");
+                plan9::label(lines, f"unary_integral{label}");
             }
-            lines.push(f"    CVTSQ2{suffix} AX, X0");
+            plan9::op2(lines, f"CVTSQ2{suffix}", "AX", "X0");
             // Conversion through an integer loses the sign of a zero result.
-            lines.push(f"    SHRQ ${sign_bit}, DX");
-            lines.push(f"    SHLQ ${sign_bit}, DX");
-            lines.push("    MOVQ X0, AX");
-            lines.push("    ORQ DX, AX");
-            lines.push("    MOVQ AX, X0");
-            lines.push(f"unary_done{label}:");
+            plan9::op2(lines, "SHRQ", f"${sign_bit}", "DX");
+            plan9::op2(lines, "SHLQ", f"${sign_bit}", "DX");
+            plan9::op2(lines, "MOVQ", "X0", "AX");
+            plan9::op2(lines, "ORQ", "DX", "AX");
+            plan9::op2(lines, "MOVQ", "AX", "X0");
+            plan9::label(lines, f"unary_done{label}");
         },
     }
 }

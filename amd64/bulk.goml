@@ -1,5 +1,6 @@
 package amd64;
 
+use module::plan9;
 use ecosystem::goir as ir;
 
 fn small_bulk(lines: Vec[string], fill: bool, count: isize) -> () {
@@ -23,21 +24,21 @@ fn small_bulk(lines: Vec[string], fill: bool, count: isize) -> () {
     };
     let tail = count - width;
     if fill {
-        lines.push("    MOVBQZX DL, DX");
-        lines.push("    MOVQ $72340172838076673, CX");
-        lines.push("    IMULQ CX, DX");
-        lines.push(f"    {op} DX, 0(AX)");
+        plan9::op2(lines, "MOVBQZX", "DL", "DX");
+        plan9::op2(lines, "MOVQ", "$72340172838076673", "CX");
+        plan9::op2(lines, "IMULQ", "CX", "DX");
+        plan9::op2(lines, op, "DX", "0(AX)");
         if tail != 0 {
-            lines.push(f"    {op} DX, {tail}(AX)");
+            plan9::op2(lines, op, "DX", plan9::memory(tail, "AX"));
         }
     } else {
-        lines.push(f"    {op} 0(DX), CX");
+        plan9::op2(lines, op, "0(DX)", "CX");
         if tail != 0 {
-            lines.push(f"    {op} {tail}(DX), DX");
+            plan9::op2(lines, op, plan9::memory(tail, "DX"), "DX");
         }
-        lines.push(f"    {op} CX, 0(AX)");
+        plan9::op2(lines, op, "CX", "0(AX)");
         if tail != 0 {
-            lines.push(f"    {op} DX, {tail}(AX)");
+            plan9::op2(lines, op, "DX", plan9::memory(tail, "AX"));
         }
     }
 }
@@ -49,17 +50,17 @@ fn emit_bulk(lines: Vec[string], fill: bool, small: Option[isize], name: string,
     }
     let tag = serial.get();
     serial.set(tag + 1);
-    lines.push("    TESTQ CX, CX");
-    lines.push(f"    JNS bulk_ok{tag}");
-    lines.push("    UD2");
-    lines.push(f"bulk_ok{tag}:");
+    plan9::op2(lines, "TESTQ", "CX", "CX");
+    plan9::op1(lines, "JNS", f"bulk_ok{tag}");
+    plan9::op0(lines, "UD2");
+    plan9::label(lines, f"bulk_ok{tag}");
     if fill {
-        lines.push(f"    CALL goirFill_{name}<>(SB)");
+        plan9::op1(lines, "CALL", f"goirFill_{name}<>(SB)");
     } else {
-        lines.push("    MOVQ AX, 0(SP)");
-        lines.push("    MOVQ DX, 8(SP)");
-        lines.push("    MOVQ CX, 16(SP)");
-        lines.push("    CALL runtime·memmove(SB)");
+        plan9::op2(lines, "MOVQ", "AX", "0(SP)");
+        plan9::op2(lines, "MOVQ", "DX", "8(SP)");
+        plan9::op2(lines, "MOVQ", "CX", "16(SP)");
+        plan9::op1(lines, "CALL", "runtime·memmove(SB)");
     }
 }
 
@@ -70,10 +71,10 @@ fn append_fill_routine(lines: Vec[string], function: ir::Function) -> () {
                 if function.small_length(length).is_none() {
                     lines.push("#ifndef RODATA\n#include \"textflag.h\"\n#endif");
                     lines.push(f"TEXT goirFill_{function.name()}<>(SB), NOSPLIT, $0-0");
-                    lines.push("    MOVQ AX, DI");
-                    lines.push("    MOVQ DX, AX");
+                    plan9::op2(lines, "MOVQ", "AX", "DI");
+                    plan9::op2(lines, "MOVQ", "DX", "AX");
                     lines.push("    REP; STOSB");
-                    lines.push("    RET");
+                    plan9::op0(lines, "RET");
                     return
                 }
             }

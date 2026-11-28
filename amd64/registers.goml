@@ -1,5 +1,6 @@
 package amd64;
 
+use module::plan9;
 use ecosystem::goir as ir;
 use module::abi;
 use module::mach;
@@ -13,14 +14,14 @@ fn place_at(location: regalloc::Location, base: isize) -> string {
     match location {
         Register(index) => physical(index),
         Fixed(register) => mach::Architecture::Amd64.register_name(register),
-        Stack(index) => (base + index * 8).to_string() + "(SP)",
-        Rematerialized { bits, .. } => "$" + bits.to_string(),
+        Stack(index) => plan9::memory(base + index * 8, "SP"),
+        Rematerialized { bits, .. } => f"${bits}",
     }
 }
 
 fn move_operand(lines: Vec[string], source: string, destination: string) -> () {
     if source != destination {
-        lines.push("    MOVQ " + source + ", " + destination);
+        plan9::op2(lines, "MOVQ", source, destination);
     }
 }
 
@@ -61,9 +62,11 @@ fn allocated_instruction(
     emit_edits(lines, instruction.before, base)?;
     let operands = instruction.operands;
     match instruction.instruction {
-        EffectiveAddress { address, .. } => lines.push(
-            "    LEAQ " + indexed_operand(address) + ", "
-                + place_at(operands[operands.len() - 1].location, base),
+        EffectiveAddress { address, .. } => plan9::op2(
+            lines,
+            "LEAQ",
+            indexed_operand(address),
+            place_at(operands[operands.len() - 1].location, base),
         ),
         Load { dst, address, width, ext } => memory_load(
             lines,
@@ -88,11 +91,21 @@ fn allocated_instruction(
         StackAddress { slot, offset, .. } => {
             let address = locals + function.source().stack_descriptor(slot)?.offset
                 + offset.to_isize();
-            lines.push(f"    LEAQ {address}(SP), " + place_at(operands[0].location, base));
+            plan9::op2(
+                lines,
+                "LEAQ",
+                plan9::memory(address, "SP"),
+                place_at(operands[0].location, base),
+            );
         },
         GlobalAddress { id, .. } => {
             abi::validate_identifier(id.name())?;
-            lines.push(f"    LEAQ ·{id.name()}(SB), " + place_at(operands[0].location, base));
+            plan9::op2(
+                lines,
+                "LEAQ",
+                plan9::symbol(id.name()),
+                place_at(operands[0].location, base),
+            );
         },
         Bulk { fill, small, .. } => {
             move_operand(lines, place_at(operands[0].location, base), "AX");
@@ -100,11 +113,14 @@ fn allocated_instruction(
             move_operand(lines, place_at(operands[2].location, base), "CX");
             emit_bulk(lines, fill, small, function.source().name(), serial);
         },
-        Immediate { value, .. } => lines.push(
-            "    MOVQ $" + value.to_string() + ", " + place_at(operands[0].location, base),
+        Immediate { value, .. } => plan9::op2(
+            lines,
+            "MOVQ",
+            f"${value}",
+            place_at(operands[0].location, base),
         ),
         FloatImmediate { bits, .. } => {
-            lines.push("    MOVQ $" + bits.to_string() + ", AX");
+            plan9::op2(lines, "MOVQ", f"${bits}", "AX");
             move_operand(lines, "AX", place_at(operands[0].location, base));
         },
         Binary { op, dst, .. } => emit_binary(
@@ -147,7 +163,7 @@ fn allocated_instruction(
                 lines,
                 op,
                 function.register_type(dst)?,
-                f"{offset}(SP)",
+                plan9::memory(offset, "SP"),
                 place_at(operands[1].location, base),
             );
         },
@@ -157,16 +173,16 @@ fn allocated_instruction(
                 lines,
                 op,
                 function.register_type(dst)?,
-                f"{offset}(SP)",
+                plan9::memory(offset, "SP"),
                 place_at(operands[1].location, base),
                 serial,
             );
         },
-        BinaryImmediate { op, dst, value, .. } => lines.push(
-            "    " + typed_binary_opcode(op, function.register_type(dst)?) + " $"
-                + value.to_string()
-                + ", "
-                + place_at(operands[1].location, base),
+        BinaryImmediate { op, dst, value, .. } => plan9::op2(
+            lines,
+            typed_binary_opcode(op, function.register_type(dst)?),
+            f"${value}",
+            place_at(operands[1].location, base),
         ),
         Lea { dst, scale, .. } => {
             let register = place_at(operands[0].location, base);
@@ -175,26 +191,30 @@ fn allocated_instruction(
             } else {
                 "LEAQ"
             };
-            lines.push(
-                f"    {opcode} ({register})({register}*{scale}), "
-                    + place_at(operands[1].location, base),
+            plan9::op2(
+                lines,
+                opcode,
+                f"({register})({register}*{scale})",
+                place_at(operands[1].location, base),
             );
         },
         Compare { cc, left, right, .. } => {
-            lines.push(
-                "    " + compare_width(function.register_type(left)?) + " "
-                    + place_at(operands[0].location, base)
-                    + ", "
-                    + compare_rhs(right, function.source(), locals, operands, base)?,
+            plan9::op2(
+                lines,
+                compare_width(function.register_type(left)?),
+                place_at(operands[0].location, base),
+                compare_rhs(right, function.source(), locals, operands, base)?,
             );
-            lines.push("    " + comparison_opcode(cc) + " AL");
-            lines.push("    MOVBQZX AL, AX");
+            plan9::op1(lines, comparison_opcode(cc), "AL");
+            plan9::op2(lines, "MOVBQZX", "AL", "AX");
         },
         Select { .. } => {
-            lines.push("    CMPQ " + place_at(operands[0].location, base) + ", $0");
-            lines.push(
-                "    CMOVQEQ " + place_at(operands[2].location, base) + ", "
-                    + place_at(operands[3].location, base),
+            plan9::op2(lines, "CMPQ", place_at(operands[0].location, base), "$0");
+            plan9::op2(
+                lines,
+                "CMOVQEQ",
+                place_at(operands[2].location, base),
+                place_at(operands[3].location, base),
             );
         },
         FloatBinary { op, dst, .. } => emit_float_binary(
@@ -217,9 +237,11 @@ fn allocated_instruction(
             } else {
                 "Q"
             };
-            lines.push(
-                f"    {opcode}{suffix} " + place_at(operands[0].location, base) + ", "
-                    + place_at(operands[1].location, base),
+            plan9::op2(
+                lines,
+                f"{opcode}{suffix}",
+                place_at(operands[0].location, base),
+                place_at(operands[1].location, base),
             );
         },
         RoundFloat { op, dst, .. } => {
@@ -235,10 +257,10 @@ fn allocated_instruction(
             let label = serial.get();
             serial.set(label + 1);
             // ROUND quiets signaling NaNs. IR integral rounding preserves their original bits.
-            lines.push(f"    UCOMI{suffix} {reg}, {reg}");
-            lines.push(f"    JPS round_done{label}");
-            lines.push(f"    ROUND{suffix} ${mode}, {reg}, {reg}");
-            lines.push(f"round_done{label}:");
+            plan9::op2(lines, f"UCOMI{suffix}", reg, reg);
+            plan9::op1(lines, "JPS", f"round_done{label}");
+            plan9::op3(lines, f"ROUND{suffix}", f"${mode}", reg, reg);
+            plan9::label(lines, f"round_done{label}");
         },
         FloatBlend { dst, .. } => {
             let opcode = if function.register_type(dst)? == ir::Type::F32 {
@@ -246,10 +268,10 @@ fn allocated_instruction(
             } else {
                 "BLENDVPD"
             };
-            lines.push("    MOVQ " + place_at(operands[0].location, base) + ", AX");
-            lines.push("    NEGQ AX");
-            lines.push("    MOVQ AX, X0");
-            lines.push(f"    {opcode} X0, X1, X2");
+            plan9::op2(lines, "MOVQ", place_at(operands[0].location, base), "AX");
+            plan9::op1(lines, "NEGQ", "AX");
+            plan9::op2(lines, "MOVQ", "AX", "X0");
+            plan9::op3(lines, opcode, "X0", "X1", "X2");
         },
         VariableShift { op, dst, .. } => {
             let opcode = match op {
@@ -265,11 +287,12 @@ fn allocated_instruction(
             } else {
                 "Q"
             };
-            lines.push(
-                f"    {opcode}{suffix} " + place_at(operands[1].location, base) + ", "
-                    + place_at(operands[0].location, base)
-                    + ", "
-                    + place_at(operands[2].location, base),
+            plan9::op3(
+                lines,
+                f"{opcode}{suffix}",
+                place_at(operands[1].location, base),
+                place_at(operands[0].location, base),
+                place_at(operands[2].location, base),
             );
         },
         FloatBinary3 { op, dst, .. } => {
@@ -282,23 +305,22 @@ fn allocated_instruction(
                     ir::error(ir::ErrorKind::InvalidState, "unsupported AVX scalar operation"),
                 ),
             };
-            lines.push(
-                "    " + opcode + float_suffix(function.register_type(dst)?) + " "
-                    + place_at(operands[1].location, base)
-                    + ", "
-                    + place_at(operands[0].location, base)
-                    + ", "
-                    + place_at(operands[2].location, base),
+            plan9::op3(
+                lines,
+                opcode + float_suffix(function.register_type(dst)?),
+                place_at(operands[1].location, base),
+                place_at(operands[0].location, base),
+                place_at(operands[2].location, base),
             );
         },
         FloatCompare { cc, left, .. } => float_compare(lines, cc, function.register_type(left)?),
         FloatSelect { .. } => {
             let label = serial.get();
             serial.set(label + 1);
-            lines.push("    CMPQ " + place_at(operands[0].location, base) + ", $0");
-            lines.push(f"    JNE select_done{label}");
-            lines.push("    MOVQ X1, X0");
-            lines.push(f"select_done{label}:");
+            plan9::op2(lines, "CMPQ", place_at(operands[0].location, base), "$0");
+            plan9::op1(lines, "JNE", f"select_done{label}");
+            plan9::op2(lines, "MOVQ", "X1", "X0");
+            plan9::label(lines, f"select_done{label}");
         },
         FloatUnary { op, dst, .. } => emit_float_unary(
             lines,
@@ -317,7 +339,12 @@ fn allocated_instruction(
         ),
         StackLoad { slot, .. } => {
             let offset = locals + function.source().stack_descriptor(slot)?.offset;
-            lines.push(f"    MOVQ {offset}(SP), " + place_at(operands[0].location, base));
+            plan9::op2(
+                lines,
+                "MOVQ",
+                plan9::memory(offset, "SP"),
+                place_at(operands[0].location, base),
+            );
         },
         StackStore { slot, .. } => {
             let source = operands[0].location;
@@ -328,18 +355,18 @@ fn allocated_instruction(
             };
             move_operand(lines, place_at(source, base), register);
             let offset = locals + function.source().stack_descriptor(slot)?.offset;
-            lines.push("    MOVQ " + register + f", {offset}(SP)");
+            plan9::op2(lines, "MOVQ", register, plan9::memory(offset, "SP"));
         },
         FunctionAddr { target, .. } => {
             abi::validate_identifier(target.name())?;
-            lines.push(
-                "    LEAQ "
-                    + (match internal {
-                        Some(ctx) => ctx.symbol(target.name()),
-                        None => "·" + target.name() + "(SB)",
-                    })
-                    + ", "
-                    + place_at(operands[0].location, base),
+            plan9::op2(
+                lines,
+                "LEAQ",
+                (match internal {
+                    Some(ctx) => ctx.symbol(target.name()),
+                    None => plan9::symbol(target.name()),
+                }),
+                place_at(operands[0].location, base),
             );
         },
         Call { arguments, results, .. } | CallIndirect { arguments, results, .. } => {
@@ -377,11 +404,11 @@ fn allocated_instruction(
             let (signature, destination, result_start) = match instruction.instruction {
                 Call { target, .. } => {
                     abi::validate_identifier(target.name())?;
-                    (target.signature(), "·" + target.name() + "(SB)", arguments.len())
+                    (target.signature(), plan9::symbol(target.name()), arguments.len())
                 },
                 CallIndirect { signature, closure: true, .. } => (
                     abi::closure_bridge_signature(signature)?,
-                    "·" + abi::closure_bridge(function.source(), signature)? + "(SB)",
+                    plan9::symbol(abi::closure_bridge(function.source(), signature)?),
                     arguments.len() + 1,
                 ),
                 CallIndirect { signature, .. } => {
@@ -401,9 +428,9 @@ fn allocated_instruction(
                 move_operand(lines, place_at(location, base), register);
                 let slot = plan.parameters[index];
                 let offset = slot.offset;
-                lines.push("    " + abi_store_opcode(slot.ty) + " " + register + f", {offset}(SP)");
+                plan9::op2(lines, abi_store_opcode(slot.ty), register, plan9::memory(offset, "SP"));
             }
-            lines.push("    CALL " + destination);
+            plan9::op1(lines, "CALL", destination);
             for index in 0..results.len() {
                 let location = operands[result_start + index].location;
                 let register = if register_location(location) {
@@ -413,7 +440,7 @@ fn allocated_instruction(
                 };
                 let slot = plan.results[index];
                 let offset = slot.offset;
-                lines.push("    " + abi_load_opcode(slot.ty) + f" {offset}(SP), " + register);
+                plan9::op2(lines, abi_load_opcode(slot.ty), plan9::memory(offset, "SP"), register);
                 move_operand(lines, register, place_at(location, base));
             }
         },
@@ -428,7 +455,7 @@ fn emit_allocated_edge(lines: Vec[string], edge: regalloc::AllocatedEdge, base: 
     emit_edits(lines, edge.edits, base)?;
     let target = edge.edge.target;
     if target != next {
-        lines.push(f"    JMP block{target}");
+        plan9::op1(lines, "JMP", f"block{target}");
     }
     Result::Ok(())
 }
@@ -546,24 +573,24 @@ fn emit_runtime_lines(
         lines.push(out.args.assembly(args_symbol)?);
         lines.push(out.locals.assembly(locals_symbol)?);
     }
-    let flags = if allocation.function().preserves_call_lanes() {
+    let flags: Option[string] = if allocation.function().preserves_call_lanes() {
         lines.push("#ifndef RODATA\n#include \"textflag.h\"\n#endif");
-        "NOSPLIT, "
+        Some("NOSPLIT")
     } else {
-        ""
+        None
     };
     match internal {
         Some(ctx) => ctx.entry(lines, function, frame_bytes),
-        None => lines.push(f"TEXT ·{name}(SB), {flags}${frame_bytes}-{argument_bytes}"),
+        None => plan9::text(lines, name, flags, frame_bytes, argument_bytes),
     }
     if maps.is_some() {
-        lines.push(f"    FUNCDATA $FUNCDATA_ArgsPointerMaps, {args_symbol}<>(SB)");
-        lines.push(f"    FUNCDATA $FUNCDATA_LocalsPointerMaps, {locals_symbol}<>(SB)");
+        plan9::op2(lines, "FUNCDATA", "$FUNCDATA_ArgsPointerMaps", f"{args_symbol}<>(SB)");
+        plan9::op2(lines, "FUNCDATA", "$FUNCDATA_LocalsPointerMaps", f"{locals_symbol}<>(SB)");
     } else {
-        lines.push("    NO_LOCAL_POINTERS");
+        plan9::op0(lines, "NO_LOCAL_POINTERS");
     }
     for i in 0..saved.len() {
-        lines.push("    MOVQ " + physical(saved[i]) + f", {saved_base+i*8}(SP)");
+        plan9::op2(lines, "MOVQ", physical(saved[i]), plan9::memory(saved_base + i * 8, "SP"));
     }
     initialize_slots(lines, function, locals);
     let serial = Ref::new(0);
@@ -579,17 +606,17 @@ fn emit_runtime_lines(
         } else {
             "AX"
         };
-        lines.push(f"    {opcode} p{index}+{offset}(FP), " + register);
+        plan9::op2(lines, opcode, f"p{index}+{offset}(FP)", register);
         move_operand(lines, register, place_at(destination, base));
     }
     for block in allocated {
         let index = block.index;
-        lines.push(f"block{index}:");
+        plan9::label(lines, f"block{index}");
         for pos in 0..block.instructions.len() {
             if let Some(out) = maps {
                 let row = out.points[index][pos];
                 if row >= 0 {
-                    lines.push(f"    PCDATA $PCDATA_StackMapIndex, ${row}");
+                    plan9::op2(lines, "PCDATA", "$PCDATA_StackMapIndex", f"${row}");
                 }
             }
             let instruction = block.instructions[pos];
@@ -608,7 +635,7 @@ fn emit_runtime_lines(
         let start = lines.len();
         emit_edits(lines, block.terminal_edits, base)?;
         match blocks[index].terminator {
-            Trap(_) => lines.push("    UD2"),
+            Trap(_) => plan9::op0(lines, "UD2"),
             Return(values) => {
                 if let Some(ctx) = internal {
                     let sources = Vec::new();
@@ -628,12 +655,17 @@ fn emit_runtime_lines(
                         let slot = plan.results[position];
                         let offset = slot.offset;
                         let opcode = abi_store_opcode(slot.ty);
-                        lines.push(f"    {opcode} " + register + f", r{position}+{offset}(FP)");
+                        plan9::op2(lines, opcode, register, f"r{position}+{offset}(FP)");
                     }
                     for i in 0..saved.len() {
-                        lines.push(f"    MOVQ {saved_base+i*8}(SP), " + physical(saved[i]));
+                        plan9::op2(
+                            lines,
+                            "MOVQ",
+                            plan9::memory(saved_base + i * 8, "SP"),
+                            physical(saved[i]),
+                        );
                     }
-                    lines.push("    RET");
+                    plan9::op0(lines, "RET");
                 }
             },
             BrTable { default, targets, .. } => {
@@ -646,10 +678,10 @@ fn emit_runtime_lines(
                 }
                 table_dispatch(lines, index, targets.len(), cases);
                 for key in cases {
-                    lines.push(f"table_case_{index}_{key}:");
+                    plan9::label(lines, f"table_case_{index}_{key}");
                     emit_allocated_edge(lines, block.edges[key + 1], base, -1)?;
                 }
-                lines.push(f"table_default_{index}:");
+                plan9::label(lines, f"table_default_{index}");
                 emit_allocated_edge(lines, block.edges[0], base, index + 1)?;
             },
             Jump(_) => emit_allocated_edge(lines, block.edges[0], base, index + 1)?,
@@ -664,9 +696,11 @@ fn emit_runtime_lines(
                         move_operand(lines, src, f"X{i}");
                     }
                 }
-                lines.push(
-                    "    UCOMI" + float_suffix(allocation.function().register_type(left)?)
-                        + " X1, X0",
+                plan9::op2(
+                    lines,
+                    "UCOMI" + float_suffix(allocation.function().register_type(left)?),
+                    "X1",
+                    "X0",
                 );
                 let jump = match cc {
                     Equal => "JEQ",
@@ -675,35 +709,41 @@ fn emit_runtime_lines(
                     LessEqual => "JLS",
                 };
                 if cc == ir::FloatCC::NotEqual {
-                    lines.push(f"    JPS edge_yes{index}");
+                    plan9::op1(lines, "JPS", f"edge_yes{index}");
                 } else {
-                    lines.push(f"    JPS edge_no{index}");
+                    plan9::op1(lines, "JPS", f"edge_no{index}");
                 }
-                lines.push("    " + jump + f" edge_yes{index}");
-                lines.push(f"edge_no{index}:");
+                plan9::op1(lines, jump, f"edge_yes{index}");
+                plan9::label(lines, f"edge_no{index}");
                 emit_allocated_edge(lines, block.edges[1], base, -1)?;
-                lines.push(f"edge_yes{index}:");
+                plan9::label(lines, f"edge_yes{index}");
                 emit_allocated_edge(lines, block.edges[0], base, index + 1)?;
             },
             CompareBranch { cc, left, right, .. } => {
                 let a = block.terminator_operands[0].location;
                 let b = compare_rhs(right, function, locals, block.terminator_operands, base)?;
                 move_operand(lines, place_at(a, base), "AX");
-                lines.push(
-                    "    " + compare_width(allocation.function().register_type(left)?) + " AX, " + b,
+                plan9::op2(
+                    lines,
+                    compare_width(allocation.function().register_type(left)?),
+                    "AX",
+                    b,
                 );
-                lines.push("    " + branch_opcode(cc) + f" edge_yes{index}");
+                plan9::op1(lines, branch_opcode(cc), f"edge_yes{index}");
                 emit_allocated_edge(lines, block.edges[1], base, -1)?;
-                lines.push(f"edge_yes{index}:");
+                plan9::label(lines, f"edge_yes{index}");
                 emit_allocated_edge(lines, block.edges[0], base, index + 1)?;
             },
             Branch { .. } => {
-                lines.push(
-                    "    CMPQ " + place_at(block.terminator_operands[0].location, base) + ", $0",
+                plan9::op2(
+                    lines,
+                    "CMPQ",
+                    place_at(block.terminator_operands[0].location, base),
+                    "$0",
                 );
-                lines.push(f"    JNE edge_yes{index}");
+                plan9::op1(lines, "JNE", f"edge_yes{index}");
                 emit_allocated_edge(lines, block.edges[1], base, -1)?;
-                lines.push(f"edge_yes{index}:");
+                plan9::label(lines, f"edge_yes{index}");
                 emit_allocated_edge(lines, block.edges[0], base, index + 1)?;
             },
         }
@@ -889,7 +929,7 @@ fn compare_rhs(
     Ok(
         match input {
             Immediate(k) => f"${k}",
-            Local(slot) => f"{locals+f.stack_descriptor(slot)?.offset}(SP)",
+            Local(slot) => plan9::memory(locals + f.stack_descriptor(slot)?.offset, "SP"),
             Value(_) => place_at(operands[1].location, base),
         },
     )

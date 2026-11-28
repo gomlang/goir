@@ -1,5 +1,6 @@
 package arm64;
 
+use module::plan9;
 use ecosystem::goir as ir;
 use module::regalloc;
 use module::mach;
@@ -62,10 +63,10 @@ fn emit_call(
         return Ok(())
     }
     let (sig, dest, results) = match inst.instruction {
-        Call { target, .. } => (target.signature(), "·" + target.name() + "(SB)", args.len()),
+        Call { target, .. } => (target.signature(), plan9::symbol(target.name()), args.len()),
         CallIndirect { signature, closure: true, .. } => (
             abi::closure_bridge_signature(signature)?,
-            "·" + abi::closure_bridge(source, signature)? + "(SB)",
+            plan9::symbol(abi::closure_bridge(source, signature)?),
             args.len() + 1,
         ),
         CallIndirect { signature, .. } => {
@@ -78,12 +79,12 @@ fn emit_call(
     for i in 0..layout.parameters.len() {
         let slot = layout.parameters[i];
         move_bits(lines, place(inst.operands[i].location, frame.spills), "R10");
-        lines.push("    " + abi_opcode(slot.ty) + f" R10, {8+slot.offset}(RSP)");
+        plan9::op2(lines, abi_opcode(slot.ty), "R10", plan9::memory(8 + slot.offset, "RSP"));
     }
-    lines.push("    CALL " + dest);
+    plan9::op1(lines, "CALL", dest);
     for i in 0..layout.results.len() {
         let slot = layout.results[i];
-        lines.push("    " + abi_opcode(slot.ty) + f" {8+slot.offset}(RSP), R10");
+        plan9::op2(lines, abi_opcode(slot.ty), plan9::memory(8 + slot.offset, "RSP"), "R10");
         move_bits(lines, "R10", place(inst.operands[results + i].location, frame.spills));
     }
     Ok(())
@@ -108,7 +109,7 @@ fn emit_instruction(
     let source = function.source();
     match inst.instruction {
         Immediate { value, .. } | FloatImmediate { bits: value, .. } => {
-            lines.push(f"    MOVD ${value}, R10");
+            plan9::op2(lines, "MOVD", f"${value}", "R10");
             move_bits(lines, "R10", dst);
         },
         Binary { dst: reg, op, .. } => arithmetic(
@@ -129,19 +130,19 @@ fn emit_instruction(
                 value_reg(lines, list, 0, frame),
                 value_reg(lines, list, 1, frame),
             );
-            lines.push("    CSET " + cc_name(cc) + ", " + dst);
+            plan9::op2(lines, "CSET", cc_name(cc), dst);
         },
         Select { .. } | FloatSelect { .. } => {
             let cond = value_reg(lines, list, 0, frame);
             let a = value_reg(lines, list, 1, frame);
             let b = value_reg(lines, list, 2, frame);
-            lines.push(f"    CMP $0, {cond}");
+            plan9::op2(lines, "CMP", "$0", cond);
             let opcode = if dst.starts_with("F") {
                 "FCSEL" + precision(function.register_type(list[1].operand.reg)?)
             } else {
                 "CSEL"
             };
-            lines.push(f"    {opcode} NE, {a}, {b}, {dst}");
+            plan9::op4(lines, opcode, "NE", a, b, dst);
         },
         FloatBinary { dst: reg, op, .. } => float_binary(
             lines,
@@ -155,9 +156,9 @@ fn emit_instruction(
         FloatCompare { cc, left, .. } => {
             let a = value_reg(lines, list, 0, frame);
             let b = value_reg(lines, list, 1, frame);
-            lines.push("    FCMP" + precision(function.register_type(left)?) + f" {b}, {a}");
+            plan9::op2(lines, "FCMP" + precision(function.register_type(left)?), b, a);
             let cond = float_condition(cc);
-            lines.push(f"    CSET {cond}, {dst}");
+            plan9::op2(lines, "CSET", cond, dst);
         },
         FloatUnary { op, dst: reg, .. } => float_unary(
             lines,
@@ -185,32 +186,41 @@ fn emit_instruction(
         ),
         StackLoad { slot, .. } => move_bits(
             lines,
-            f"{frame.locals + source.stack_descriptor(slot)?.offset}(RSP)",
+            plan9::memory(frame.locals + source.stack_descriptor(slot)?.offset, "RSP"),
             dst,
         ),
         StackStore { slot, .. } => {
             let a = value_reg(lines, list, 0, frame);
-            move_bits(lines, a, f"{frame.locals + source.stack_descriptor(slot)?.offset}(RSP)");
+            move_bits(
+                lines,
+                a,
+                plan9::memory(frame.locals + source.stack_descriptor(slot)?.offset, "RSP"),
+            );
         },
-        StackAddress { slot, offset, .. } => lines.push(
-            f"    ADD ${frame.locals + source.stack_descriptor(slot)?.offset + offset.to_isize()}, RSP, {dst}",
+        StackAddress { slot, offset, .. } => plan9::op3(
+            lines,
+            "ADD",
+            f"${frame.locals + source.stack_descriptor(slot)?.offset + offset.to_isize()}",
+            "RSP",
+            dst,
         ),
-        GlobalAddress { id, .. } => lines.push("    MOVD $·" + id.name() + "(SB), " + dst),
-        FunctionAddr { target, .. } => lines.push(
-            "    MOVD $"
+        GlobalAddress { id, .. } => plan9::op2(lines, "MOVD", "$" + plan9::symbol(id.name()), dst),
+        FunctionAddr { target, .. } => plan9::op2(
+            lines,
+            "MOVD",
+            "$"
                 + (match internal {
                     Some(ctx) => ctx.symbol(target.name()),
-                    None => "·" + target.name() + "(SB)",
-                })
-                + ", "
-                + dst,
+                    None => plan9::symbol(target.name()),
+                }),
+            dst,
         ),
         EffectiveAddress { address, .. } => {
             let ptr = indexed_base(lines, list, frame, address);
             if address.displacement == 0 {
                 move_bits(lines, ptr, dst);
             } else {
-                lines.push(f"    ADD ${address.displacement}, {ptr}, {dst}");
+                plan9::op3(lines, "ADD", f"${address.displacement}", ptr, dst);
             }
         },
         Load { dst: reg, address, width, ext } => {
@@ -219,75 +229,85 @@ fn emit_instruction(
             let ty = function.register_type(reg)?;
             let signed = ext == ir::MemExtend::Signed
                 || (ext == ir::MemExtend::Exact && ty.integer_width() != 0);
-            lines.push("    " + memory_opcode(width, signed) + f" {offset}({ptr}), R13");
+            plan9::op2(
+                lines,
+                memory_opcode(width, signed),
+                plan9::memory(offset.to_isize(), ptr),
+                "R13",
+            );
             if ty == ir::Type::Bool {
-                lines.push("    CMP $0, R13");
-                lines.push("    CSET NE, R13");
+                plan9::op2(lines, "CMP", "$0", "R13");
+                plan9::op2(lines, "CSET", "NE", "R13");
             }
             move_bits(lines, "R13", dst);
         },
         Safepoint => {
-            lines.push("    MOVD 16(g), R10");
-            lines.push("    MOVD $-1314, R11");
-            lines.push("    CMP R10, R11");
-            lines.push(f"    BNE goir_poll_done{label}");
-            lines.push(f"    CALL ·goirPoll_{source.name()}(SB)");
-            lines.push(f"goir_poll_done{label}:");
+            plan9::op2(lines, "MOVD", "16(g)", "R10");
+            plan9::op2(lines, "MOVD", "$-1314", "R11");
+            plan9::op2(lines, "CMP", "R10", "R11");
+            plan9::op1(lines, "BNE", f"goir_poll_done{label}");
+            plan9::op1(lines, "CALL", f"·goirPoll_{source.name()}(SB)");
+            plan9::label(lines, f"goir_poll_done{label}");
         },
         StoreGcRef { offset, .. } => {
             move_bits(lines, place(list[0].location, frame.spills), "R10");
             move_bits(lines, place(list[1].location, frame.spills), "R11");
-            lines.push(f"    ADD ${offset}, R10, R10");
-            lines.push("    PCDATA $PCDATA_UnsafePoint, $-2");
-            lines.push("    MOVWU runtime·writeBarrier(SB), R12");
-            lines.push(f"    CBNZ R12, gc_slow{label}");
-            lines.push("    MOVD R11, (R10)");
-            lines.push(f"    B gc_done{label}");
-            lines.push(f"gc_slow{label}:");
-            lines.push("    MOVD R10, 8(RSP)");
-            lines.push("    MOVD R11, 16(RSP)");
-            lines.push("    PCDATA $PCDATA_UnsafePoint, $-1");
-            lines.push(f"    CALL ·goirStoreGcRef_{source.name()}(SB)");
-            lines.push(f"gc_done{label}:");
-            lines.push("    PCDATA $PCDATA_UnsafePoint, $-1");
+            plan9::op3(lines, "ADD", f"${offset}", "R10", "R10");
+            plan9::op2(lines, "PCDATA", "$PCDATA_UnsafePoint", "$-2");
+            plan9::op2(lines, "MOVWU", "runtime·writeBarrier(SB)", "R12");
+            plan9::op2(lines, "CBNZ", "R12", f"gc_slow{label}");
+            plan9::op2(lines, "MOVD", "R11", "(R10)");
+            plan9::op1(lines, "B", f"gc_done{label}");
+            plan9::label(lines, f"gc_slow{label}");
+            plan9::op2(lines, "MOVD", "R10", "8(RSP)");
+            plan9::op2(lines, "MOVD", "R11", "16(RSP)");
+            plan9::op2(lines, "PCDATA", "$PCDATA_UnsafePoint", "$-1");
+            plan9::op1(lines, "CALL", f"·goirStoreGcRef_{source.name()}(SB)");
+            plan9::label(lines, f"gc_done{label}");
+            plan9::op2(lines, "PCDATA", "$PCDATA_UnsafePoint", "$-1");
         },
         Store { address, width, .. } => {
             let ptr = indexed_base(lines, list, frame, address);
             let offset = address.displacement;
             let value = value_reg(lines, list, list.len() - 1, frame);
             move_bits(lines, value, "R13");
-            lines.push("    " + memory_opcode(width, false) + f" R13, {offset}({ptr})");
+            plan9::op2(
+                lines,
+                memory_opcode(width, false),
+                "R13",
+                plan9::memory(offset.to_isize(), ptr),
+            );
         },
         Bulk { fill, .. } => {
             for i in 0..3 {
                 move_bits(lines, place(list[i].location, frame.spills), f"R{10+i}");
             }
-            lines.push(f"    CBZ R12, bulk_done{label}");
-            lines.push(f"    TBZ $63, R12, bulk_start{label}");
-            lines.push("    UNDEF");
-            lines.push(f"bulk_start{label}:");
+            plan9::op2(lines, "CBZ", "R12", f"bulk_done{label}");
+            plan9::op3(lines, "TBZ", "$63", "R12", f"bulk_start{label}");
+            plan9::op0(lines, "UNDEF");
+            plan9::label(lines, f"bulk_start{label}");
             if !fill {
-                lines.push("    CMP R11, R10");
-                lines.push(f"    BLS bulk_forward{label}");
-                lines.push("    ADD R12, R10, R10");
-                lines.push("    ADD R12, R11, R11");
-                lines.push(f"bulk_reverse{label}:");
-                lines.push("    MOVBU.W -1(R11), R13");
-                lines.push("    MOVB.W R13, -1(R10)");
-                lines.push("    SUBS $1, R12, R12");
-                lines.push(f"    BNE bulk_reverse{label}");
-                lines.push(f"    B bulk_done{label}");
+                plan9::op2(lines, "CMP", "R11", "R10");
+                plan9::op1(lines, "BLS", f"bulk_forward{label}");
+                plan9::op3(lines, "ADD", "R12", "R10", "R10");
+                plan9::op3(lines, "ADD", "R12", "R11", "R11");
+                plan9::label(lines, f"bulk_reverse{label}");
+                plan9::op2(lines, "MOVBU.W", "-1(R11)", "R13");
+                plan9::op2(lines, "MOVB.W", "R13", "-1(R10)");
+                plan9::op3(lines, "SUBS", "$1", "R12", "R12");
+                plan9::op1(lines, "BNE", f"bulk_reverse{label}");
+                plan9::op1(lines, "B", f"bulk_done{label}");
             }
-            lines.push(f"bulk_forward{label}:");
+            plan9::label(lines, f"bulk_forward{label}");
             if fill {
-                lines.push("    MOVB.P R11, 1(R10)");
+                plan9::op2(lines, "MOVB.P", "R11", "1(R10)");
             } else {
-                lines.push("    MOVBU.P 1(R11), R13");
-                lines.push("    MOVB.P R13, 1(R10)");
+                plan9::op2(lines, "MOVBU.P", "1(R11)", "R13");
+                plan9::op2(lines, "MOVB.P", "R13", "1(R10)");
             }
-            lines.push("    SUBS $1, R12, R12");
-            lines.push(f"    BNE bulk_forward{label}");
-            lines.push(f"bulk_done{label}:");
+            plan9::op3(lines, "SUBS", "$1", "R12", "R12");
+            plan9::op1(lines, "BNE", f"bulk_forward{label}");
+            plan9::label(lines, f"bulk_done{label}");
         },
         Call { arguments, .. } | CallIndirect { arguments, .. } => emit_call(
             lines,
@@ -337,7 +357,7 @@ fn indexed_base(lines: Vec[string], list: Vec[regalloc::Binding], frame: Frame, 
     let ptr = value_reg(lines, list, 0, frame);
     if addr.index.is_some() {
         let idx = value_reg(lines, list, 1, frame);
-        lines.push(f"    ADD {idx}<<{addr.shift}, {ptr}, R14");
+        plan9::op3(lines, "ADD", f"{idx}<<{addr.shift}", ptr, "R14");
         return "R14"
     }
     ptr

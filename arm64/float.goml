@@ -1,19 +1,20 @@
 package arm64;
 
+use module::plan9;
 use ecosystem::goir as ir;
 
 fn canonical_nan(lines: Vec[string], ty: ir::Type, dst: string, label: isize) -> () {
     let suffix = precision(ty);
-    lines.push(f"    FCMP{suffix} {dst}, {dst}");
-    lines.push(f"    BVC nan_done{label}");
+    plan9::op2(lines, f"FCMP{suffix}", dst, dst);
+    plan9::op1(lines, "BVC", f"nan_done{label}");
     let bits: i64 = if ty == ir::Type::F32 {
         0x7fc00000
     } else {
         0x7ff8000000000000
     };
-    lines.push(f"    MOVD ${bits}, R14");
-    lines.push(f"    FMOVD R14, {dst}");
-    lines.push(f"nan_done{label}:");
+    plan9::op2(lines, "MOVD", f"${bits}", "R14");
+    plan9::op2(lines, "FMOVD", "R14", dst);
+    plan9::label(lines, f"nan_done{label}");
 }
 
 fn float_binary(
@@ -33,7 +34,7 @@ fn float_binary(
         Fmin => "FMIN",
         Fmax => "FMAX",
     };
-    lines.push("    " + opcode + precision(ty) + f" {b}, {a}, {dst}");
+    plan9::op3(lines, opcode + precision(ty), b, a, dst);
     if op == ir::FloatOp::Fmin || op == ir::FloatOp::Fmax {
         canonical_nan(lines, ty, dst, label);
     }
@@ -60,13 +61,13 @@ fn float_unary(
     match op {
         Ceil | Floor | Trunc | Nearest => {
             move_bits(lines, a, dst);
-            lines.push(f"    FCMP{suffix} {dst}, {dst}");
-            lines.push(f"    BVS round_done{label}");
-            lines.push(f"    {opcode}{suffix} {dst}, {dst}");
-            lines.push(f"round_done{label}:");
+            plan9::op2(lines, f"FCMP{suffix}", dst, dst);
+            plan9::op1(lines, "BVS", f"round_done{label}");
+            plan9::op2(lines, f"{opcode}{suffix}", dst, dst);
+            plan9::label(lines, f"round_done{label}");
         },
         _ => {
-            lines.push(f"    {opcode}{suffix} {a}, {dst}");
+            plan9::op2(lines, f"{opcode}{suffix}", a, dst);
             if op == ir::FloatUnaryOp::Sqrt {
                 canonical_nan(lines, ty, dst, label);
             }
@@ -85,7 +86,7 @@ fn float_integer(
     label: isize,
 ) -> () {
     if ty == ir::Type::F32 {
-        lines.push(f"    FCVTSD {src}, F12");
+        plan9::op2(lines, "FCVTSD", src, "F12");
     } else {
         move_bits(lines, src, "F12");
     }
@@ -120,21 +121,21 @@ fn float_integer(
         ],
     );
     for (value, cc, side) in limits {
-        lines.push(f"    MOVD ${float64_to_bits(value).to_i64()}, R14");
-        lines.push("    FMOVD R14, F13");
-        lines.push("    FCMPD F13, F12");
+        plan9::op2(lines, "MOVD", f"${float64_to_bits(value).to_i64()}", "R14");
+        plan9::op2(lines, "FMOVD", "R14", "F13");
+        plan9::op2(lines, "FCMPD", "F13", "F12");
         if side == "high" {
-            lines.push(f"    BVS cvt_nan{label}");
+            plan9::op1(lines, "BVS", f"cvt_nan{label}");
         }
-        lines.push(f"    B{cc} cvt_{side}{label}");
+        plan9::op1(lines, f"B{cc}", f"cvt_{side}{label}");
     }
     let opcode = if signed {
         "FCVTZSD"
     } else {
         "FCVTZUD"
     };
-    lines.push(f"    {opcode} F12, {dst}");
-    lines.push(f"    B cvt_done{label}");
+    plan9::op2(lines, opcode, "F12", dst);
+    plan9::op1(lines, "B", f"cvt_done{label}");
     let ones: u64 = 0xffffffffffffffff;
     let mask = ones >> (64 - width).to_isize();
     let maximum = if signed {
@@ -147,25 +148,23 @@ fn float_integer(
     } else {
         0
     };
-    lines.push(f"cvt_high{label}:");
+    plan9::label(lines, f"cvt_high{label}");
     if !trapping {
-        lines.push(f"    MOVD ${maximum}, {dst}");
-        lines.push(f"    B cvt_done{label}");
+        plan9::op2(lines, "MOVD", f"${maximum}", dst);
+        plan9::op1(lines, "B", f"cvt_done{label}");
     }
-    lines.push(f"cvt_low{label}:");
+    plan9::label(lines, f"cvt_low{label}");
     if !trapping {
-        lines.push(f"    MOVD ${minimum}, {dst}");
-        lines.push(f"    B cvt_done{label}");
+        plan9::op2(lines, "MOVD", f"${minimum}", dst);
+        plan9::op1(lines, "B", f"cvt_done{label}");
     }
-    lines.push(f"cvt_nan{label}:");
-    lines.push(
-        if trapping {
-            "    UNDEF"
-        } else {
-            f"    MOVD ZR, {dst}"
-        },
-    );
-    lines.push(f"cvt_done{label}:");
+    plan9::label(lines, f"cvt_nan{label}");
+    if trapping {
+        plan9::op0(lines, "UNDEF")
+    } else {
+        plan9::op2(lines, "MOVD", "ZR", dst)
+    }
+    plan9::label(lines, f"cvt_done{label}");
     normalize(lines, target, dst);
 }
 
@@ -179,8 +178,8 @@ fn convert(
     label: isize,
 ) -> () {
     match op {
-        FloatPromote => lines.push(f"    FCVTSD {src}, {dst}"),
-        FloatDemote => lines.push(f"    FCVTDS {src}, {dst}"),
+        FloatPromote => plan9::op2(lines, "FCVTSD", src, dst),
+        FloatDemote => plan9::op2(lines, "FCVTDS", src, dst),
         Bitcast => {
             move_bits(lines, src, dst);
             if !target.is_float() {
@@ -196,7 +195,7 @@ fn convert(
             } else {
                 "UCVTF"
             };
-            lines.push("    " + opcode + precision(target) + f" {source}, {dst}");
+            plan9::op2(lines, opcode + precision(target), source, dst);
         },
         FloatToSintSat(t) => float_integer(lines, ty, t, true, false, src, dst, label),
         FloatToUintSat(t) => float_integer(lines, ty, t, false, false, src, dst, label),

@@ -1,0 +1,48 @@
+package plan9;
+
+/// Emit Go assembler instructions with operands in their target-specific order.
+pub fn op0(lines: Vec[string], opcode: string) -> () {
+    lines.push(f"    {opcode}");
+}
+
+pub fn op1(lines: Vec[string], opcode: string, a: string) -> () {
+    lines.push(f"    {opcode} {a}");
+}
+
+pub fn op2(lines: Vec[string], opcode: string, a: string, b: string) -> () {
+    lines.push(f"    {opcode} {a}, {b}");
+}
+
+pub fn op3(lines: Vec[string], opcode: string, a: string, b: string, c: string) -> () {
+    lines.push(f"    {opcode} {a}, {b}, {c}");
+}
+
+pub fn op4(lines: Vec[string], opcode: string, a: string, b: string, c: string, d: string) -> () {
+    lines.push(f"    {opcode} {a}, {b}, {c}, {d}");
+}
+
+pub fn label(lines: Vec[string], name: string) -> () {
+    lines.push(f"{name}:");
+}
+
+pub fn memory(offset: isize, base: string) -> string {
+    f"{offset}({base})"
+}
+
+pub fn symbol(name: string) -> string {
+    f"·{name}(SB)"
+}
+
+pub fn text(
+    lines: Vec[string],
+    name: string,
+    flags: Option[string],
+    frame_bytes: isize,
+    argument_bytes: isize,
+) -> () {
+    let frame = f"${frame_bytes}-{argument_bytes}";
+    match flags {
+        Some(value) => lines.push(f"TEXT {symbol(name)}, {value}, {frame}"),
+        None => lines.push(f"TEXT {symbol(name)}, {frame}"),
+    }
+}

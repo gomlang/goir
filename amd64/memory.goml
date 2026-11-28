@@ -1,5 +1,6 @@
 package amd64;
 
+use module::plan9;
 use ecosystem::goir as ir;
 use module::mach;
 
@@ -12,9 +13,9 @@ fn memory_load(
     dst: string,
 ) -> () {
     if ty == ir::Type::Bool {
-        lines.push(f"    CMPB {address}, $0");
-        lines.push("    SETNE CL");
-        lines.push("    MOVBQZX CL, " + dst);
+        plan9::op2(lines, "CMPB", address, "$0");
+        plan9::op1(lines, "SETNE", "CL");
+        plan9::op2(lines, "MOVBQZX", "CL", dst);
         return
     }
     let signed = ext == ir::MemExtend::Signed
@@ -44,7 +45,7 @@ fn memory_load(
     } else {
         "MOVQ"
     };
-    lines.push(f"    {opcode} {address}, {dst}");
+    plan9::op2(lines, opcode, address, dst);
 }
 
 fn memory_store(lines: Vec[string], width: isize, address: string, src: string) -> () {
@@ -55,12 +56,12 @@ fn memory_store(lines: Vec[string], width: isize, address: string, src: string) 
         4 => "MOVL",
         _ => "MOVQ",
     };
-    lines.push(f"    {opcode} CX, {address}");
+    plan9::op2(lines, opcode, "CX", address);
 }
 
 fn indexed_operand(addr: mach::Address) -> string {
     if addr.index.is_some() {
         return f"{addr.displacement}(AX)(DX*{1<<addr.shift})"
     }
-    f"{addr.displacement}(AX)"
+    plan9::memory(addr.displacement.to_isize(), "AX")
 }

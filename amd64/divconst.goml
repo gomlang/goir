@@ -1,5 +1,6 @@
 package amd64;
 
+use module::plan9;
 use ecosystem::goir as ir;
 use std::math::bits;
 
@@ -17,15 +18,15 @@ fn emit_constant_division(lines: Vec[string], op: ir::BinaryOp, divisor: i64, ty
         divisor.to_u64() & mask
     };
     if ty != ir::Type::I64 {
-        lines.push("    " + integer_move(ty, signed) + " AX, AX");
+        plan9::op2(lines, integer_move(ty, signed), "AX", "AX");
     }
     if signed || remainder {
-        lines.push("    MOVQ AX, X0");
+        plan9::op2(lines, "MOVQ", "AX", "X0");
     }
     if signed {
-        lines.push("    CQO");
-        lines.push("    XORQ DX, AX");
-        lines.push("    SUBQ DX, AX");
+        plan9::op0(lines, "CQO");
+        plan9::op2(lines, "XORQ", "DX", "AX");
+        plan9::op2(lines, "SUBQ", "DX", "AX");
     }
     let k = bits::len64(d) - 1;
     let power = 1.to_u64() << k;
@@ -44,36 +45,36 @@ fn emit_constant_division(lines: Vec[string], op: ir::BinaryOp, divisor: i64, ty
             base + 1
         };
         if add {
-            lines.push("    MOVQ AX, X1");
+            plan9::op2(lines, "MOVQ", "AX", "X1");
         }
-        lines.push("    MOVQ $" + m.to_i64().to_string() + ", CX");
-        lines.push("    MULQ CX");
+        plan9::op2(lines, "MOVQ", f"${m.to_i64()}", "CX");
+        plan9::op1(lines, "MULQ", "CX");
         if add {
-            lines.push("    MOVQ X1, AX");
-            lines.push("    SUBQ DX, AX");
-            lines.push("    SHRQ $1, AX");
-            lines.push("    ADDQ AX, DX");
+            plan9::op2(lines, "MOVQ", "X1", "AX");
+            plan9::op2(lines, "SUBQ", "DX", "AX");
+            plan9::op2(lines, "SHRQ", "$1", "AX");
+            plan9::op2(lines, "ADDQ", "AX", "DX");
         }
-        lines.push("    MOVQ DX, AX");
+        plan9::op2(lines, "MOVQ", "DX", "AX");
     }
     if k > 0 {
-        lines.push(f"    SHRQ ${k}, AX");
+        plan9::op2(lines, "SHRQ", f"${k}", "AX");
     }
     if signed {
-        lines.push("    MOVQ X0, CX");
-        lines.push("    SARQ $63, CX");
+        plan9::op2(lines, "MOVQ", "X0", "CX");
+        plan9::op2(lines, "SARQ", "$63", "CX");
         if negative {
-            lines.push("    NOTQ CX");
+            plan9::op1(lines, "NOTQ", "CX");
         }
-        lines.push("    XORQ CX, AX");
-        lines.push("    SUBQ CX, AX");
+        plan9::op2(lines, "XORQ", "CX", "AX");
+        plan9::op2(lines, "SUBQ", "CX", "AX");
     }
     if remainder {
-        lines.push("    MOVQ $" + divisor.to_string() + ", CX");
-        lines.push("    IMULQ CX, AX");
-        lines.push("    MOVQ X0, CX");
-        lines.push("    SUBQ AX, CX");
-        lines.push("    MOVQ CX, AX");
+        plan9::op2(lines, "MOVQ", f"${divisor}", "CX");
+        plan9::op2(lines, "IMULQ", "CX", "AX");
+        plan9::op2(lines, "MOVQ", "X0", "CX");
+        plan9::op2(lines, "SUBQ", "AX", "CX");
+        plan9::op2(lines, "MOVQ", "CX", "AX");
     }
     normalize_small(lines, ty, "AX");
 }

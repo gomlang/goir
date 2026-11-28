@@ -1,5 +1,6 @@
 package arm64;
 
+use module::plan9;
 use ecosystem::goir as ir;
 use module::abi;
 use module::mach;
@@ -8,23 +9,23 @@ use module::regalloc;
 fn transfer(lines: Vec[string], edge: regalloc::AllocatedEdge, frame: Frame, next: isize) -> () {
     edits(lines, edge.edits, frame.spills);
     if edge.edge.target != next {
-        lines.push(f"    B block{edge.edge.target}");
+        plan9::op1(lines, "B", f"block{edge.edge.target}");
     }
 }
 
 fn branch_table(lines: Vec[string], block: isize, cases: Vec[isize], start: isize, end: isize) -> () {
     if start >= end {
-        lines.push(f"    B table_default{block}");
+        plan9::op1(lines, "B", f"table_default{block}");
         return
     }
     let mid = start + (end - start) / 2;
     let key = cases[mid];
-    lines.push(f"    CMP ${key}, R10");
-    lines.push(f"    BEQ table_{block}_{key}");
+    plan9::op2(lines, "CMP", f"${key}", "R10");
+    plan9::op1(lines, "BEQ", f"table_{block}_{key}");
     if mid > start {
-        lines.push(f"    BLO table_left_{block}_{key}");
+        plan9::op1(lines, "BLO", f"table_left_{block}_{key}");
         branch_table(lines, block, cases, mid + 1, end);
-        lines.push(f"table_left_{block}_{key}:");
+        plan9::label(lines, f"table_left_{block}_{key}");
         branch_table(lines, block, cases, start, mid);
     } else {
         branch_table(lines, block, cases, mid + 1, end);
@@ -79,32 +80,36 @@ pub fn emit_runtime_function(
         lines.push(out.args.assembly(args_symbol)?);
         lines.push(out.locals.assembly(locals_symbol)?);
     }
-    let flags = if machine.preserves_call_lanes() {
+    let flags: Option[string] = if machine.preserves_call_lanes() {
         lines.push("#ifndef RODATA\n#include \"textflag.h\"\n#endif");
-        "NOSPLIT, "
+        Some("NOSPLIT")
     } else {
-        ""
+        None
     };
     match internal {
         Some(ctx) => ctx.entry(lines, source, frame_bytes),
-        None => lines.push(f"TEXT ·{name}(SB), {flags}${frame_bytes}-{plan.argument_bytes}"),
+        None => plan9::text(lines, name, flags, frame_bytes, plan.argument_bytes),
     }
     if maps.is_some() {
-        lines.push(f"    FUNCDATA $FUNCDATA_ArgsPointerMaps, {args_symbol}<>(SB)");
-        lines.push(f"    FUNCDATA $FUNCDATA_LocalsPointerMaps, {locals_symbol}<>(SB)");
+        plan9::op2(lines, "FUNCDATA", "$FUNCDATA_ArgsPointerMaps", f"{args_symbol}<>(SB)");
+        plan9::op2(lines, "FUNCDATA", "$FUNCDATA_LocalsPointerMaps", f"{locals_symbol}<>(SB)");
     } else {
-        lines.push("    NO_LOCAL_POINTERS");
+        plan9::op0(lines, "NO_LOCAL_POINTERS");
     }
     for i in 0..saved.len() {
-        move_bits(lines, place(regalloc::Location::Register(saved[i]), 0), f"{saved_base+i*8}(RSP)");
+        move_bits(
+            lines,
+            place(regalloc::Location::Register(saved[i]), 0),
+            plan9::memory(saved_base + i * 8, "RSP"),
+        );
     }
     for word in 0..((source.local_bytes() + 7) / 8) {
-        lines.push(f"    MOVD ZR, {locals + word*8}(RSP)");
+        plan9::op2(lines, "MOVD", "ZR", plan9::memory(locals + word * 8, "RSP"));
     }
     let original = machine.blocks();
     for i in 0..plan.parameters.len() {
         let slot = plan.parameters[i];
-        lines.push("    " + abi_opcode(slot.ty) + f" p{i}+{slot.offset}(FP), R10");
+        plan9::op2(lines, abi_opcode(slot.ty), f"p{i}+{slot.offset}(FP)", "R10");
         move_bits(lines, "R10", place(allocation.location(original[0].parameters[i])?, spills));
     }
     let mut label = 0;
@@ -112,12 +117,12 @@ pub fn emit_runtime_function(
     let mut division = false;
     for block in allocation.blocks() {
         let n = block.index;
-        lines.push(f"block{n}:");
+        plan9::label(lines, f"block{n}");
         for pos in 0..block.instructions.len() {
             if let Some(out) = maps {
                 let row = out.points[n][pos];
                 if row >= 0 {
-                    lines.push(f"    PCDATA $PCDATA_StackMapIndex, ${row}");
+                    plan9::op2(lines, "PCDATA", "$PCDATA_StackMapIndex", f"${row}");
                 }
             }
             let start = lines.len();
@@ -149,33 +154,31 @@ pub fn emit_runtime_function(
                             place(block.terminator_operands[i].location, spills),
                             "R10",
                         );
-                        lines.push("    " + abi_opcode(slot.ty) + f" R10, r{i}+{slot.offset}(FP)");
+                        plan9::op2(lines, abi_opcode(slot.ty), "R10", f"r{i}+{slot.offset}(FP)");
                     }
                     for i in 0..saved.len() {
                         move_bits(
                             lines,
-                            f"{saved_base+i*8}(RSP)",
+                            plan9::memory(saved_base + i * 8, "RSP"),
                             place(regalloc::Location::Register(saved[i]), 0),
                         );
                     }
-                    lines.push("    RET");
+                    plan9::op0(lines, "RET");
                 }
             },
-            Trap(_) => lines.push("    UNDEF"),
+            Trap(_) => plan9::op0(lines, "UNDEF"),
             Jump(_) => transfer(lines, block.edges[0], frame, n + 1),
             Branch { .. } | CompareBranch { .. } | FloatCompareBranch { .. } => {
                 match term {
                     Branch { .. } => {
                         let cond = value_reg(lines, block.terminator_operands, 0, frame);
-                        lines.push(f"    CBNZ {cond}, edge_yes{n}");
+                        plan9::op2(lines, "CBNZ", cond, f"edge_yes{n}");
                     },
                     FloatCompareBranch { cc, left, .. } => {
                         let a = value_reg(lines, block.terminator_operands, 0, frame);
                         let b = value_reg(lines, block.terminator_operands, 1, frame);
-                        lines.push(
-                            "    FCMP" + precision(machine.register_type(left)?) + f" {b}, {a}",
-                        );
-                        lines.push("    B" + float_condition(cc) + f" edge_yes{n}");
+                        plan9::op2(lines, "FCMP" + precision(machine.register_type(left)?), b, a);
+                        plan9::op1(lines, "B" + float_condition(cc), f"edge_yes{n}");
                     },
                     CompareBranch { cc, left, .. } => {
                         int_compare(
@@ -185,12 +188,12 @@ pub fn emit_runtime_function(
                             value_reg(lines, block.terminator_operands, 0, frame),
                             value_reg(lines, block.terminator_operands, 1, frame),
                         );
-                        lines.push("    B" + cc_name(cc) + f" edge_yes{n}");
+                        plan9::op1(lines, "B" + cc_name(cc), f"edge_yes{n}");
                     },
                     _ => (),
                 }
                 transfer(lines, block.edges[1], frame, -1);
-                lines.push(f"edge_yes{n}:");
+                plan9::label(lines, f"edge_yes{n}");
                 transfer(lines, block.edges[0], frame, n + 1);
             },
             BrTable { default, targets, .. } => {
@@ -203,10 +206,10 @@ pub fn emit_runtime_function(
                 }
                 branch_table(lines, n, cases, 0, cases.len());
                 for i in cases {
-                    lines.push(f"table_{n}_{i}:");
+                    plan9::label(lines, f"table_{n}_{i}");
                     transfer(lines, block.edges[i + 1], frame, -1);
                 }
-                lines.push(f"table_default{n}:");
+                plan9::label(lines, f"table_default{n}");
                 transfer(lines, block.edges[0], frame, n + 1);
             },
         }
