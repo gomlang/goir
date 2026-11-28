@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run v0.1.62 stdlib and compiler test packages through the native ANF backend."""
+"""Run the release stdlib and compiler test packages through the native ANF backend."""
 
 import argparse
 import contextlib
@@ -15,7 +15,7 @@ import shutil
 import subprocess
 import tempfile
 
-from bootstrap import prepare_driver
+from bootstrap import RELEASE, WORLD, prepare_driver
 
 HERE = Path(__file__).resolve().parent
 SUITES = {"stdlib": "lib/std", "compiler": "gomlc"}
@@ -178,7 +178,7 @@ def run_package(project, compiler, stage, package, link, inputs, expected, args)
             environment["GOML_TEST_GOML"] = tool
         environment.setdefault("GOML_TEST_GOMLC", str(compiler))
         environment.setdefault("GOML_TEST_COMPILER_WORLD",
-                               str(compiler.parents[1] / "lib/compiler/compiler-world-v2.gaf"))
+                               str(compiler.parents[1] / "lib/compiler" / WORLD))
         passed = 0
         failed = []
         ignored = 0
@@ -224,8 +224,8 @@ def main():
     stage = args.output.resolve()
     stage.mkdir(parents=True, exist_ok=True)
     root = args.compiler_source.resolve()
-    if (root / "VERSION").read_text().strip() != "0.1.62":
-        parser.error("expected GoML v0.1.62 source")
+    if (root / "VERSION").read_text().strip() != RELEASE:
+        parser.error(f"expected GoML v{RELEASE} source")
     if args.compiler:
         compiler = args.compiler.resolve()
     else:
@@ -249,7 +249,7 @@ def main():
                 all_counts[package] += len(expected)
                 eligible.append((package, project, link, core_inputs(package, deps, roots), expected))
         if dict(sorted(all_counts.items())) != counts[suite]:
-            raise ValueError(f"{suite}: upstream manifest counts differ from the v0.1.62 inventory: {all_counts}")
+            raise ValueError(f"{suite}: upstream manifest counts differ from the v{RELEASE} inventory: {all_counts}")
     if args.package:
         missing = set(args.package)-{p for p, *_ in eligible}
         if missing:

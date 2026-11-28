@@ -13,6 +13,8 @@ import tempfile
 
 adapter = Path(__file__).resolve().parent
 goir = adapter.parents[1]
+RELEASE = "0.1.67"
+WORLD = "compiler-world.gaf"
 
 
 def run(argv, cwd, env=None, **kwargs):
@@ -27,6 +29,8 @@ def copy_source(src, dest):
 
 
 def prepare_driver(source, stage):
+    if (source / "VERSION").read_text().strip() != RELEASE:
+        raise ValueError(f"expected GoML v{RELEASE} source")
     module = stage / "gomlc"
     copy_source(source / "gomlc", module)
     package = module / "goir_native"
@@ -40,15 +44,15 @@ def prepare_driver(source, stage):
     source_text = driver.read_text()
     entry = "    let generated = match go_backend::lower_with_source_names(anf_value) {"
     if source_text.count(entry) != 1:
-        raise RuntimeError("the staged link hook expects GoML v0.1.62")
+        raise RuntimeError(f"the staged link hook expects GoML v{RELEASE}")
     test_entry = "    let generated = match go_backend::lower_tests_with_source_names("
     if source_text.count(test_entry) != 1:
-        raise RuntimeError("the staged test-link hook expects GoML v0.1.62")
+        raise RuntimeError(f"the staged test-link hook expects GoML v{RELEASE}")
     test_driver = source_text.index("fn run_test_link_command(")
     inventory_entry = "    let linked_dependencies = Vec::from_array([world.prelude.core_value]);"
     test_source = source_text[test_driver:]
     if test_source.count(inventory_entry) != 1:
-        raise RuntimeError("the staged inventory hook expects GoML v0.1.62")
+        raise RuntimeError(f"the staged inventory hook expects GoML v{RELEASE}")
     source_text = source_text[:test_driver] + test_source.replace(inventory_entry, '''
     if let Ok(_) = env::var_structured("GOML_NATIVE_ANF_TEST_INVENTORY") {
         if let Err(message) = output_transaction(command.output, || {
@@ -137,8 +141,8 @@ def compare_world(reference_prefix, native_prefix):
     reference = reference_prefix / "lib/compiler"
     rebuilt = native_prefix / "lib/compiler"
     compare_packages("standard library", reference / "build/pkg", rebuilt / "build/pkg")
-    compare_artifact("packed compiler world", reference / "compiler-world-v2.gaf",
-                     rebuilt / "compiler-world-v2.gaf")
+    compare_artifact("packed compiler world", reference / WORLD,
+                     rebuilt / WORLD)
 
 
 def qualify_compiler(compiler, reference, stage):
@@ -173,7 +177,7 @@ fn main() -> () {
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("compiler_source", type=Path, help="matching v0.1.62 GoML checkout")
+    parser.add_argument("compiler_source", type=Path, help=f"matching v{RELEASE} GoML checkout")
     parser.add_argument("--project", type=Path, help="module to compile, defaulting to gomlc itself")
     parser.add_argument("--entry", default="gomlc::cmd::gomlc", help="project command package")
     parser.add_argument("--output", type=Path, default=goir / "_artifact/anf-bootstrap")
