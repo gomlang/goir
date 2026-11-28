@@ -91,8 +91,18 @@ pub fn emit_runtime_function(
         None => plan9::text(lines, name, flags, frame_bytes, plan.argument_bytes),
     }
     if maps.is_some() {
-        plan9::op2(lines, "FUNCDATA", "$FUNCDATA_ArgsPointerMaps", f"{args_symbol}<>(SB)");
-        plan9::op2(lines, "FUNCDATA", "$FUNCDATA_LocalsPointerMaps", f"{locals_symbol}<>(SB)");
+        plan9::op2(
+            lines,
+            "FUNCDATA",
+            "$FUNCDATA_ArgsPointerMaps",
+            plan9::Symbol::FileLocal(args_symbol).operand(),
+        );
+        plan9::op2(
+            lines,
+            "FUNCDATA",
+            "$FUNCDATA_LocalsPointerMaps",
+            plan9::Symbol::FileLocal(locals_symbol).operand(),
+        );
     } else {
         plan9::op0(lines, "NO_LOCAL_POINTERS");
     }
@@ -109,7 +119,7 @@ pub fn emit_runtime_function(
     let original = machine.blocks();
     for i in 0..plan.parameters.len() {
         let slot = plan.parameters[i];
-        plan9::op2(lines, abi_opcode(slot.ty), f"p{i}+{slot.offset}(FP)", "R10");
+        plan9::op2(lines, abi_opcode(slot.ty), plan9::frame_slot(f"p{i}", slot.offset), "R10");
         move_bits(lines, "R10", place(allocation.location(original[0].parameters[i])?, spills));
     }
     let mut label = 0;
@@ -154,7 +164,12 @@ pub fn emit_runtime_function(
                             place(block.terminator_operands[i].location, spills),
                             "R10",
                         );
-                        plan9::op2(lines, abi_opcode(slot.ty), "R10", f"r{i}+{slot.offset}(FP)");
+                        plan9::op2(
+                            lines,
+                            abi_opcode(slot.ty),
+                            "R10",
+                            plan9::frame_slot(f"r{i}", slot.offset),
+                        );
                     }
                     for i in 0..saved.len() {
                         move_bits(

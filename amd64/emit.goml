@@ -316,8 +316,18 @@ fn emit_stack_function(function: ir::Function, header: bool) -> Result[Compiled,
     }
     plan9::text(lines, name, None, frame_bytes, argument_bytes);
     if maps.is_some() {
-        plan9::op2(lines, "FUNCDATA", "$FUNCDATA_ArgsPointerMaps", f"{args_symbol}<>(SB)");
-        plan9::op2(lines, "FUNCDATA", "$FUNCDATA_LocalsPointerMaps", f"{locals_symbol}<>(SB)");
+        plan9::op2(
+            lines,
+            "FUNCDATA",
+            "$FUNCDATA_ArgsPointerMaps",
+            plan9::Symbol::FileLocal(args_symbol).operand(),
+        );
+        plan9::op2(
+            lines,
+            "FUNCDATA",
+            "$FUNCDATA_LocalsPointerMaps",
+            plan9::Symbol::FileLocal(locals_symbol).operand(),
+        );
     } else {
         plan9::op0(lines, "NO_LOCAL_POINTERS");
     }
@@ -326,7 +336,7 @@ fn emit_stack_function(function: ir::Function, header: bool) -> Result[Compiled,
         let slot = plan.parameters[index];
         let offset = slot.offset;
         let opcode = abi_load_opcode(slot.ty);
-        plan9::op2(lines, opcode, f"p{index}+{offset}(FP)", "AX");
+        plan9::op2(lines, opcode, plan9::frame_slot(f"p{index}", offset), "AX");
         save(lines, blocks[0].parameters[index], "AX", base);
     }
     let serial = Ref::new(0);
@@ -357,7 +367,7 @@ fn emit_stack_function(function: ir::Function, header: bool) -> Result[Compiled,
                     let slot = plan.results[position];
                     let offset = slot.offset;
                     let opcode = abi_store_opcode(slot.ty);
-                    plan9::op2(lines, opcode, "AX", f"r{position}+{offset}(FP)");
+                    plan9::op2(lines, opcode, "AX", plan9::frame_slot(f"r{position}", offset));
                 }
                 plan9::op0(lines, "RET");
             },

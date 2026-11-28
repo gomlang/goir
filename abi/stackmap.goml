@@ -1,5 +1,6 @@
 package abi;
 
+use module::plan9;
 use ecosystem::goir::{Error, ErrorKind, error};
 
 pub struct StackMap {
@@ -43,19 +44,20 @@ impl StackMap {
             return Err(error(ErrorKind::InvalidState, "missing entry stack bitmap"))
         }
         let count = self.rows.len();
-        let lines = Vec::from_array(
-            [f"DATA {symbol}<>+0(SB)/4, ${count}", f"DATA {symbol}<>+4(SB)/4, ${self.words}"],
-        );
+        let local = plan9::Symbol::FileLocal(symbol);
+        let lines = Vec::new();
+        local.data(lines, 0, 4, count.to_i64());
+        local.data(lines, 4, 4, self.words.to_i64());
         let mut offset = 8;
         for row in self.rows {
             for byte in row {
                 if byte != 0 {
-                    lines.push(f"DATA {symbol}<>+{offset}(SB)/1, ${byte}");
+                    local.data(lines, offset, 1, byte.to_i64());
                 }
                 offset += 1;
             }
         }
-        lines.push(f"GLOBL {symbol}<>(SB), RODATA|NOPTR, ${offset}");
+        local.globl(lines, "RODATA|NOPTR", offset);
         Ok(lines.join("\n"))
     }
 }

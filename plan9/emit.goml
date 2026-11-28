@@ -29,8 +29,61 @@ pub fn memory(offset: isize, base: string) -> string {
     f"{offset}({base})"
 }
 
+pub enum Symbol {
+    Package(string),
+    FileLocal(string),
+    ABIInternal {
+        prefix: string,
+        name: string,
+    },
+}
+
+impl Symbol {
+    fn spelling(self: Symbol) -> string {
+        match self {
+            Package(name) => f"·{name}",
+            FileLocal(name) => f"{name}<>",
+            ABIInternal { prefix, name } => f"{prefix}·{name}<ABIInternal>",
+        }
+    }
+
+    pub fn operand(self: Symbol) -> string {
+        f"{self.spelling()}(SB)"
+    }
+
+    pub fn text(
+        self: Symbol,
+        lines: Vec[string],
+        flags: Option[string],
+        frame_bytes: isize,
+        argument_bytes: isize,
+    ) -> () {
+        let frame = f"${frame_bytes}-{argument_bytes}";
+        match flags {
+            Some(value) => lines.push(f"TEXT {self.operand()}, {value}, {frame}"),
+            None => lines.push(f"TEXT {self.operand()}, {frame}"),
+        }
+    }
+
+    pub fn data(self: Symbol, lines: Vec[string], offset: isize, width: isize, bits: i64) -> () {
+        lines.push(f"DATA {self.spelling()}+{offset}(SB)/{width}, ${bits}");
+    }
+
+    pub fn globl(self: Symbol, lines: Vec[string], flags: string, size: isize) -> () {
+        lines.push(f"GLOBL {self.operand()}, {flags}, ${size}");
+    }
+}
+
+pub fn frame_slot(name: string, offset: isize) -> string {
+    if offset < 0 {
+        f"{name}{offset}(FP)"
+    } else {
+        f"{name}+{offset}(FP)"
+    }
+}
+
 pub fn symbol(name: string) -> string {
-    f"·{name}(SB)"
+    Symbol::Package(name).operand()
 }
 
 pub fn text(
@@ -40,9 +93,5 @@ pub fn text(
     frame_bytes: isize,
     argument_bytes: isize,
 ) -> () {
-    let frame = f"${frame_bytes}-{argument_bytes}";
-    match flags {
-        Some(value) => lines.push(f"TEXT {symbol(name)}, {value}, {frame}"),
-        None => lines.push(f"TEXT {symbol(name)}, {frame}"),
-    }
+    Symbol::Package(name).text(lines, flags, frame_bytes, argument_bytes)
 }

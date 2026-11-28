@@ -55,7 +55,7 @@ fn emit_bulk(lines: Vec[string], fill: bool, small: Option[isize], name: string,
     plan9::op0(lines, "UD2");
     plan9::label(lines, f"bulk_ok{tag}");
     if fill {
-        plan9::op1(lines, "CALL", f"goirFill_{name}<>(SB)");
+        plan9::op1(lines, "CALL", plan9::Symbol::FileLocal(f"goirFill_{name}").operand());
     } else {
         plan9::op2(lines, "MOVQ", "AX", "0(SP)");
         plan9::op2(lines, "MOVQ", "DX", "8(SP)");
@@ -70,7 +70,12 @@ fn append_fill_routine(lines: Vec[string], function: ir::Function) -> () {
             if let ir::Operation::MemoryFill(_, _, length) = instruction.operation {
                 if function.small_length(length).is_none() {
                     lines.push("#ifndef RODATA\n#include \"textflag.h\"\n#endif");
-                    lines.push(f"TEXT goirFill_{function.name()}<>(SB), NOSPLIT, $0-0");
+                    plan9::Symbol::FileLocal(f"goirFill_{function.name()}").text(
+                        lines,
+                        Some("NOSPLIT"),
+                        0,
+                        0,
+                    );
                     plan9::op2(lines, "MOVQ", "AX", "DI");
                     plan9::op2(lines, "MOVQ", "DX", "AX");
                     lines.push("    REP; STOSB");

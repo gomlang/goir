@@ -1,5 +1,6 @@
 package abi;
 
+use module::plan9;
 use ecosystem::goir as ir;
 
 pub struct InternalContext {
@@ -45,7 +46,7 @@ pub struct InternalMove {
 
 impl InternalContext {
     pub fn symbol(self: InternalContext, name: string) -> string {
-        self.prefix + "·" + name + "<ABIInternal>(SB)"
+        plan9::Symbol::ABIInternal { prefix: self.prefix, name }.operand()
     }
 
     pub fn qualify(self: InternalContext, assembly: string) -> string {
@@ -99,8 +100,8 @@ impl InternalContext {
 
     pub fn stack(self: InternalContext, offset: isize) -> string {
         match self.arch {
-            Amd64 => f"{offset}(SP)",
-            Arm64 => f"{offset+8}(RSP)",
+            Amd64 => plan9::memory(offset, "SP"),
+            Arm64 => plan9::memory(offset + 8, "RSP"),
         }
     }
 
@@ -114,7 +115,7 @@ impl InternalContext {
     pub fn arg_slot(self: InternalContext, loc: InternalLocation, index: isize) -> string {
         match loc {
             Register(r) => r,
-            Stack(n) => f"r{index}+{n}(FP)",
+            Stack(n) => plan9::frame_slot(f"r{index}", n),
         }
     }
 
@@ -234,10 +235,10 @@ impl InternalContext {
             }
         };
         if from != temp {
-            lines.push(f"    {load} {from}, {temp}");
+            plan9::op2(lines, load, from, temp);
         }
         if to != temp {
-            lines.push(f"    {store} {temp}, {to}");
+            plan9::op2(lines, store, temp, to);
         }
     }
 
@@ -289,19 +290,25 @@ impl InternalContext {
         let name = f.name();
         let bytes = plan.frame_bytes;
         lines.push("#ifndef RODATA\n#include \"textflag.h\"\n#endif");
-        lines.push("TEXT " + self.symbol(name) + f", NOSPLIT|NOFRAME, $0-{bytes}");
+        plan9::Symbol::ABIInternal { prefix: self.prefix, name }.text(
+            lines,
+            Some("NOSPLIT|NOFRAME"),
+            0,
+            bytes,
+        );
         for i in 0..plan.parameters.len() {
             if let Register(register) = plan.parameters[i] {
                 let off = plan.spill_offsets[i].unwrap_or(0);
-                self.move_value(lines, register, f"p{i}+{off}(FP)", types[i]);
+                self.move_value(lines, register, plan9::frame_slot(f"p{i}", off), types[i]);
             }
         }
         let jump = match self.arch {
             Amd64 => "JMP",
             Arm64 => "B",
         };
-        lines.push(f"    {jump} goirBody_{name}<>(SB)");
-        lines.push(f"TEXT goirBody_{name}<>(SB), ${frame_bytes}-{bytes}");
+        let body = plan9::Symbol::FileLocal(f"goirBody_{name}");
+        plan9::op1(lines, jump, body.operand());
+        body.text(lines, None, frame_bytes, bytes);
     }
 }
 
@@ -338,8 +345,8 @@ impl InternalContext {
                 let environment = self.arch.closure_register();
                 self.move_value(lines, self.stack(layout.frame_bytes), environment, ir::Type::GcRef);
                 match self.arch {
-                    Amd64 => lines.push(f"    MOVQ ({environment}), {temp}"),
-                    Arm64 => lines.push(f"    MOVD ({environment}), {temp}"),
+                    Amd64 => plan9::op2(lines, "MOVQ", f"({environment})", temp),
+                    Arm64 => plan9::op2(lines, "MOVD", f"({environment})", temp),
                 };
             } else {
                 self.move_value(lines, self.stack(layout.frame_bytes), temp, ir::Type::Ptr);
@@ -351,7 +358,7 @@ impl InternalContext {
         } else {
             self.symbol(callee)
         };
-        lines.push("    CALL " + target);
+        plan9::op1(lines, "CALL", target);
         let outputs = sig.result_types();
         movements.clear();
         for i in 0..results.len() {
@@ -385,6 +392,6 @@ impl InternalContext {
             );
         }
         self.move_all(lines, movements, false);
-        lines.push("    RET");
+        plan9::op0(lines, "RET");
     }
 }
