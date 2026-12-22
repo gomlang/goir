@@ -5,6 +5,7 @@ use module::abi;
 use module::arm64;
 use module::mach;
 use module::regalloc;
+use module::target::{CallingConvention};
 
 fn ctx_for(target: Target, import_path: string) -> Result[abi::InternalContext, ir::Error] {
     abi::cooperative_context(

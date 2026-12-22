@@ -5,6 +5,7 @@ use module::mach;
 use module::analysis;
 use module::opt;
 use module::regalloc;
+use module::target::{CallingConvention};
 use std::time::{Instant};
 
 #[derive(Debug, PartialEq)]

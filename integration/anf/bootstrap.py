@@ -13,7 +13,7 @@ import tempfile
 
 adapter = Path(__file__).resolve().parent
 goir = adapter.parents[1]
-RELEASE = "0.1.67"
+RELEASE = "0.1.73"
 WORLD = "compiler-world.gaf"
 
 
@@ -49,7 +49,7 @@ def prepare_driver(source, stage):
     if source_text.count(test_entry) != 1:
         raise RuntimeError(f"the staged test-link hook expects GoML v{RELEASE}")
     test_driver = source_text.index("fn run_test_link_command(")
-    inventory_entry = "    let linked_dependencies = Vec::from_array([world.prelude.core_value]);"
+    inventory_entry = "    append_core_files(linked_dependencies, package_cores);"
     test_source = source_text[test_driver:]
     if test_source.count(inventory_entry) != 1:
         raise RuntimeError(f"the staged inventory hook expects GoML v{RELEASE}")

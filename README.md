@@ -518,7 +518,7 @@ limited to 1 MiB.
 
 ## Development and examples
 
-Install GoML v0.1.67 using the [official installer](https://github.com/gomlang/install) and put Go 1.26.x on PATH. Native tests require Linux amd64.
+Install GoML v0.1.73 using the [official installer](https://github.com/gomlang/install) and put Go 1.26.x on PATH. Native tests require Linux amd64.
 From this repository:
 
 ```sh

@@ -2,7 +2,7 @@
 
 This GoML module accepts the compiler’s verified, monomorphized `gomlc::anf::File`. Its entry point `lower(file)` returns a verified goir module. Scalar operations, local assignments, short-circuit branches, recursive joins, direct and indirect calls are lowered through `goir::Frontend`. Local tuples, arrays and enum payloads use aligned fields. Escaping objects use Go heap allocations with pointer fields described by their concrete Go types. Captured closures carry typed code and environment fields. String and slice headers retain Go-managed backing storage. Enum matches use `BrTable`.
 
-Run the integration suite with GoML v0.1.67 and a matching compiler source checkout. The script supplies both modules through a local workspace and locates the compiler's builtin resources.
+Run the integration suite with GoML v0.1.73 and a matching compiler source checkout. The script supplies both modules through a local workspace and locates the compiler's builtin resources.
 
 ```sh
 integration/anf/validate.sh /path/to/goml
@@ -18,7 +18,7 @@ python3 integration/anf/bootstrap.py /path/to/goml
 
 ## Native standard-library and compiler tests
 
-Run the upstream v0.1.67 suites on Linux/amd64 from this repository.
+Run the upstream v0.1.73 suites on Linux/amd64 from this repository.
 
 ```sh
 python3 integration/anf/qa.py /path/to/goml --suite all

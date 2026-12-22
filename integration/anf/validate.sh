@@ -2,7 +2,7 @@
 set -eu
 
 if [ "$#" -ne 1 ]; then
-    echo "usage: $0 PATH_TO_GOML_v0.1.67_CHECKOUT" >&2
+    echo "usage: $0 PATH_TO_GOML_v0.1.73_CHECKOUT" >&2
     exit 2
 fi
 

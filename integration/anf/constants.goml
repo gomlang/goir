@@ -7,6 +7,9 @@ use ecosystem::goir as ir;
 impl Lowerer {
     fn const_imm(self: Lowerer, scope: Scope, e: repr::ConstExpr) -> Result[anf::Imm, ir::Error] {
         let (v, ty) = match e {
+            GoConstant { import_path, name, .. } => return Err(
+                unsupported("Go constant " + import_path + "." + name),
+            ),
             Prim { value, ty } => return Ok(anf::Imm::Prim { value, ty }),
             Ref { name, ty } => return Ok(anf::Imm::Var { name, ty }),
             Unary { op, expr, ty } => (
