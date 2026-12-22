@@ -316,3 +316,21 @@ fn fixed_array_update_preserves_original_and_checks_bounds() -> () {
             + "(3,5)}",
     );
 }
+
+#[test]
+fn process_runtime_passes_environment_pairs() -> () {
+    let source = "use std::process;\nfn sample()->isize { match process::Command::new(\"sh\").arg(\"-c\").arg(\"test $GOIR_VALUE = native\").env(\"GOIR_VALUE\", \"native\").output_structured() { Ok(out)=>out.status().code().unwrap_or(-1),Err(_)=> -2 } }\nfn main()->(){let _=sample();}";
+    let f = compiler::compile_source_with(
+        compiler::source_compiler_for_sources(Vec::from_array([source])),
+        "process.goml",
+        source,
+    );
+    let native = testing::expect_ok(adapter::lower_with_runtime(f.anf_value), "lower process ANF");
+    native_oracle(
+        native.module,
+        native.runtime,
+        "package generated\nimport \"testing\"\nfunc TestEnv(t *testing.T){if code:="
+            + adapter::symbol_name("sample")
+            + "();code!=0{t.Fatal(code)}}",
+    );
+}
