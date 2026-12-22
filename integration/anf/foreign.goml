@@ -101,10 +101,7 @@ fn host_type(runtime: Runtime, t: repr::Type) -> Result[string, ir::Error] {
                 qualifier + name + suffix
             },
             Tuple { .. } => go_types::type_name(t),
-            VecType { elem } => "*"
-                + go_types::go_generated_ident(
-                    "_goml_vec_" + go_types::go_ident(go_types::encode_type(elem)),
-                ),
+            VecType { elem } => "*" + go_types::vec_struct_name(elem),
             _ => return Err(unsupported("standard runtime type " + go_types::encode_type(t))),
         },
     )
